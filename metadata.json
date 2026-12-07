@@ -1,0 +1,6 @@
+{
+  "name": "Vektoris Studio",
+  "description": "Aplikasi vektorisasi gambar raster ke vektor presisi sub-piksel dengan grafik vektor planar, deteksi bentuk terparameterisasi, dan analisis struktur Deep Learning AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

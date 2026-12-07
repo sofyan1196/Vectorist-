@@ -1,0 +1,241 @@
+export type CurvePrimitiveType =
+  | 'line'
+  | 'cubic'
+  | 'quadratic'
+  | 'circular_arc'
+  | 'elliptical_arc';
+
+export type CurvePreset = 'full' | 'illustrator' | 'cad';
+
+export type DrawStyle = 'fill_shapes' | 'stroke_edges';
+export type ShapeStacking = 'cutouts' | 'stacked';
+export type DxfCompatibilityLevel = 'R12' | 'R2000' | 'R2018';
+
+export type RasterRestorationMode = 'off' | 'light' | 'strong';
+
+export interface PaletteRule {
+  id: string;
+  sourceHex: string; // #RRGGBBAA
+  targetHex: string; // #RRGGBBAA (#00000000 = transparent)
+  locked: boolean;
+  action: 'keep' | 'remap' | 'transparent' | 'merge';
+}
+
+export interface VectorizerConfig {
+  processing: {
+    max_colors: number; // 0 = auto, 2..256
+    palette_tolerance: number; // ARGB Euclidean distance tolerance (0..120)
+    restoration_mode: RasterRestorationMode;
+    palette: PaletteRule[];
+    shapes: {
+      min_area_px: number; // default 0.125
+    };
+  };
+  output: {
+    parameterized_shapes: {
+      flatten: boolean;
+    };
+    allowed_curves: Record<CurvePrimitiveType, boolean>;
+    draw_style: DrawStyle;
+    shape_stacking: ShapeStacking;
+    gap_filler: {
+      enabled: boolean;
+      stroke_width: number; // default 2.0
+    };
+    dxf: {
+      compatibility_level: DxfCompatibilityLevel;
+    };
+  };
+  subpixel_precision: boolean;
+  corner_threshold_deg: number; // e.g. 42 deg
+  curve_error_tolerance: number; // e.g. 0.45 px
+}
+
+export interface Point2D {
+  x: number;
+  y: number;
+  isCorner?: boolean;
+}
+
+export type CurveSegment =
+  | { type: 'line'; p0: Point2D; p1: Point2D }
+  | { type: 'quadratic'; p0: Point2D; p1: Point2D; p2: Point2D }
+  | { type: 'cubic'; p0: Point2D; p1: Point2D; p2: Point2D; p3: Point2D }
+  | {
+      type: 'circular_arc';
+      p0: Point2D;
+      p1: Point2D;
+      r: number;
+      largeArc: 0 | 1;
+      sweep: 0 | 1;
+      cx: number;
+      cy: number;
+    }
+  | {
+      type: 'elliptical_arc';
+      p0: Point2D;
+      p1: Point2D;
+      rx: number;
+      ry: number;
+      xAxisRotation: number;
+      largeArc: 0 | 1;
+      sweep: 0 | 1;
+    };
+
+export interface PlanarEdge {
+  id: number;
+  leftRegion: number; // -1 for exterior
+  rightRegion: number; // -1 for exterior
+  startVertex: Point2D;
+  endVertex: Point2D;
+  rawPoints: Point2D[];
+  simplifiedPoints: Point2D[];
+  cornerIndices: number[];
+  segments: CurveSegment[];
+  isClosedLoop: boolean;
+  avgGapColorHex: string | null;
+}
+
+export type ParameterizedShapeKind =
+  | 'circle'
+  | 'ellipse'
+  | 'rounded_rect'
+  | 'isosceles_triangle'
+  | 'star'
+  | 'd_shape';
+
+export interface ParameterizedShapeMeta {
+  kind: ParameterizedShapeKind;
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  width?: number;
+  height?: number;
+  cornerRadius?: number;
+  rotationDeg: number;
+  pointsCount?: number;
+  innerRadius?: number;
+  confidence: number;
+}
+
+export interface PlanarLoop {
+  edgeRefs: Array<{ edgeId: number; reversed: boolean }>;
+  areaSigned: number;
+  bbox: { minX: number; minY: number; maxX: number; maxY: number };
+}
+
+export interface PlanarShape {
+  id: number;
+  regionId: number;
+  colorHex: string; // #RRGGBBAA
+  areaPx: number;
+  outerLoop: PlanarLoop;
+  holeLoops: PlanarLoop[];
+  parameterized: ParameterizedShapeMeta | null;
+  parentRegionId: number | null;
+  depth: number;
+}
+
+export interface PaletteEntry {
+  hex: string; // #RRGGBBAA
+  displayHex: string; // #RRGGBB
+  alpha: number; // 0..255
+  pixelCount: number;
+  percentage: number;
+  locked: boolean;
+  isTransparent: boolean;
+  isGapFillerColor?: boolean;
+}
+
+export interface VectorizeStats {
+  width: number;
+  height: number;
+  detectedColors: number;
+  outputShapes: number;
+  holeLoops: number;
+  planarEdges: number;
+  vertices: number;
+  sharpCorners: number;
+  smoothNodes: number;
+  removedNoiseShapes: number;
+  parameterizedCount: number;
+  parameterizedBreakdown: Partial<Record<ParameterizedShapeKind, number>>;
+  curveCounts: Record<CurvePrimitiveType, number>;
+  symmetrySummary: string;
+  processingTimeMs: number;
+  svgByteSize: number;
+}
+
+export interface VectorizeResult {
+  svg: string;
+  dxf: string;
+  shapes: PlanarShape[];
+  edges: PlanarEdge[];
+  palette: PaletteEntry[];
+  gapFillerColors: string[];
+  stats: VectorizeStats;
+}
+
+export interface AIAnalysisResult {
+  summary: string;
+  subjectType: string;
+  qualityScore: number;
+  isDegradedOrPixelated: boolean;
+  symmetryAssessment: string;
+  detectedPrimitives: string[];
+  edgeCharacteristics: string;
+  backgroundRecommendation: {
+    shouldRemove: boolean;
+    targetHex: string | null;
+    reason: string;
+  };
+  recommendedConfig: {
+    max_colors: number;
+    min_area_px: number;
+    palette_tolerance: number;
+    restoration_mode: RasterRestorationMode;
+    curve_error_tolerance: number;
+    shape_stacking: ShapeStacking;
+    flatten_parameterized: boolean;
+    curve_preset: CurvePreset;
+    gap_filler_enabled: boolean;
+  };
+  pipelineExplanation: string;
+}
+
+export const DEFAULT_CONFIG: VectorizerConfig = {
+  processing: {
+    max_colors: 0,
+    palette_tolerance: 24,
+    restoration_mode: 'off',
+    palette: [],
+    shapes: {
+      min_area_px: 0.125,
+    },
+  },
+  output: {
+    parameterized_shapes: {
+      flatten: false,
+    },
+    allowed_curves: {
+      line: true,
+      cubic: true,
+      quadratic: true,
+      circular_arc: true,
+      elliptical_arc: true,
+    },
+    draw_style: 'fill_shapes',
+    shape_stacking: 'cutouts',
+    gap_filler: {
+      enabled: true,
+      stroke_width: 1.25,
+    },
+    dxf: {
+      compatibility_level: 'R2000',
+    },
+  },
+  subpixel_precision: true,
+  corner_threshold_deg: 42,
+  curve_error_tolerance: 0.45,
+};
