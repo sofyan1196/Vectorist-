@@ -1,0 +1,734 @@
+import { formatCoord, parseHexRgba } from '../engine/exporters/geometryMath';
+import { generateDxf } from '../engine/shapesAndExport';
+import {
+  CurveSegment,
+  DrawStyle,
+  ParameterizedShapeMeta,
+  PlanarEdge,
+  PlanarLoop,
+  PlanarShape,
+  Point2D,
+  VectorizerConfig,
+  VectorizeResult,
+} from '../engine/types';
+
+export interface VectorGapFiller {
+  id: string;
+  colorHex: string;
+  strokeWidth: number;
+  segments: CurveSegment[];
+  isClosedLoop: boolean;
+}
+
+export interface VectorLayer {
+  id: string;
+  shapeId: number;
+  name: string;
+  visible: boolean;
+  locked: boolean;
+  colorHex: string; // #RRGGBBAA
+  areaPx: number;
+  parameterized: ParameterizedShapeMeta | null;
+  flattenParameterized: boolean;
+  outerSegs: CurveSegment[];
+  holeSegs: CurveSegment[][];
+  useCutouts: boolean;
+  isPureOutline: boolean;
+  outlineStrokeWidth: number;
+}
+
+export interface VectorDocument {
+  width: number;
+  height: number;
+  canvasBackground: string | null;
+  drawStyle: DrawStyle;
+  layers: VectorLayer[];
+  gapFillers: VectorGapFiller[];
+  strokeEdges: PlanarEdge[];
+  decimals: number;
+}
+
+function clonePoint(pt: Point2D): Point2D {
+  return pt.isCorner !== undefined
+    ? { x: pt.x, y: pt.y, isCorner: pt.isCorner }
+    : { x: pt.x, y: pt.y };
+}
+
+export function cloneCurveSegment(seg: CurveSegment): CurveSegment {
+  switch (seg.type) {
+    case 'line':
+      return { type: 'line', p0: clonePoint(seg.p0), p1: clonePoint(seg.p1) };
+    case 'quadratic':
+      return {
+        type: 'quadratic',
+        p0: clonePoint(seg.p0),
+        p1: clonePoint(seg.p1),
+        p2: clonePoint(seg.p2),
+      };
+    case 'cubic':
+      return {
+        type: 'cubic',
+        p0: clonePoint(seg.p0),
+        p1: clonePoint(seg.p1),
+        p2: clonePoint(seg.p2),
+        p3: clonePoint(seg.p3),
+      };
+    case 'circular_arc':
+      return {
+        ...seg,
+        p0: clonePoint(seg.p0),
+        p1: clonePoint(seg.p1),
+      };
+    case 'elliptical_arc':
+      return {
+        ...seg,
+        p0: clonePoint(seg.p0),
+        p1: clonePoint(seg.p1),
+      };
+  }
+}
+
+function reverseSeg(seg: CurveSegment): CurveSegment {
+  switch (seg.type) {
+    case 'line':
+      return { type: 'line', p0: clonePoint(seg.p1), p1: clonePoint(seg.p0) };
+    case 'quadratic':
+      return {
+        type: 'quadratic',
+        p0: clonePoint(seg.p2),
+        p1: clonePoint(seg.p1),
+        p2: clonePoint(seg.p0),
+      };
+    case 'cubic':
+      return {
+        type: 'cubic',
+        p0: clonePoint(seg.p3),
+        p1: clonePoint(seg.p2),
+        p2: clonePoint(seg.p1),
+        p3: clonePoint(seg.p0),
+      };
+    case 'circular_arc':
+      return {
+        ...seg,
+        p0: clonePoint(seg.p1),
+        p1: clonePoint(seg.p0),
+        sweep: seg.sweep === 1 ? 0 : 1,
+      };
+    case 'elliptical_arc':
+      return {
+        ...seg,
+        p0: clonePoint(seg.p1),
+        p1: clonePoint(seg.p0),
+        sweep: seg.sweep === 1 ? 0 : 1,
+      };
+  }
+}
+
+function extractLoopSegments(
+  loop: PlanarLoop,
+  edges: PlanarEdge[]
+): CurveSegment[] {
+  const segs: CurveSegment[] = [];
+  for (const ref of loop.edgeRefs) {
+    const edge = edges[ref.edgeId];
+    if (!edge) continue;
+    const edgeSegs = ref.reversed
+      ? [...edge.segments].reverse().map(reverseSeg)
+      : edge.segments.map(cloneCurveSegment);
+    segs.push(...edgeSegs);
+  }
+  return segs;
+}
+
+const KIND_LABELS: Record<string, string> = {
+  circle: 'Lingkaran',
+  ellipse: 'Elips',
+  rounded_rect: 'Persegi Tumpul',
+  isosceles_triangle: 'Segitiga',
+  star: 'Bintang',
+  d_shape: 'Bentuk-D',
+};
+
+export function createVectorDocumentFromResult(
+  result: VectorizeResult,
+  config: VectorizerConfig,
+  canvasBackground: string | null = null
+): VectorDocument {
+  const pathOpt = config.output.path_optimization ?? 'balanced';
+  const decimals = pathOpt === 'minimal' ? 3 : pathOpt === 'aggressive' ? 1 : 2;
+  const isPureOutline = config.processing.color_mode === 'pure_outline';
+  const outlineStrokeWidth = Math.max(0.5, config.output.outline_stroke_width ?? 1.5);
+
+  const layers: VectorLayer[] = [];
+  for (const sh of result.shapes) {
+    const rgba = parseHexRgba(sh.colorHex);
+    if (rgba.a === 0) continue;
+    const outerSegs = extractLoopSegments(sh.outerLoop, result.edges);
+    if (outerSegs.length === 0) continue;
+    const holeSegs = sh.holeLoops
+      .map((hl) => extractLoopSegments(hl, result.edges))
+      .filter((s) => s.length > 0);
+
+    const kindName = sh.parameterized
+      ? KIND_LABELS[sh.parameterized.kind] ?? 'Primitif'
+      : holeSegs.length > 0
+        ? 'Kontur Berlubang'
+        : 'Bentuk Kurva';
+
+    layers.push({
+      id: `layer-${sh.id}`,
+      shapeId: sh.id,
+      name: `${kindName} #${sh.colorHex.slice(1, 7)}`,
+      visible: true,
+      locked: false,
+      colorHex: sh.colorHex,
+      areaPx: sh.areaPx,
+      parameterized: sh.parameterized ? { ...sh.parameterized } : null,
+      flattenParameterized: config.output.parameterized_shapes.flatten,
+      outerSegs,
+      holeSegs,
+      useCutouts:
+        (isPureOutline || config.output.shape_stacking === 'cutouts') &&
+        holeSegs.length > 0,
+      isPureOutline,
+      outlineStrokeWidth,
+    });
+  }
+
+  const gapFillers: VectorGapFiller[] = [];
+  if (
+    !isPureOutline &&
+    config.output.draw_style === 'fill_shapes' &&
+    config.output.gap_filler.enabled
+  ) {
+    for (const edge of result.edges) {
+      if (
+        edge.leftRegion >= 0 &&
+        edge.rightRegion >= 0 &&
+        edge.avgGapColorHex
+      ) {
+        const rgba = parseHexRgba(edge.avgGapColorHex);
+        if (rgba.a === 0 || edge.segments.length === 0) continue;
+        gapFillers.push({
+          id: `gap-${edge.id}`,
+          colorHex: edge.avgGapColorHex,
+          strokeWidth: config.output.gap_filler.stroke_width,
+          segments: edge.segments.map(cloneCurveSegment),
+          isClosedLoop: edge.isClosedLoop,
+        });
+      }
+    }
+  }
+
+  return {
+    width: result.stats.width,
+    height: result.stats.height,
+    canvasBackground,
+    drawStyle: config.output.draw_style,
+    layers,
+    gapFillers,
+    strokeEdges:
+      config.output.draw_style === 'stroke_edges'
+        ? result.edges.map((e) => ({
+            ...e,
+            segments: e.segments.map(cloneCurveSegment),
+          }))
+        : [],
+    decimals,
+  };
+}
+
+export function segmentsToPathD(
+  segs: CurveSegment[],
+  decimals = 2,
+  closed = true
+): string {
+  if (segs.length === 0) return '';
+  const parts: string[] = [
+    `M ${formatCoord(segs[0].p0.x, decimals)} ${formatCoord(segs[0].p0.y, decimals)}`,
+  ];
+  for (const s of segs) {
+    switch (s.type) {
+      case 'line':
+        parts.push(
+          `L ${formatCoord(s.p1.x, decimals)} ${formatCoord(s.p1.y, decimals)}`
+        );
+        break;
+      case 'quadratic':
+        parts.push(
+          `Q ${formatCoord(s.p1.x, decimals)} ${formatCoord(s.p1.y, decimals)} ${formatCoord(s.p2.x, decimals)} ${formatCoord(s.p2.y, decimals)}`
+        );
+        break;
+      case 'cubic':
+        parts.push(
+          `C ${formatCoord(s.p1.x, decimals)} ${formatCoord(s.p1.y, decimals)} ${formatCoord(s.p2.x, decimals)} ${formatCoord(s.p2.y, decimals)} ${formatCoord(s.p3.x, decimals)} ${formatCoord(s.p3.y, decimals)}`
+        );
+        break;
+      case 'circular_arc':
+        parts.push(
+          `A ${formatCoord(s.r, decimals)} ${formatCoord(s.r, decimals)} 0 ${s.largeArc} ${s.sweep} ${formatCoord(s.p1.x, decimals)} ${formatCoord(s.p1.y, decimals)}`
+        );
+        break;
+      case 'elliptical_arc':
+        parts.push(
+          `A ${formatCoord(s.rx, decimals)} ${formatCoord(s.ry, decimals)} ${formatCoord(s.xAxisRotation, decimals)} ${s.largeArc} ${s.sweep} ${formatCoord(s.p1.x, decimals)} ${formatCoord(s.p1.y, decimals)}`
+        );
+        break;
+    }
+  }
+  if (closed) parts.push('Z');
+  return parts.join(' ');
+}
+
+export function getLayerSvgPathD(
+  layer: VectorLayer,
+  decimals = 2
+): string {
+  const outerD = segmentsToPathD(layer.outerSegs, decimals, true);
+  if (!outerD) return '';
+  if (layer.useCutouts && layer.holeSegs.length > 0) {
+    const holes = layer.holeSegs
+      .map((hl) => segmentsToPathD(hl, decimals, true))
+      .filter(Boolean);
+    return [outerD, ...holes].join(' ');
+  }
+  return outerD;
+}
+
+export function getSegmentEndPoint(seg: CurveSegment): Point2D {
+  switch (seg.type) {
+    case 'line':
+    case 'circular_arc':
+    case 'elliptical_arc':
+      return seg.p1;
+    case 'quadratic':
+      return seg.p2;
+    case 'cubic':
+      return seg.p3;
+  }
+}
+
+function withSegmentStart(seg: CurveSegment, p0: Point2D): CurveSegment {
+  return { ...seg, p0: clonePoint(p0) };
+}
+
+function withSegmentEnd(seg: CurveSegment, end: Point2D): CurveSegment {
+  switch (seg.type) {
+    case 'line':
+    case 'circular_arc':
+    case 'elliptical_arc':
+      return { ...seg, p1: clonePoint(end) };
+    case 'quadratic':
+      return { ...seg, p2: clonePoint(end) };
+    case 'cubic':
+      return { ...seg, p3: clonePoint(end) };
+  }
+}
+
+export function toggleLayerVisibility(
+  doc: VectorDocument,
+  layerId: string
+): VectorDocument {
+  return {
+    ...doc,
+    layers: doc.layers.map((l) =>
+      l.id === layerId ? { ...l, visible: !l.visible } : l
+    ),
+  };
+}
+
+export function toggleLayerLock(
+  doc: VectorDocument,
+  layerId: string
+): VectorDocument {
+  return {
+    ...doc,
+    layers: doc.layers.map((l) =>
+      l.id === layerId ? { ...l, locked: !l.locked } : l
+    ),
+  };
+}
+
+export function moveLayerOrder(
+  doc: VectorDocument,
+  layerId: string,
+  direction: 'up' | 'down' | 'top' | 'bottom'
+): VectorDocument {
+  const idx = doc.layers.findIndex((l) => l.id === layerId);
+  if (idx < 0) return doc;
+  const next = [...doc.layers];
+  const [item] = next.splice(idx, 1);
+
+  if (direction === 'up') {
+    next.splice(Math.min(next.length, idx + 1), 0, item);
+  } else if (direction === 'down') {
+    next.splice(Math.max(0, idx - 1), 0, item);
+  } else if (direction === 'top') {
+    next.push(item);
+  } else {
+    next.unshift(item);
+  }
+
+  return { ...doc, layers: next };
+}
+
+export function updateLayerColor(
+  doc: VectorDocument,
+  layerId: string,
+  colorHex: string
+): VectorDocument {
+  const norm = colorHex.startsWith('#') ? colorHex.toUpperCase() : `#${colorHex.toUpperCase()}`;
+  const fullHex = norm.length === 7 ? `${norm}FF` : norm;
+  return {
+    ...doc,
+    layers: doc.layers.map((l) => {
+      if (l.id !== layerId || l.locked) return l;
+      const baseName = l.name.replace(/#[0-9A-Fa-f]{6}$/, '').trim();
+      return {
+        ...l,
+        colorHex: fullHex,
+        name: `${baseName} #${fullHex.slice(1, 7)}`,
+      };
+    }),
+  };
+}
+
+export function deleteLayer(
+  doc: VectorDocument,
+  layerId: string
+): VectorDocument {
+  const target = doc.layers.find((l) => l.id === layerId);
+  if (!target || target.locked) return doc;
+  return {
+    ...doc,
+    layers: doc.layers.filter((l) => l.id !== layerId),
+  };
+}
+
+export type NodeHandleRole = 'anchor' | 'cp1' | 'cp2';
+
+/**
+ * Moves an anchor point or Bezier control handle inside a layer's outer contour (-1)
+ * or hole contour (0..N-1), updating connected neighbor segment endpoints seamlessly.
+ */
+export function moveLayerNode(
+  doc: VectorDocument,
+  layerId: string,
+  loopIndex: number,
+  segIndex: number,
+  role: NodeHandleRole,
+  nextPos: Point2D
+): VectorDocument {
+  const clampedPos: Point2D = {
+    x: Math.max(0, Math.min(doc.width, nextPos.x)),
+    y: Math.max(0, Math.min(doc.height, nextPos.y)),
+  };
+
+  return {
+    ...doc,
+    layers: doc.layers.map((layer) => {
+      if (layer.id !== layerId || layer.locked) return layer;
+
+      const targetLoop =
+        loopIndex < 0 ? layer.outerSegs : layer.holeSegs[loopIndex];
+      if (!targetLoop || segIndex < 0 || segIndex >= targetLoop.length) {
+        return layer;
+      }
+
+      const updatedLoop = targetLoop.map(cloneCurveSegment);
+      const n = updatedLoop.length;
+      const seg = updatedLoop[segIndex];
+
+      if (role === 'anchor') {
+        updatedLoop[segIndex] = withSegmentStart(seg, clampedPos);
+        const prevIdx = (segIndex - 1 + n) % n;
+        updatedLoop[prevIdx] = withSegmentEnd(updatedLoop[prevIdx], clampedPos);
+      } else if (role === 'cp1') {
+        if (seg.type === 'quadratic' || seg.type === 'cubic') {
+          updatedLoop[segIndex] = { ...seg, p1: clonePoint(clampedPos) };
+        }
+      } else if (role === 'cp2') {
+        if (seg.type === 'cubic') {
+          updatedLoop[segIndex] = { ...seg, p2: clonePoint(clampedPos) };
+        }
+      }
+
+      if (loopIndex < 0) {
+        return {
+          ...layer,
+          flattenParameterized: true,
+          outerSegs: updatedLoop,
+        };
+      }
+
+      const nextHoles = layer.holeSegs.map((hl, idx) =>
+        idx === loopIndex ? updatedLoop : hl
+      );
+      return {
+        ...layer,
+        flattenParameterized: true,
+        holeSegs: nextHoles,
+      };
+    }),
+  };
+}
+
+export function setCanvasBackground(
+  doc: VectorDocument,
+  background: string | null
+): VectorDocument {
+  return {
+    ...doc,
+    canvasBackground: background,
+  };
+}
+
+export function serializeDocumentToSvg(
+  doc: VectorDocument,
+  options: {
+    selectedLayerIds?: string[];
+    includeBackground?: boolean;
+  } = {}
+): string {
+  const decimals = doc.decimals;
+  const selectedSet =
+    options.selectedLayerIds && options.selectedLayerIds.length > 0
+      ? new Set(options.selectedLayerIds)
+      : null;
+
+  const lines: string[] = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${doc.width} ${doc.height}" width="${doc.width}" height="${doc.height}">`,
+  ];
+
+  if (options.includeBackground && doc.canvasBackground) {
+    const bg = parseHexRgba(doc.canvasBackground);
+    if (bg.a > 0) {
+      const hex = `#${bg.r.toString(16).padStart(2, '0')}${bg.g
+        .toString(16)
+        .padStart(2, '0')}${bg.b.toString(16).padStart(2, '0')}`.toUpperCase();
+      const op = bg.a < 255 ? ` fill-opacity="${formatCoord(bg.a / 255, decimals)}"` : '';
+      lines.push(`  <rect width="100%" height="100%" fill="${hex}"${op} />`);
+    }
+  }
+
+  if (doc.drawStyle === 'stroke_edges' && !selectedSet) {
+    lines.push(
+      `  <g id="planar-stroke-edges" fill="none" stroke="#0F172A" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">`
+    );
+    for (const edge of doc.strokeEdges) {
+      const d = segmentsToPathD(edge.segments, decimals, edge.isClosedLoop);
+      if (d) lines.push(`    <path d="${d}" data-edge-id="${edge.id}" />`);
+    }
+    lines.push(`  </g>`);
+  } else {
+    if (!selectedSet && doc.gapFillers.length > 0) {
+      lines.push(`  <g id="gap-filler">`);
+      for (const gf of doc.gapFillers) {
+        const rgba = parseHexRgba(gf.colorHex);
+        if (rgba.a === 0) continue;
+        const d = segmentsToPathD(gf.segments, decimals, gf.isClosedLoop);
+        if (!d) continue;
+        const opacity =
+          rgba.a < 255
+            ? ` stroke-opacity="${formatCoord(rgba.a / 255, decimals)}"`
+            : '';
+        lines.push(
+          `    <path d="${d}" fill="none" stroke="${gf.colorHex.slice(0, 7)}"${opacity} stroke-width="${formatCoord(gf.strokeWidth, decimals)}" stroke-linecap="round" stroke-linejoin="round" />`
+        );
+      }
+      lines.push(`  </g>`);
+    }
+
+    lines.push(`  <g id="vector-shapes">`);
+    for (const layer of doc.layers) {
+      if (!layer.visible) continue;
+      if (selectedSet && !selectedSet.has(layer.id)) continue;
+
+      const rgba = parseHexRgba(layer.colorHex);
+      if (rgba.a === 0) continue;
+      const colorBase = layer.colorHex.slice(0, 7);
+      const opacityAttr =
+        rgba.a < 255
+          ? ` ${layer.isPureOutline ? 'stroke-opacity' : 'fill-opacity'}="${formatCoord(rgba.a / 255, decimals)}"`
+          : '';
+      const paintAttr = layer.isPureOutline
+        ? `fill="none" stroke="${colorBase}" stroke-width="${formatCoord(layer.outlineStrokeWidth, decimals)}" stroke-linecap="round" stroke-linejoin="round"${opacityAttr}`
+        : `fill="${colorBase}"${opacityAttr}`;
+
+      if (
+        !layer.flattenParameterized &&
+        layer.parameterized &&
+        layer.holeSegs.length === 0
+      ) {
+        const p = layer.parameterized;
+        if (p.kind === 'circle') {
+          lines.push(
+            `    <circle cx="${formatCoord(p.cx, decimals)}" cy="${formatCoord(p.cy, decimals)}" r="${formatCoord(p.rx, decimals)}" ${paintAttr} data-shape="${p.kind}" />`
+          );
+          continue;
+        }
+        if (p.kind === 'ellipse') {
+          lines.push(
+            `    <ellipse cx="${formatCoord(p.cx, decimals)}" cy="${formatCoord(p.cy, decimals)}" rx="${formatCoord(p.rx, decimals)}" ry="${formatCoord(p.ry, decimals)}" ${paintAttr} data-shape="${p.kind}" />`
+          );
+          continue;
+        }
+        if (p.kind === 'rounded_rect' && p.width && p.height) {
+          const x = p.cx - p.width * 0.5;
+          const y = p.cy - p.height * 0.5;
+          const rAttr =
+            p.cornerRadius && p.cornerRadius > 0.5
+              ? ` rx="${formatCoord(p.cornerRadius, decimals)}" ry="${formatCoord(p.cornerRadius, decimals)}"`
+              : '';
+          lines.push(
+            `    <rect x="${formatCoord(x, decimals)}" y="${formatCoord(y, decimals)}" width="${formatCoord(p.width, decimals)}" height="${formatCoord(p.height, decimals)}"${rAttr} ${paintAttr} data-shape="${p.kind}" />`
+          );
+          continue;
+        }
+      }
+
+      const d = getLayerSvgPathD(layer, decimals);
+      if (!d) continue;
+      const fillRule =
+        layer.useCutouts && !layer.isPureOutline ? ' fill-rule="evenodd"' : '';
+      lines.push(`    <path d="${d}" ${paintAttr}${fillRule} />`);
+    }
+    lines.push(`  </g>`);
+  }
+
+  lines.push(`</svg>`);
+  return lines.join('\n');
+}
+
+/**
+ * Rebuilds a VectorizeResult view from the live VectorDocument (or selected layers only),
+ * allowing SVG, DXF, PDF, EPS, and PNG exporters to export edited or selected objects accurately.
+ */
+export function buildVectorResultFromDocument(
+  doc: VectorDocument,
+  baseResult: VectorizeResult,
+  config: VectorizerConfig,
+  selectedLayerIds?: string[]
+): VectorizeResult {
+  const selectedSet =
+    selectedLayerIds && selectedLayerIds.length > 0
+      ? new Set(selectedLayerIds)
+      : null;
+
+  const activeLayers = doc.layers.filter(
+    (l) => l.visible && (!selectedSet || selectedSet.has(l.id))
+  );
+
+  const syntheticEdges: PlanarEdge[] = [];
+  const syntheticShapes: PlanarShape[] = [];
+  let edgeId = 0;
+
+  const makeEdgeFromSegs = (segs: CurveSegment[]): PlanarEdge => {
+    const id = edgeId++;
+    const pts = segs.map((s) => s.p0);
+    if (segs.length > 0) pts.push(getSegmentEndPoint(segs[segs.length - 1]));
+    return {
+      id,
+      leftRegion: 0,
+      rightRegion: -1,
+      startVertex: pts[0] ?? { x: 0, y: 0 },
+      endVertex: pts[pts.length - 1] ?? { x: 0, y: 0 },
+      rawPoints: pts,
+      simplifiedPoints: pts,
+      cornerIndices: [],
+      segments: segs,
+      isClosedLoop: true,
+      avgGapColorHex: null,
+    };
+  };
+
+  const computeBbox = (segs: CurveSegment[]) => {
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const s of segs) {
+      const pts =
+        s.type === 'cubic'
+          ? [s.p0, s.p1, s.p2, s.p3]
+          : s.type === 'quadratic'
+            ? [s.p0, s.p1, s.p2]
+            : [s.p0, s.p1];
+      for (const p of pts) {
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+    }
+    return {
+      minX: Number.isFinite(minX) ? minX : 0,
+      minY: Number.isFinite(minY) ? minY : 0,
+      maxX: Number.isFinite(maxX) ? maxX : doc.width,
+      maxY: Number.isFinite(maxY) ? maxY : doc.height,
+    };
+  };
+
+  for (let i = 0; i < activeLayers.length; i++) {
+    const layer = activeLayers[i];
+    const outerEdge = makeEdgeFromSegs(layer.outerSegs);
+    syntheticEdges.push(outerEdge);
+    const outerLoop: PlanarLoop = {
+      edgeRefs: [{ edgeId: outerEdge.id, reversed: false }],
+      areaSigned: layer.areaPx,
+      bbox: computeBbox(layer.outerSegs),
+    };
+
+    const holeLoops: PlanarLoop[] = [];
+    for (const holeSegs of layer.holeSegs) {
+      const hEdge = makeEdgeFromSegs(holeSegs);
+      syntheticEdges.push(hEdge);
+      holeLoops.push({
+        edgeRefs: [{ edgeId: hEdge.id, reversed: false }],
+        areaSigned: -1,
+        bbox: computeBbox(holeSegs),
+      });
+    }
+
+    syntheticShapes.push({
+      id: layer.shapeId,
+      regionId: i,
+      colorHex: layer.colorHex,
+      areaPx: layer.areaPx,
+      outerLoop,
+      holeLoops,
+      parameterized: layer.flattenParameterized ? null : layer.parameterized,
+      parentRegionId: null,
+      depth: i,
+    });
+  }
+
+  const edgesForExport =
+    doc.drawStyle === 'stroke_edges' && !selectedSet
+      ? doc.strokeEdges
+      : syntheticEdges;
+
+  const svg = serializeDocumentToSvg(doc, { selectedLayerIds });
+  const dxf = generateDxf(
+    edgesForExport,
+    doc.height,
+    config.output.dxf.compatibility_level,
+    config.curve_error_tolerance
+  );
+
+  return {
+    ...baseResult,
+    svg,
+    dxf,
+    shapes: syntheticShapes,
+    edges: edgesForExport,
+    stats: {
+      ...baseResult.stats,
+      outputShapes: syntheticShapes.length,
+      svgByteSize:
+        typeof TextEncoder !== 'undefined'
+          ? new TextEncoder().encode(svg).length
+          : svg.length,
+    },
+  };
+}

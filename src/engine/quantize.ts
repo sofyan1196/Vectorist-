@@ -91,8 +91,95 @@ interface ColorBucketEntry {
   count: number;
   rawPixels: number;
   coreCount: number;
+  deepCoreCount: number;
   coherentCount: number;
   aaTransitionCount: number;
+}
+
+/**
+ * Deterministic border & corner background detection.
+ * Scans the outer frame + 4 corners of the image and returns the dominant uniform
+ * opaque background color (#RRGGBBFF) when >= 42% of opaque border pixels (or >= 75%
+ * of corners & >= 32% of borders) belong to one contiguous color cluster.
+ */
+export function detectBorderBackgroundColor(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number
+): string | null {
+  if (width < 4 || height < 4) return null;
+
+  const samples: RgbaColor[] = [];
+  const samplePixel = (x: number, y: number) => {
+    const idx = (y * width + x) * 4;
+    if (data[idx + 3] >= 220) {
+      samples.push({
+        r: data[idx],
+        g: data[idx + 1],
+        b: data[idx + 2],
+        a: 255,
+      });
+    }
+  };
+
+  const stepX = Math.max(1, Math.floor(width / 64));
+  const stepY = Math.max(1, Math.floor(height / 64));
+  for (let x = 0; x < width; x += stepX) {
+    samplePixel(x, 0);
+    samplePixel(x, height - 1);
+  }
+  for (let y = 1; y < height - 1; y += stepY) {
+    samplePixel(0, y);
+    samplePixel(width - 1, y);
+  }
+
+  if (samples.length < 6) return null;
+
+  const clusters: Array<{ r: number; g: number; b: number; count: number }> = [];
+  for (const s of samples) {
+    let matched = false;
+    for (const c of clusters) {
+      if (Math.hypot(s.r - c.r, s.g - c.g, s.b - c.b) <= 22) {
+        const n = c.count + 1;
+        c.r = (c.r * c.count + s.r) / n;
+        c.g = (c.g * c.count + s.g) / n;
+        c.b = (c.b * c.count + s.b) / n;
+        c.count = n;
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      clusters.push({ r: s.r, g: s.g, b: s.b, count: 1 });
+    }
+  }
+
+  clusters.sort((a, b) => b.count - a.count);
+  const top = clusters[0];
+  if (!top) return null;
+
+  const borderRatio = top.count / samples.length;
+  const cornerCoords: Array<[number, number]> = [
+    [0, 0],
+    [width - 1, 0],
+    [0, height - 1],
+    [width - 1, height - 1],
+  ];
+  let cornerHits = 0;
+  for (const [cx, cy] of cornerCoords) {
+    const idx = (cy * width + cx) * 4;
+    if (
+      data[idx + 3] >= 220 &&
+      Math.hypot(data[idx] - top.r, data[idx + 1] - top.g, data[idx + 2] - top.b) <= 26
+    ) {
+      cornerHits++;
+    }
+  }
+
+  if (borderRatio >= 0.42 || (cornerHits >= 3 && borderRatio >= 0.3)) {
+    return rgbaToHex(top.r, top.g, top.b, 255);
+  }
+  return null;
 }
 
 /**
@@ -106,7 +193,8 @@ export function segmentImageColors(
   height: number,
   maxColors: number,
   paletteRules: PaletteRule[],
-  tolerance: number
+  tolerance: number,
+  sampleScale = 1
 ): {
   labelMap: Int32Array; // -1 means transparent/empty, 0..N-1 means palette index
   palette: PaletteEntry[];
@@ -114,6 +202,7 @@ export function segmentImageColors(
 } {
   const totalPixels = width * height;
   const alphaMap = new Float32Array(totalPixels);
+  const scaleStep = Math.max(1, Math.round(sampleScale));
 
   // 1. Pre-bucket opaque/semi-transparent pixels in 6-bit quantized ARGB space.
   // Prioritize flat interior core pixels (low 4-neighbor gradient) so anti-aliased
@@ -130,6 +219,7 @@ export function segmentImageColors(
     a: number,
     weight: number,
     isCore: boolean,
+    isDeepCore: boolean,
     isCoherent: boolean,
     isAaTransition: boolean
   ) => {
@@ -145,6 +235,7 @@ export function segmentImageColors(
       existing.count = nextCount;
       existing.rawPixels += 1;
       if (isCore) existing.coreCount += 1;
+      if (isDeepCore) existing.deepCoreCount += 1;
       if (isCoherent) existing.coherentCount += 1;
       if (isAaTransition) existing.aaTransitionCount += 1;
     } else {
@@ -156,6 +247,7 @@ export function segmentImageColors(
         count: weight,
         rawPixels: 1,
         coreCount: isCore ? 1 : 0,
+        deepCoreCount: isDeepCore ? 1 : 0,
         coherentCount: isCoherent ? 1 : 0,
         aaTransitionCount: isAaTransition ? 1 : 0,
       });
@@ -168,7 +260,8 @@ export function segmentImageColors(
     pb: number,
     pa: number,
     idxA: number,
-    idxB: number
+    idxB: number,
+    maxPerpDist = 18
   ): boolean => {
     const aa = data[idxA + 3];
     const ba = data[idxB + 3];
@@ -197,14 +290,22 @@ export function segmentImageColors(
 
     const t =
       ((pr - ar) * vx + (pg - ag) * vy + (pb - ab) * vz) / lenSq;
-    if (t <= 0.06 || t >= 0.94) return false;
+    if (t <= 0.04 || t >= 0.96) return false;
+
+    // Monotonic luminance guard prevents false AA triggering on dark outlines between lighter fills
+    const lumaP = 0.299 * pr + 0.587 * pg + 0.114 * pb;
+    const lumaA = 0.299 * ar + 0.587 * ag + 0.114 * ab;
+    const lumaB = 0.299 * br + 0.587 * bg + 0.114 * bb;
+    const lumaMin = Math.min(lumaA, lumaB) - 10;
+    const lumaMax = Math.max(lumaA, lumaB) + 10;
+    if (lumaP < lumaMin || lumaP > lumaMax) return false;
 
     const perp = Math.hypot(
       pr - (ar + t * vx),
       pg - (ag + t * vy),
       pb - (ab + t * vz)
     );
-    return perp <= 18;
+    return perp <= maxPerpDist;
   };
 
   for (let y = 0; y < height; y++) {
@@ -266,34 +367,81 @@ export function segmentImageColors(
 
       const isInterior = maxDiff <= 22 && a >= 220;
 
-      // Detect whether this non-interior pixel sits strictly as an AA bridge between opposing colors
-      let isAaTransition = false;
-      if (!isInterior) {
-        if (
-          x > 0 &&
-          x + 1 < width &&
-          isPairAaBridge(r, g, b, a, (i - 1) * 4, (i + 1) * 4)
-        ) {
-          isAaTransition = true;
-        } else if (
-          y > 0 &&
-          y + 1 < height &&
-          isPairAaBridge(r, g, b, a, (i - width) * 4, (i + width) * 4)
-        ) {
-          isAaTransition = true;
-        } else if (
-          x > 0 &&
-          x + 1 < width &&
-          y > 0 &&
-          y + 1 < height &&
-          (isPairAaBridge(r, g, b, a, (i - width - 1) * 4, (i + width + 1) * 4) ||
-            isPairAaBridge(r, g, b, a, (i - width + 1) * 4, (i + width - 1) * 4))
-        ) {
-          isAaTransition = true;
+      // Deep core check: uniform across a 5-pixel cross scaled by supersampling factor (2*scaleStep)
+      // Multi-pixel JPEG halos & 1-3px AA fringes (including blurred 2x fringes) fail this check.
+      const rCore = 2 * scaleStep;
+      let isDeepCore = false;
+      if (
+        isInterior &&
+        maxDiff <= 18 &&
+        x >= rCore &&
+        x + rCore < width &&
+        y >= rCore &&
+        y + rCore < height
+      ) {
+        const d2R =
+          Math.abs(r - data[(i + rCore) * 4]) +
+          Math.abs(g - data[(i + rCore) * 4 + 1]) +
+          Math.abs(b - data[(i + rCore) * 4 + 2]);
+        const d2L =
+          Math.abs(r - data[(i - rCore) * 4]) +
+          Math.abs(g - data[(i - rCore) * 4 + 1]) +
+          Math.abs(b - data[(i - rCore) * 4 + 2]);
+        const d2D =
+          Math.abs(r - data[(i + width * rCore) * 4]) +
+          Math.abs(g - data[(i + width * rCore) * 4 + 1]) +
+          Math.abs(b - data[(i + width * rCore) * 4 + 2]);
+        const d2U =
+          Math.abs(r - data[(i - width * rCore) * 4]) +
+          Math.abs(g - data[(i - width * rCore) * 4 + 1]) +
+          Math.abs(b - data[(i - width * rCore) * 4 + 2]);
+        if (Math.max(d2R, d2L, d2D, d2U) <= 28) {
+          isDeepCore = true;
         }
       }
 
-      const isCoherent = isInterior || (!isAaTransition && similar4 >= 1);
+      // Detect whether this pixel sits as a 1px AA or 2-3px JPEG chroma-subsampled ramp bridge between opposing colors
+      let isAaTransition = false;
+      if (!isDeepCore) {
+        if (
+          x > 0 &&
+          x + 1 < width &&
+          isPairAaBridge(r, g, b, a, (i - 1) * 4, (i + 1) * 4, 24)
+        ) {
+          isAaTransition = true;
+        } else if (
+          y > 0 &&
+          y + 1 < height &&
+          isPairAaBridge(r, g, b, a, (i - width) * 4, (i + width) * 4, 24)
+        ) {
+          isAaTransition = true;
+        } else if (
+          x > 0 &&
+          x + 1 < width &&
+          y > 0 &&
+          y + 1 < height &&
+          (isPairAaBridge(r, g, b, a, (i - width - 1) * 4, (i + width + 1) * 4, 24) ||
+            isPairAaBridge(r, g, b, a, (i - width + 1) * 4, (i + width - 1) * 4, 24))
+        ) {
+          isAaTransition = true;
+        } else {
+          // Extended 2-3px (scaled) ramp bridge check catches JPEG 4:2:0 chroma fringes & Gaussian-blurred edges
+          const widePerp = 46;
+          for (const baseRad of [2, 3, 4]) {
+            const rad = baseRad * scaleStep;
+            if (x >= rad && x + rad < width && isPairAaBridge(r, g, b, a, (i - rad) * 4, (i + rad) * 4, widePerp)) {
+              isAaTransition = true;
+              break;
+            }
+            if (y >= rad && y + rad < height && isPairAaBridge(r, g, b, a, (i - width * rad) * 4, (i + width * rad) * 4, widePerp)) {
+              isAaTransition = true;
+              break;
+            }
+          }
+        }
+      }
+
+      const isCoherent = isDeepCore || (isInterior && !isAaTransition) || (!isAaTransition && similar4 >= 1);
 
       addToBucket(
         allBucketMap,
@@ -301,13 +449,25 @@ export function segmentImageColors(
         g,
         b,
         a,
-        isInterior ? 4 : isCoherent ? 2 : 1,
+        isDeepCore ? 6 : isInterior ? 3 : isCoherent ? 2 : 1,
         isInterior,
+        isDeepCore,
         isCoherent,
         isAaTransition
       );
       if (isInterior) {
-        addToBucket(coreBucketMap, r, g, b, a, 1, true, true, false);
+        addToBucket(
+          coreBucketMap,
+          r,
+          g,
+          b,
+          a,
+          isDeepCore ? 3 : 1,
+          true,
+          isDeepCore,
+          isCoherent,
+          isAaTransition
+        );
       }
     }
   }
@@ -332,12 +492,17 @@ export function segmentImageColors(
   let centroids: RgbaColor[];
 
   if (maxColors === 0) {
-    // Auto-detect dominant distinct colors via greedy peak merging on interior core buckets.
-    // Respect low user tolerances all the way down to 4 without an artificial floor at 22.
-    buckets.sort((a, b) => b.count - a.count);
+    // Auto-detect dominant distinct colors via greedy peak merging on deep-core buckets first,
+    // then flat interior core buckets while rejecting monotonic JPEG/AA blend halos.
+    buckets.sort(
+      (a, b) =>
+        b.deepCoreCount - a.deepCoreCount ||
+        b.count - a.count
+    );
     centroids = [...lockedColors];
     const autoDistThreshold = Math.max(4, tolerance * 0.9);
     const minCoreMass = Math.min(20, Math.max(3, Math.floor(nonEmptyPixels * 0.00015)));
+    const hasAnyDeepCore = buckets.some((b) => b.deepCoreCount >= 4);
 
     for (const bucket of buckets) {
       if (bucket.count < minCoreMass && centroids.length >= 2) continue;
@@ -350,15 +515,21 @@ export function segmentImageColors(
       const tooClose = centroids.some(
         (c) => perceptualColorDistance(c, candidate) < autoDistThreshold
       );
-      if (!tooClose) {
-        centroids.push(candidate);
-        if (centroids.length >= 32) break;
+      if (tooClose) continue;
+
+      // Suppress flat edge-halo buckets that lack deep 5x5 core support AND sit monotonically between existing centroids
+      if (hasAnyDeepCore && bucket.deepCoreCount < 4 && centroids.length >= 2) {
+        const isMonotonicHalo = isBlendBetweenCentroids(candidate, centroids, 56, true);
+        if (isMonotonicHalo) continue;
       }
+
+      centroids.push(candidate);
+      if (centroids.length >= 32) break;
     }
 
     // Second pass on allBucketMap:
-    // 1) Coherent thin strokes / small highlights / shaded details (low aaTransition ratio) only need >= autoDistThreshold
-    // 2) Predominantly AA boundary buckets still require strict thinLineThreshold & non-collinearity to suppress 1px halos
+    // 1) Coherent thin strokes / small highlights / shaded details (low aaTransition ratio & non-monotonic) only need >= autoDistThreshold
+    // 2) Predominantly AA boundary buckets still require strict thinLineThreshold & non-collinearity to suppress 1-3px halos
     const allBuckets = Array.from(allBucketMap.values()).sort(
       (a, b) => b.count - a.count
     );
@@ -392,6 +563,14 @@ export function segmentImageColors(
           (c) => perceptualColorDistance(c, candidate) >= autoDistThreshold
         );
         if (distinctFromAll) {
+          if (
+            hasAnyDeepCore &&
+            bucket.deepCoreCount < 4 &&
+            centroids.length >= 2 &&
+            isBlendBetweenCentroids(candidate, centroids, 56, true)
+          ) {
+            continue;
+          }
           centroids.push(candidate);
           if (centroids.length >= 32) break;
         }
@@ -399,7 +578,7 @@ export function segmentImageColors(
         const farFromAll = centroids.every(
           (c) => perceptualColorDistance(c, candidate) >= aaHaloThreshold
         );
-        if (farFromAll && !isBlendBetweenCentroids(candidate, centroids, 24)) {
+        if (farFromAll && !isBlendBetweenCentroids(candidate, centroids, 54, true)) {
           centroids.push(candidate);
           if (centroids.length >= 32) break;
         }
@@ -844,6 +1023,162 @@ export function segmentImageColors(
         }
       }
     }
+
+    // 2c. Multi-pixel JPEG & AA Boundary Halo Ribbon Absorption:
+    // Suppresses narrow 1-3px boundary-halo components that lack deep 5x5 uniform core
+    // support AND are monotonically sandwiched between two larger neighboring regions A and B.
+    const lockedLabelSet = new Set<number>();
+    for (let lid = 0; lid < finalHexes.length; lid++) {
+      const rgba = hexToRgba(finalHexes[lid]);
+      if (
+        paletteRules.some(
+          (r) =>
+            (r.locked || r.action === 'remap' || r.action === 'merge') &&
+            (r.targetHex === finalHexes[lid] ||
+              argbDistance(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance))
+        )
+      ) {
+        lockedLabelSet.add(lid);
+      }
+    }
+
+    const rDeep = 2 * scaleStep;
+    const isDeep5x5Core = new Uint8Array(totalPixels);
+    for (let y = rDeep; y < height - rDeep; y++) {
+      for (let x = rDeep; x < width - rDeep; x++) {
+        const i = y * width + x;
+        const lid = labelMap[i];
+        if (lid < 0) continue;
+        let allSame = true;
+        for (let d = 1; d <= rDeep; d++) {
+          if (
+            labelMap[i + d] !== lid ||
+            labelMap[i - d] !== lid ||
+            labelMap[i + d * width] !== lid ||
+            labelMap[i - d * width] !== lid
+          ) {
+            allSame = false;
+            break;
+          }
+        }
+        if (allSame) {
+          const diagD = scaleStep;
+          if (
+            labelMap[(y - diagD) * width + (x - diagD)] === lid &&
+            labelMap[(y - diagD) * width + (x + diagD)] === lid &&
+            labelMap[(y + diagD) * width + (x - diagD)] === lid &&
+            labelMap[(y + diagD) * width + (x + diagD)] === lid
+          ) {
+            isDeep5x5Core[i] = 1;
+          }
+        }
+      }
+    }
+
+    const haloCompVisited = new Uint8Array(totalPixels);
+    const haloQueue = new Int32Array(totalPixels);
+    for (let pass = 0; pass < 2; pass++) {
+      haloCompVisited.fill(0);
+      let anyChanged = false;
+
+      for (let i = 0; i < totalPixels; i++) {
+        const currL = labelMap[i];
+        if (currL < 0 || haloCompVisited[i] || lockedLabelSet.has(currL)) continue;
+        if (counts[currL] > nonEmptyPixels * 0.08) continue;
+
+        let head = 0;
+        let tail = 0;
+        haloQueue[tail++] = i;
+        haloCompVisited[i] = 1;
+        let deepCount = 0;
+        const contactCounts = new Map<number, number>();
+        let totalContacts = 0;
+
+        while (head < tail) {
+          const p = haloQueue[head++];
+          if (isDeep5x5Core[p]) deepCount++;
+          const px = p % width;
+          const py = (p - px) / width;
+
+          const checkN = (np: number) => {
+            const nl = labelMap[np];
+            if (nl === currL) {
+              if (!haloCompVisited[np]) {
+                haloCompVisited[np] = 1;
+                haloQueue[tail++] = np;
+              }
+            } else if (nl >= 0) {
+              contactCounts.set(nl, (contactCounts.get(nl) || 0) + 1);
+              totalContacts++;
+            }
+          };
+
+          if (px + 1 < width) checkN(p + 1);
+          if (px > 0) checkN(p - 1);
+          if (py + 1 < height) checkN(p + width);
+          if (py > 0) checkN(p - width);
+        }
+
+        if (tail === 0 || totalContacts < 4) continue;
+        if (deepCount > Math.floor(tail * 0.12)) continue;
+        if (tail > nonEmptyPixels * 0.06) continue;
+
+        const sortedContacts = Array.from(contactCounts.entries())
+          .filter(([nl]) => counts[nl] > tail)
+          .sort((a, b) => b[1] - a[1]);
+        if (sortedContacts.length < 2) continue;
+
+        const [la, cntA] = sortedContacts[0];
+        const [lb, cntB] = sortedContacts[1];
+        if (cntA + cntB < totalContacts * 0.72) continue;
+        if (Math.min(cntA, cntB) < totalContacts * 0.16) continue;
+
+        const ca = finalCentroids[la];
+        const cb = finalCentroids[lb];
+        const cc = finalCentroids[currL];
+        const dx = cb.r - ca.r;
+        const dy = cb.g - ca.g;
+        const dz = cb.b - ca.b;
+        const lenSq = dx * dx + dy * dy + dz * dz;
+        if (lenSq < 32 * 32) continue;
+
+        const tRaw = ((cc.r - ca.r) * dx + (cc.g - ca.g) * dy + (cc.b - ca.b) * dz) / lenSq;
+        if (tRaw < 0.02 || tRaw > 0.98) continue;
+
+        const lumaC = 0.299 * cc.r + 0.587 * cc.g + 0.114 * cc.b;
+        const lumaA = 0.299 * ca.r + 0.587 * ca.g + 0.114 * ca.b;
+        const lumaB = 0.299 * cb.r + 0.587 * cb.g + 0.114 * cb.b;
+        if (lumaC < Math.min(lumaA, lumaB) - 10 || lumaC > Math.max(lumaA, lumaB) + 10) {
+          continue;
+        }
+
+        const perp = Math.hypot(
+          cc.r - (ca.r + tRaw * dx),
+          cc.g - (ca.g + tRaw * dy),
+          cc.b - (ca.b + tRaw * dz)
+        );
+        const maxRibbonPerp = Math.min(62, Math.max(tolerance * 1.4, Math.sqrt(lenSq) * 0.175));
+        if (perp > maxRibbonPerp) continue;
+
+        // Absorb entire halo ribbon into its true neighboring anchor colors A / B
+        for (let k = 0; k < tail; k++) {
+          const p = haloQueue[k];
+          const pIdx = p * 4;
+          const r = data[pIdx];
+          const g = data[pIdx + 1];
+          const b = data[pIdx + 2];
+          const da = rgbDist(r, g, b, ca);
+          const db = rgbDist(r, g, b, cb);
+          const target = da <= db ? la : lb;
+          labelMap[p] = target;
+          counts[currL]--;
+          counts[target]++;
+        }
+        anyChanged = true;
+      }
+
+      if (!anyChanged) break;
+    }
   }
 
   // Refine finalHexes toward exact mean of interior opaque pixels (unless overridden by an explicit palette rule)
@@ -1038,10 +1373,13 @@ function averageBucket(box: ColorBucketEntry[]): RgbaColor {
 function isBlendBetweenCentroids(
   p: RgbaColor,
   centroids: RgbaColor[],
-  maxPerpDist: number
+  maxPerpDist: number,
+  requireMonotonicLuma = false
 ): boolean {
+  const lumaP = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
   for (let i = 0; i < centroids.length; i++) {
     const a = centroids[i];
+    const lumaA = 0.299 * a.r + 0.587 * a.g + 0.114 * a.b;
     for (let j = i + 1; j < centroids.length; j++) {
       const b = centroids[j];
       const dx = b.r - a.r;
@@ -1049,15 +1387,23 @@ function isBlendBetweenCentroids(
       const dz = b.b - a.b;
       const lenSq = dx * dx + dy * dy + dz * dz;
       if (lenSq < 1) continue;
-      const t = Math.max(
-        0,
-        Math.min(1, ((p.r - a.r) * dx + (p.g - a.g) * dy + (p.b - a.b) * dz) / lenSq)
-      );
+      const tRaw = ((p.r - a.r) * dx + (p.g - a.g) * dy + (p.b - a.b) * dz) / lenSq;
+      if (requireMonotonicLuma) {
+        if (tRaw < 0.03 || tRaw > 0.97) continue;
+        const lumaB = 0.299 * b.r + 0.587 * b.g + 0.114 * b.b;
+        if (lumaP < Math.min(lumaA, lumaB) - 10 || lumaP > Math.max(lumaA, lumaB) + 10) {
+          continue;
+        }
+      }
+      const t = Math.max(0, Math.min(1, tRaw));
       const pr = a.r + t * dx;
       const pg = a.g + t * dy;
       const pb = a.b + t * dz;
       const dist = Math.hypot(p.r - pr, p.g - pg, p.b - pb);
-      if (dist <= maxPerpDist) return true;
+      const effMaxPerp = requireMonotonicLuma
+        ? Math.min(maxPerpDist, Math.max(24, Math.sqrt(lenSq) * 0.17))
+        : maxPerpDist;
+      if (dist <= effMaxPerp) return true;
     }
   }
   return false;

@@ -1,0 +1,273 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidHexOrEmpty(val, maxLen) {
+      return val is string &&
+        val.size() <= maxLen &&
+        (val.size() == 0 || val.matches('^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$'));
+    }
+
+    function isValidAllowedCurves(curves) {
+      return curves is map &&
+        curves.keys().hasAll([
+          'line',
+          'cubic',
+          'quadratic',
+          'circular_arc',
+          'elliptical_arc'
+        ]) &&
+        curves.keys().hasOnly([
+          'line',
+          'cubic',
+          'quadratic',
+          'circular_arc',
+          'elliptical_arc'
+        ]) &&
+        curves.line is bool &&
+        curves.cubic is bool &&
+        curves.quadratic is bool &&
+        curves.circular_arc is bool &&
+        curves.elliptical_arc is bool;
+    }
+
+    function isValidConfigSnapshot(cfg) {
+      return cfg is map &&
+        cfg.keys().hasAll([
+          'max_colors',
+          'min_area_px',
+          'palette_tolerance',
+          'restoration_mode',
+          'curve_error_tolerance',
+          'corner_threshold_deg',
+          'path_optimization',
+          'shape_stacking',
+          'draw_style',
+          'flatten_parameterized',
+          'auto_remove_background',
+          'subpixel_precision',
+          'gap_filler_enabled',
+          'gap_filler_stroke_width',
+          'dxf_level',
+          'outline_stroke_width',
+          'monochrome_threshold',
+          'allowed_curves'
+        ]) &&
+        cfg.keys().hasOnly([
+          'max_colors',
+          'min_area_px',
+          'palette_tolerance',
+          'restoration_mode',
+          'curve_error_tolerance',
+          'corner_threshold_deg',
+          'path_optimization',
+          'shape_stacking',
+          'draw_style',
+          'flatten_parameterized',
+          'auto_remove_background',
+          'subpixel_precision',
+          'gap_filler_enabled',
+          'gap_filler_stroke_width',
+          'dxf_level',
+          'outline_stroke_width',
+          'monochrome_threshold',
+          'allowed_curves'
+        ]) &&
+        cfg.max_colors is int &&
+        cfg.max_colors >= 0 &&
+        cfg.max_colors <= 256 &&
+        cfg.min_area_px is number &&
+        cfg.min_area_px >= 0 &&
+        cfg.min_area_px <= 12 &&
+        cfg.palette_tolerance is int &&
+        cfg.palette_tolerance >= 2 &&
+        cfg.palette_tolerance <= 96 &&
+        cfg.restoration_mode is string &&
+        cfg.restoration_mode.size() <= 16 &&
+        cfg.restoration_mode in ['off', 'light', 'strong'] &&
+        cfg.curve_error_tolerance is number &&
+        cfg.curve_error_tolerance >= 0.2 &&
+        cfg.curve_error_tolerance <= 1.5 &&
+        cfg.corner_threshold_deg is int &&
+        cfg.corner_threshold_deg >= 15 &&
+        cfg.corner_threshold_deg <= 120 &&
+        cfg.path_optimization is string &&
+        cfg.path_optimization.size() <= 16 &&
+        cfg.path_optimization in ['minimal', 'balanced', 'aggressive'] &&
+        cfg.shape_stacking is string &&
+        cfg.shape_stacking.size() <= 16 &&
+        cfg.shape_stacking in ['cutouts', 'stacked'] &&
+        cfg.draw_style is string &&
+        cfg.draw_style.size() <= 16 &&
+        cfg.draw_style in ['fill_shapes', 'stroke_edges'] &&
+        cfg.flatten_parameterized is bool &&
+        cfg.auto_remove_background is bool &&
+        cfg.subpixel_precision is bool &&
+        cfg.gap_filler_enabled is bool &&
+        cfg.gap_filler_stroke_width is number &&
+        cfg.gap_filler_stroke_width >= 0.5 &&
+        cfg.gap_filler_stroke_width <= 4 &&
+        cfg.dxf_level is string &&
+        cfg.dxf_level.size() <= 16 &&
+        cfg.dxf_level in ['R12', 'R2000', 'R2018'] &&
+        cfg.outline_stroke_width is number &&
+        cfg.outline_stroke_width >= 0.5 &&
+        cfg.outline_stroke_width <= 6 &&
+        cfg.monochrome_threshold is int &&
+        cfg.monochrome_threshold >= -1 &&
+        cfg.monochrome_threshold <= 254 &&
+        isValidAllowedCurves(cfg.allowed_curves);
+    }
+
+    function isValidConversion(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'sourceType',
+          'sampleId',
+          'width',
+          'height',
+          'detectedColors',
+          'outputShapes',
+          'svgByteSize',
+          'processingTimeMs',
+          'colorMode',
+          'canvasBackground',
+          'paletteHexes',
+          'svgContent',
+          'svgTruncated',
+          'configSnapshot',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'sourceType',
+          'sampleId',
+          'width',
+          'height',
+          'detectedColors',
+          'outputShapes',
+          'svgByteSize',
+          'processingTimeMs',
+          'colorMode',
+          'canvasBackground',
+          'paletteHexes',
+          'svgContent',
+          'svgTruncated',
+          'configSnapshot',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerId == request.auth.uid &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 120 &&
+        data.sourceType is string &&
+        data.sourceType.size() <= 16 &&
+        data.sourceType in ['sample', 'upload'] &&
+        data.sampleId is string &&
+        data.sampleId.size() <= 64 &&
+        (data.sourceType == 'upload' || data.sampleId.size() >= 1) &&
+        data.width is int &&
+        data.width >= 1 &&
+        data.width <= 16384 &&
+        data.height is int &&
+        data.height >= 1 &&
+        data.height <= 16384 &&
+        data.detectedColors is int &&
+        data.detectedColors >= 0 &&
+        data.detectedColors <= 512 &&
+        data.outputShapes is int &&
+        data.outputShapes >= 0 &&
+        data.outputShapes <= 50000 &&
+        data.svgByteSize is int &&
+        data.svgByteSize >= 0 &&
+        data.svgByteSize <= 10485760 &&
+        data.processingTimeMs is number &&
+        data.processingTimeMs >= 0 &&
+        data.processingTimeMs <= 300000 &&
+        data.colorMode is string &&
+        data.colorMode.size() <= 32 &&
+        data.colorMode in [
+          'full_color',
+          'limited_color',
+          'grayscale',
+          'monochrome',
+          'pure_outline'
+        ] &&
+        isValidHexOrEmpty(data.canvasBackground, 16) &&
+        data.paletteHexes is list &&
+        data.paletteHexes.size() <= 32 &&
+        (data.paletteHexes.size() == 0 ||
+          (data.paletteHexes[0] is string && data.paletteHexes[0].size() <= 16)) &&
+        data.svgContent is string &&
+        data.svgContent.size() <= 250000 &&
+        data.svgTruncated is bool &&
+        isValidConfigSnapshot(data.configSnapshot) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /conversions/{conversionId} {
+      allow get: if isSignedIn() &&
+        isValidId(conversionId) &&
+        existing().ownerId == request.auth.uid;
+
+      allow list: if isSignedIn() &&
+        resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(conversionId) &&
+        isValidConversion(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(conversionId) &&
+        isValidConversion(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']);
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(conversionId) &&
+        existing().ownerId == request.auth.uid;
+    }
+  }
+}

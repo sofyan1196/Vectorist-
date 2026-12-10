@@ -1,0 +1,32 @@
+experiment:
+  name: vektoris_planar_seg_edge_v1
+  version: "0.1.0"
+  seed: 42
+
+dataset:
+  image_size: 256
+  num_samples: 600
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+  in_channels: 4 # RGBA 32-bit input
+
+model:
+  architecture: unet # options: unet | deeplabv3plus
+  base_channels: 32
+  num_seg_classes: 2 # background, foreground (or multi-region)
+  predict_edges: true
+  predict_corners: true
+
+training:
+  epochs: 30
+  batch_size: 8
+  learning_rate: 0.0003
+  weight_decay: 0.0001
+  mixed_precision: true
+  loss_weights:
+    segmentation_bce: 1.0
+    segmentation_dice: 1.0
+    edge_bce: 1.25
+    corner_bce: 0.75
+  early_stopping_patience: 7

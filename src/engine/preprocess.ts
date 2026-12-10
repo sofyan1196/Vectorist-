@@ -1,5 +1,5 @@
 import { PlanarGraphData } from './planarGraph';
-import { CurveSegment, Point2D, RasterRestorationMode } from './types';
+import { ColorMode, CurveSegment, Point2D, RasterRestorationMode } from './types';
 
 export interface PreprocessResult {
   data: Uint8ClampedArray;
@@ -8,15 +8,85 @@ export interface PreprocessResult {
   scale: number;
 }
 
+export function computeOtsuThreshold(data: Uint8ClampedArray): number {
+  const hist = new Uint32Array(256);
+  let total = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 24) continue;
+    const lum = Math.max(
+      0,
+      Math.min(255, Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]))
+    );
+    hist[lum]++;
+    total++;
+  }
+  if (total === 0) return 128;
+
+  let sum = 0;
+  for (let t = 0; t < 256; t++) sum += t * hist[t];
+
+  let sumB = 0;
+  let wB = 0;
+  let maxVar = -1;
+  let threshold = 128;
+
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t];
+    if (wB === 0) continue;
+    const wF = total - wB;
+    if (wF === 0) break;
+    sumB += t * hist[t];
+    const mB = sumB / wB;
+    const mF = (sum - sumB) / wF;
+    const betweenVar = wB * wF * (mB - mF) * (mB - mF);
+    if (betweenVar > maxVar) {
+      maxVar = betweenVar;
+      threshold = t;
+    }
+  }
+  return threshold;
+}
+
+export function applyColorModeTransform(
+  src: Uint8ClampedArray,
+  colorMode: ColorMode = 'full_color',
+  monochromeThreshold = -1
+): Uint8ClampedArray {
+  if (colorMode !== 'grayscale' && colorMode !== 'monochrome') {
+    return src;
+  }
+  const out = new Uint8ClampedArray(src.length);
+  const thr =
+    colorMode === 'monochrome'
+      ? monochromeThreshold >= 0
+        ? Math.max(0, Math.min(255, monochromeThreshold))
+        : computeOtsuThreshold(src)
+      : 0;
+
+  for (let i = 0; i < src.length; i += 4) {
+    const lum = Math.round(0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2]);
+    const val = colorMode === 'monochrome' ? (lum >= thr ? 255 : 0) : lum;
+    out[i] = val;
+    out[i + 1] = val;
+    out[i + 2] = val;
+    out[i + 3] = src[i + 3];
+  }
+  return out;
+}
+
 export interface RasterDegradationReport {
   isLowRes: boolean;
   hasBlockNoise: boolean;
+  hasAliasing?: boolean;
   shouldSuggestRestoration: boolean;
+  recommendedMode?: RasterRestorationMode;
 }
 
 /**
- * Detects whether an uploaded raster is low-resolution (< 160px) or exhibits
- * jagged aliasing / JPEG compression block noise so the UI can recommend restoration.
+ * Detects whether an uploaded raster is low-resolution (< 160px), exhibits
+ * JPEG compression block/ringing noise (measured on active edge/detail regions
+ * so large flat backgrounds do not mask edge artifacts), or has hard-aliased
+ * staircase boundaries.
  */
 export function detectRasterDegradation(
   data: Uint8ClampedArray,
@@ -28,7 +98,15 @@ export function detectRasterDegradation(
 
   let noisySamples = 0;
   let totalSamples = 0;
-  const step = Math.max(1, Math.floor(Math.min(width, height) / 80));
+  let activeSamples = 0;
+  let staircaseEdges = 0;
+  let aaRampEdges = 0;
+  let totalHighEdges = 0;
+
+  const step = Math.max(
+    1,
+    Math.floor(Math.sqrt((width * height) / 14000))
+  );
 
   for (let y = 1; y < height - 1; y += step) {
     for (let x = 1; x < width - 1; x += step) {
@@ -45,6 +123,17 @@ export function detectRasterDegradation(
       const id = ((y + 1) * width + x) * 4;
       const iu = ((y - 1) * width + x) * 4;
 
+      const dR = Math.abs(r - data[ir]) + Math.abs(g - data[ir + 1]) + Math.abs(b - data[ir + 2]);
+      const dL = Math.abs(r - data[il]) + Math.abs(g - data[il + 1]) + Math.abs(b - data[il + 2]);
+      const dD = Math.abs(r - data[id]) + Math.abs(g - data[id + 1]) + Math.abs(b - data[id + 2]);
+      const dU = Math.abs(r - data[iu]) + Math.abs(g - data[iu + 1]) + Math.abs(b - data[iu + 2]);
+
+      const maxDiff = Math.max(dR, dL, dD, dU);
+      const avgDiff = (dR + dL + dD + dU) / 4;
+
+      if (maxDiff < 8) continue;
+      activeSamples++;
+
       const lapR = Math.abs(
         r - 0.25 * (data[ir] + data[il] + data[id] + data[iu])
       );
@@ -56,52 +145,74 @@ export function detectRasterDegradation(
       );
       const lapMag = lapR + lapG + lapB;
 
-      const avgDiff =
-        (Math.abs(r - data[ir]) +
-          Math.abs(g - data[ir + 1]) +
-          Math.abs(b - data[ir + 2]) +
-          Math.abs(r - data[il]) +
-          Math.abs(g - data[il + 1]) +
-          Math.abs(b - data[il + 2]) +
-          Math.abs(r - data[id]) +
-          Math.abs(g - data[id + 1]) +
-          Math.abs(b - data[id + 2]) +
-          Math.abs(r - data[iu]) +
-          Math.abs(g - data[iu + 1]) +
-          Math.abs(b - data[iu + 2])) /
-        4;
-
-      // Oscillating 1px ringing / speckle noise (high Laplacian relative to smooth gradients)
-      if (avgDiff >= 10 && avgDiff <= 65 && lapMag >= 8) {
+      // Oscillating 1px ringing / JPEG mosquito noise near details
+      if (avgDiff >= 8 && avgDiff <= 72 && lapMag >= 7) {
         noisySamples++;
+      }
+
+      // Hard-aliased staircase vs smooth AA ramp check
+      const maxX = Math.max(dR, dL);
+      const maxY = Math.max(dD, dU);
+      if (maxX >= 45 || maxY >= 45) {
+        totalHighEdges++;
+        const minX = Math.min(dR, dL);
+        const minY = Math.min(dD, dU);
+        if (maxX >= 55 && maxY >= 55 && minX <= 8 && minY <= 8) {
+          staircaseEdges++;
+        }
+        // Smooth AA pixel has non-trivial gradual gradient on BOTH opposite sides of an axis
+        if ((maxX >= 45 && minX >= 14) || (maxY >= 45 && minY >= 14)) {
+          aaRampEdges++;
+        }
       }
     }
   }
 
-  const noiseRatio = totalSamples > 0 ? noisySamples / totalSamples : 0;
-  const hasBlockNoise = noiseRatio > 0.14;
+  const globalNoiseRatio = totalSamples > 0 ? noisySamples / totalSamples : 0;
+  const activeNoiseRatio = activeSamples >= 25 ? noisySamples / activeSamples : 0;
+  const staircaseRatio =
+    totalHighEdges >= 20 ? staircaseEdges / totalHighEdges : 0;
+  const aaRampRatio =
+    totalHighEdges >= 20 ? aaRampEdges / totalHighEdges : 1;
+
+  const hasBlockNoise = globalNoiseRatio > 0.14 || activeNoiseRatio > 0.26;
+  const hasAliasing =
+    staircaseRatio > 0.42 || (staircaseRatio > 0.16 && aaRampRatio < 0.12);
+  const shouldSuggestRestoration = isLowRes || hasBlockNoise || hasAliasing;
+
+  let recommendedMode: RasterRestorationMode = 'off';
+  if (isLowRes || globalNoiseRatio > 0.18 || activeNoiseRatio > 0.40) {
+    recommendedMode = 'strong';
+  } else if (shouldSuggestRestoration) {
+    recommendedMode = 'light';
+  }
 
   return {
     isLowRes,
     hasBlockNoise,
-    shouldSuggestRestoration: isLowRes || hasBlockNoise,
+    hasAliasing,
+    shouldSuggestRestoration,
+    recommendedMode,
   };
 }
 
 /**
  * Restores pixelated, low-resolution, or compression-noisy rasters prior to
  * color segmentation and planar graph tracing:
- * - 'light': edge-preserving bilateral denoise + 2x bilinear AA reconstruction (if small) or mild AA pass
- * - 'strong': 2-pass tight-sigma bilateral denoise + 2x bilinear super-sampling + controlled AA contour filter
+ * - 'light': edge-preserving bilateral denoise + edge-directed 2x AA super-sampling
+ * - 'strong': 2-pass bilateral denoise + edge-directed 2x super-sampling + AA contour filter
  */
 export function preprocessRaster(
   src: Uint8ClampedArray,
   width: number,
   height: number,
-  mode: RasterRestorationMode
+  mode: RasterRestorationMode,
+  colorMode: ColorMode = 'full_color',
+  monochromeThreshold = -1
 ): PreprocessResult {
   if (mode === 'off') {
-    return { data: src, width, height, scale: 1 };
+    const transformed = applyColorModeTransform(src, colorMode, monochromeThreshold);
+    return { data: transformed, width, height, scale: 1 };
   }
 
   // 1. Edge-preserving bilateral denoise in native space (tight sigmaColor prevents distinct hues/outlines from bleeding)
@@ -110,31 +221,35 @@ export function preprocessRaster(
     width,
     height,
     mode === 'strong' ? 2 : 1,
-    mode === 'strong' ? 1.8 : 1.1,
-    mode === 'strong' ? 32 : 24
+    mode === 'strong' ? 1.8 : 1.15,
+    mode === 'strong' ? 36 : 26
   );
 
   if (mode === 'strong') {
-    work = applyBilateralFilter(work, width, height, 2, 1.5, 22);
+    work = applyBilateralFilter(work, width, height, 2, 1.5, 24);
   }
 
-  // 2. Super-sample 2x via smooth bilinear interpolation when dimensions allow
-  // so 1px staircases and low-res icons become smooth sub-pixel anti-aliased ramps
-  const maxDim = Math.max(width, height);
-  const canUpscale2x = maxDim <= 280;
+  // 2. Edge-directed 2x super-sampling when pixel count fits interactive budget (up to ~360k px, e.g. 800x450)
+  // so 1-2px staircases, JPEG-aliased text, and low-res icons become smooth sub-pixel anti-aliased contours
+  const pixelCount = width * height;
+  const canUpscale2x = pixelCount <= 360000 && Math.max(width, height) <= 820;
 
   if (canUpscale2x) {
     const w2 = width * 2;
     const h2 = height * 2;
-    let up = upsampleBilinear2x(work, width, height);
-    // Gentle single-pass AA contour smoothing breaks upscaled 2px staircases without dissolving 1-2px outlines
-    up = applyGaussian3x3(up, w2, h2, mode === 'strong' ? 0.55 : 0.32);
-    return { data: up, width: w2, height: h2, scale: 2 };
+    let up = upsampleEdgeDirected2x(work, width, height, mode === 'strong');
+    // Multi-pass AA contour feathering turns 1x/2x staircase treads into continuous sub-pixel gradients
+    const featherStrength = mode === 'strong' ? 0.62 : 0.46;
+    up = applyGaussian3x3(up, w2, h2, featherStrength);
+    up = applyGaussian3x3(up, w2, h2, featherStrength);
+    const transformed = applyColorModeTransform(up, colorMode, monochromeThreshold);
+    return { data: transformed, width: w2, height: h2, scale: 2 };
   }
 
-  // For larger already-upscaled blocky images (>= 281px), apply a single mild contour pass
-  work = applyGaussian3x3(work, width, height, mode === 'strong' ? 0.38 : 0.22);
-  return { data: work, width, height, scale: 1 };
+  // For extra-large images (> 360k px), apply a single mild contour pass
+  work = applyGaussian3x3(work, width, height, mode === 'strong' ? 0.36 : 0.20);
+  const transformed = applyColorModeTransform(work, colorMode, monochromeThreshold);
+  return { data: transformed, width, height, scale: 1 };
 }
 
 function applyBilateralFilter(
@@ -149,7 +264,28 @@ function applyBilateralFilter(
   const twoSigmaSpaceSq = 2 * sigmaSpace * sigmaSpace;
   const twoSigmaColorSq = 2 * sigmaColor * sigmaColor;
 
+  const winSize = radius * 2 + 1;
+  const spaceLut = new Float64Array(winSize * winSize);
+  for (let dy = -radius; dy <= radius; dy++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      spaceLut[(dy + radius) * winSize + (dx + radius)] = Math.exp(
+        -(dx * dx + dy * dy) / twoSigmaSpaceSq
+      );
+    }
+  }
+
+  // Precompute exponential color-distance LUT (quantized by 4) for 10x faster bilateral filtering
+  const maxColorSq = 4 * 255 * 255;
+  const lutStep = 16;
+  const colorLutLen = Math.ceil(maxColorSq / lutStep) + 2;
+  const colorLut = new Float64Array(colorLutLen);
+  for (let i = 0; i < colorLutLen; i++) {
+    colorLut[i] = Math.exp(-(i * lutStep) / twoSigmaColorSq);
+  }
+
   for (let y = 0; y < height; y++) {
+    const yMin = Math.max(0, y - radius);
+    const yMax = Math.min(height - 1, y + radius);
     for (let x = 0; x < width; x++) {
       const centerIdx = (y * width + x) * 4;
       const cr = src[centerIdx];
@@ -163,31 +299,28 @@ function applyBilateralFilter(
       let sumA = 0;
       let sumW = 0;
 
-      const yMin = Math.max(0, y - radius);
-      const yMax = Math.min(height - 1, y + radius);
       const xMin = Math.max(0, x - radius);
       const xMax = Math.min(width - 1, x + radius);
 
       for (let ny = yMin; ny <= yMax; ny++) {
-        const dy = ny - y;
+        const sRowOffset = (ny - y + radius) * winSize;
+        const nRowBase = ny * width;
         for (let nx = xMin; nx <= xMax; nx++) {
-          const dx = nx - x;
-          const nIdx = (ny * width + nx) * 4;
+          const nIdx = (nRowBase + nx) * 4;
           const nr = src[nIdx];
           const ng = src[nIdx + 1];
           const nb = src[nIdx + 2];
           const na = src[nIdx + 3];
 
-          const spaceDistSq = dx * dx + dy * dy;
-          const colorDistSq =
-            (nr - cr) * (nr - cr) +
-            (ng - cg) * (ng - cg) +
-            (nb - cb) * (nb - cb) +
-            (na - ca) * (na - ca);
+          const dr = nr - cr;
+          const dg = ng - cg;
+          const db = nb - cb;
+          const da = na - ca;
+          const colorDistSq = dr * dr + dg * dg + db * db + da * da;
 
-          const w = Math.exp(
-            -spaceDistSq / twoSigmaSpaceSq - colorDistSq / twoSigmaColorSq
-          );
+          const w =
+            spaceLut[sRowOffset + (nx - x + radius)] *
+            colorLut[colorDistSq >> 4];
           sumR += nr * w;
           sumG += ng * w;
           sumB += nb * w;
@@ -213,14 +346,21 @@ function applyBilateralFilter(
   return out;
 }
 
-function upsampleBilinear2x(
+function upsampleEdgeDirected2x(
   src: Uint8ClampedArray,
   width: number,
-  height: number
+  height: number,
+  strongEdgeSharpen: boolean
 ): Uint8ClampedArray {
   const w2 = width * 2;
   const h2 = height * 2;
   const out = new Uint8ClampedArray(w2 * h2 * 4);
+
+  const colorDiff = (iA: number, iB: number) =>
+    Math.abs(src[iA] - src[iB]) +
+    Math.abs(src[iA + 1] - src[iB + 1]) +
+    Math.abs(src[iA + 2] - src[iB + 2]) +
+    Math.abs(src[iA + 3] - src[iB + 3]);
 
   for (let y2 = 0; y2 < h2; y2++) {
     const fy = (y2 + 0.5) * 0.5 - 0.5;
@@ -239,18 +379,62 @@ function upsampleBilinear2x(
       const i01 = (y1 * width + x0) * 4;
       const i11 = (y1 * width + x1) * 4;
 
-      const w00 = (1 - tx) * (1 - ty);
-      const w10 = tx * (1 - ty);
-      const w01 = (1 - tx) * ty;
-      const w11 = tx * ty;
+      const dDiag1 = colorDiff(i00, i11);
+      const dDiag2 = colorDiff(i10, i01);
+      const diagContrast = Math.abs(dDiag1 - dDiag2);
 
+      let w00 = (1 - tx) * (1 - ty);
+      let w10 = tx * (1 - ty);
+      let w01 = (1 - tx) * ty;
+      let w11 = tx * ty;
+
+      // Edge-Directed Interpolation: along diagonal edges, suppress cross-edge mixing
+      // so diagonal staircases reconstruct as crisp smooth slopes instead of soft zigzags
+      if (diagContrast > 48 && Math.min(dDiag1, dDiag2) * 2.1 + 24 < Math.max(dDiag1, dDiag2)) {
+        const bias = strongEdgeSharpen ? 0.65 : 0.45;
+        if (dDiag1 < dDiag2) {
+          // Continuous TL <-> BR diagonal
+          const sameSide = (tx - 0.5) * (ty - 0.5);
+          if (sameSide > 0) {
+            const boost = 1 + bias;
+            w00 *= tx < 0.5 ? boost : 1;
+            w11 *= tx > 0.5 ? boost : 1;
+            w10 *= 1 - bias * 0.85;
+            w01 *= 1 - bias * 0.85;
+          } else {
+            // Center of diagonal bridge: favor the TL-BR pair
+            w00 += (w10 + w01) * (bias * 0.35);
+            w11 += (w10 + w01) * (bias * 0.35);
+            w10 *= 1 - bias * 0.7;
+            w01 *= 1 - bias * 0.7;
+          }
+        } else {
+          // Continuous TR <-> BL diagonal
+          const sameSide = (tx - 0.5) * (ty - 0.5);
+          if (sameSide < 0) {
+            const boost = 1 + bias;
+            w10 *= tx > 0.5 ? boost : 1;
+            w01 *= tx < 0.5 ? boost : 1;
+            w00 *= 1 - bias * 0.85;
+            w11 *= 1 - bias * 0.85;
+          } else {
+            w10 += (w00 + w11) * (bias * 0.35);
+            w01 += (w00 + w11) * (bias * 0.35);
+            w00 *= 1 - bias * 0.7;
+            w11 *= 1 - bias * 0.7;
+          }
+        }
+      }
+
+      const wSum = w00 + w10 + w01 + w11;
       const dstIdx = (y2 * w2 + x2) * 4;
       for (let c = 0; c < 4; c++) {
         out[dstIdx + c] = Math.round(
-          src[i00 + c] * w00 +
+          (src[i00 + c] * w00 +
             src[i10 + c] * w10 +
             src[i01 + c] * w01 +
-            src[i11 + c] * w11
+            src[i11 + c] * w11) /
+            wSum
         );
       }
     }

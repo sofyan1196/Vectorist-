@@ -1,41 +1,170 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  User,
+} from 'firebase/auth';
+import { Upload } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArchitectureDocs } from './components/ArchitectureDocs';
+import { EditorToolMode } from './components/EditorCanvas';
+import { HistoryDrawer } from './components/HistoryDrawer';
 import { InspectorPanel } from './components/InspectorPanel';
 import { PalettePanel } from './components/PalettePanel';
 import { TopBar } from './components/TopBar';
 import { VectorViewport, ViewportMode } from './components/VectorViewport';
+import { hydrateVectorDocumentFromSvg } from './editor/svgHydrator';
+import { useEditorHistory } from './editor/useEditorHistory';
+import {
+  createVectorDocumentFromResult,
+  deleteLayer,
+  moveLayerNode,
+  moveLayerOrder,
+  NodeHandleRole,
+  serializeDocumentToSvg,
+  setCanvasBackground,
+  toggleLayerLock,
+  toggleLayerVisibility,
+  updateLayerColor,
+  VectorDocument,
+} from './editor/VectorDocument';
+import { auth, googleProvider } from './firebase';
+import { getAllowedCurvesForPreset, normalizeArgbHex } from './engine/presets';
+import {
+  detectRasterDegradation,
+  RasterDegradationReport,
+} from './engine/preprocess';
+import {
+  assessInputResolution,
+  getDimensionsForResolutionMode,
+  ResolutionAssessment,
+} from './engine/resolutionPolicy';
 import {
   renderSampleToImageData,
   SAMPLE_IMAGES,
   SampleRasterItem,
 } from './engine/sampleImages';
+import { computeRasterSignature } from './engine/stageCache';
 import {
   AIAnalysisResult,
   DEFAULT_CONFIG,
+  InputResolutionMode,
   PaletteRule,
+  PipelineProgress,
+  Point2D,
   VectorizerConfig,
   VectorizeResult,
 } from './engine/types';
-import { vectorizeImageData } from './engine/vectorizer';
 import {
-  detectRasterDegradation,
-  RasterDegradationReport,
-} from './engine/preprocess';
+  deleteConversionHistory,
+  listConversionHistory,
+  renameConversionHistory,
+  restoreConfigFromSnapshot,
+  saveConversionHistory,
+  SavedConversionRecord,
+} from './services/historyService';
+import { VectorJobClient } from './services/vectorJobClient';
 
-interface RasterSource {
+interface EditorSnapshot {
+  config: VectorizerConfig;
+  doc: VectorDocument | null;
+  configRev: number;
+  docSyncedRev: number;
+}
+
+interface RasterVariant {
   imageData: ImageData;
   dataUrl: string;
+  sourceKey: string;
+}
+
+interface RasterSource {
+  highQuality: RasterVariant;
+  fastPreview: RasterVariant | null;
+  aiThumbnailDataUrl: string;
+  assessment: ResolutionAssessment;
   sampleId: string | null;
   fileName: string | null;
 }
 
+function renderScaledCanvasVariant(
+  img: HTMLImageElement,
+  w: number,
+  h: number
+): RasterVariant | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+  const imageData = ctx.getImageData(0, 0, w, h);
+  return {
+    imageData,
+    dataUrl: canvas.toDataURL('image/png'),
+    sourceKey: computeRasterSignature(imageData.data, w, h),
+  };
+}
+
 export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const jobClientRef = useRef<VectorJobClient | null>(null);
+  const prevSourceKeyRef = useRef<string>('');
+  const nextConfigRevRef = useRef<number>(1);
+  const dragBaselineRef = useRef<EditorSnapshot | null>(null);
+  const dragDepthRef = useRef<number>(0);
 
-  const [config, setConfig] = useState<VectorizerConfig>(DEFAULT_CONFIG);
+  const {
+    present,
+    canUndo,
+    canRedo,
+    commit,
+    commitFromBaseline,
+    replacePresent,
+    undo,
+    redo,
+    reset,
+  } = useEditorHistory<EditorSnapshot>({
+    config: DEFAULT_CONFIG,
+    doc: null,
+    configRev: 1,
+    docSyncedRev: 0,
+  });
+
+  const config = present.config;
+  const doc = present.doc;
+
+  const setConfig = useCallback(
+    (
+      updater:
+        | VectorizerConfig
+        | ((prev: VectorizerConfig) => VectorizerConfig)
+    ) => {
+      commit((prev) => {
+        const nextConfig =
+          typeof updater === 'function' ? updater(prev.config) : updater;
+        if (Object.is(nextConfig, prev.config)) return prev;
+        const nextRev = ++nextConfigRevRef.current;
+        return {
+          config: nextConfig,
+          doc: prev.doc,
+          configRev: nextRev,
+          docSyncedRev: prev.docSyncedRev,
+        };
+      });
+    },
+    [commit]
+  );
+
+  const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const [toolMode, setToolMode] = useState<EditorToolMode>('select');
   const [source, setSource] = useState<RasterSource | null>(null);
+  const [resolutionMode, setResolutionMode] =
+    useState<InputResolutionMode>('high_quality');
   const [result, setResult] = useState<VectorizeResult | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [progress, setProgress] = useState<PipelineProgress | null>(null);
   const [viewMode, setViewMode] = useState<ViewportMode>('vector');
 
   const [aiAnalysis, setAiAnalysis] = useState<AIAnalysisResult | null>(null);
@@ -44,57 +173,210 @@ export default function App() {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [degradedReport, setDegradedReport] =
     useState<RasterDegradationReport | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
 
-  const loadSample = useCallback((sample: SampleRasterItem) => {
-    const rendered = renderSampleToImageData(sample);
-    setSource({
-      imageData: rendered.imageData,
-      dataUrl: rendered.dataUrl,
-      sampleId: sample.id,
-      fileName: null,
-    });
-    setConfig((prev) => ({
-      ...prev,
-      processing: {
-        ...prev.processing,
-        palette: [],
-        restoration_mode: 'off',
-      },
-    }));
-    setAiAnalysis(null);
-    setAiError(null);
-    setUploadError(null);
-    setDegradedReport(null);
+  // Firebase Auth & Cloud Conversion History state
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyItems, setHistoryItems] = useState<SavedConversionRecord[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historySaving, setHistorySaving] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historySavedFeedback, setHistorySavedFeedback] = useState<string | null>(
+    null
+  );
+
+  // Initialize persistent Web Worker client
+  useEffect(() => {
+    const client = new VectorJobClient();
+    jobClientRef.current = client;
+    return () => {
+      client.dispose();
+      jobClientRef.current = null;
+    };
   }, []);
+
+  // Listen to Firebase Auth session
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  // Fetch user's cloud history once upon sign-in (no polling)
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user?.uid) {
+      setHistoryItems([]);
+      setHistoryLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setHistoryLoading(true);
+    setHistoryError(null);
+    listConversionHistory(user.uid, 40)
+      .then((items) => {
+        if (!cancelled) setHistoryItems(items);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const raw = err instanceof Error ? err.message : String(err);
+        try {
+          const parsed = JSON.parse(raw) as { error?: string };
+          setHistoryError(
+            parsed.error ?? 'Gagal memuat riwayat konversi dari cloud.'
+          );
+        } catch {
+          setHistoryError(raw);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user?.uid]);
+
+  const loadSample = useCallback(
+    (sample: SampleRasterItem, overrideConfig?: VectorizerConfig) => {
+      const rendered = renderSampleToImageData(sample);
+      const assessment = assessInputResolution(
+        rendered.imageData.width,
+        rendered.imageData.height
+      );
+      const key = computeRasterSignature(
+        rendered.imageData.data,
+        rendered.imageData.width,
+        rendered.imageData.height
+      );
+      setSource({
+        highQuality: {
+          imageData: rendered.imageData,
+          dataUrl: rendered.dataUrl,
+          sourceKey: key,
+        },
+        fastPreview: null,
+        aiThumbnailDataUrl: rendered.dataUrl,
+        assessment,
+        sampleId: sample.id,
+        fileName: null,
+      });
+      setResolutionMode('high_quality');
+      const nextRev = ++nextConfigRevRef.current;
+      const baseCfg = overrideConfig ?? {
+        ...config,
+        processing: {
+          ...config.processing,
+          palette: [],
+          restoration_mode: 'off',
+        },
+      };
+      reset({
+        config: baseCfg,
+        doc: null,
+        configRev: nextRev,
+        docSyncedRev: 0,
+      });
+      setSelectedLayerId(null);
+      setToolMode('select');
+      setAiAnalysis(null);
+      setAiError(null);
+      setUploadError(null);
+      setDegradedReport(null);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [reset]
+  );
 
   // Load initial deterministic sample on first mount
   useEffect(() => {
     loadSample(SAMPLE_IMAGES[0]);
   }, [loadSample]);
 
-  // Run computational geometry vectorization whenever source or config changes
+  const activeVariant =
+    source &&
+    resolutionMode === 'fast_preview' &&
+    source.fastPreview
+      ? source.fastPreview
+      : source?.highQuality ?? null;
+
+  // Dispatch non-blocking Web Worker vectorization with debounced parameter updates & stage cache
   useEffect(() => {
-    if (!source) return;
+    if (!activeVariant || !jobClientRef.current) return;
+
+    // Skip worker vectorization when viewing an SVG snapshot directly hydrated from cloud history
+    if (
+      activeVariant.sourceKey.startsWith('history-') &&
+      present.docSyncedRev === present.configRev
+    ) {
+      return;
+    }
+
+    const isNewSource = prevSourceKeyRef.current !== activeVariant.sourceKey;
+    prevSourceKeyRef.current = activeVariant.sourceKey;
+    const dispatchedRev = present.configRev;
+
     setIsProcessing(true);
-    const timer = window.setTimeout(() => {
-      try {
-        const vecResult = vectorizeImageData(
-          source.imageData.data,
-          source.imageData.width,
-          source.imageData.height,
-          config
-        );
-        setResult(vecResult);
-      } finally {
-        setIsProcessing(false);
+    setProgress({
+      stage: 'preprocess',
+      percent: 6,
+      label: 'Menyiapkan antrian worker...',
+    });
+
+    jobClientRef.current.schedule(
+      {
+        sourceKey: activeVariant.sourceKey,
+        data: activeVariant.imageData.data,
+        width: activeVariant.imageData.width,
+        height: activeVariant.imageData.height,
+        config,
+        debounceMs: isNewSource ? 0 : 60,
+      },
+      {
+        onProgress: (p) => setProgress(p),
+        onSuccess: (vecResult) => {
+          setResult(vecResult);
+          setIsProcessing(false);
+          setProgress(null);
+          replacePresent((curr) => {
+            if (
+              curr.configRev !== dispatchedRev ||
+              curr.docSyncedRev === dispatchedRev
+            ) {
+              return curr;
+            }
+            return {
+              ...curr,
+              doc: createVectorDocumentFromResult(
+                vecResult,
+                curr.config,
+                curr.doc?.canvasBackground ?? null
+              ),
+              docSyncedRev: dispatchedRev,
+            };
+          });
+        },
+        onError: (errMsg) => {
+          setUploadError(errMsg);
+          setIsProcessing(false);
+          setProgress(null);
+        },
+        onCancelled: () => {
+          // Newer job has already taken over
+        },
       }
-    }, 16);
-    return () => window.clearTimeout(timer);
-  }, [source, config]);
+    );
+  }, [activeVariant, config, present.configRev, present.docSyncedRev, replacePresent]);
 
   const handleFileUpload = (file: File) => {
     if (!file.type.startsWith('image/')) {
-      setUploadError('Format berkas tidak didukung. Unggah gambar PNG, JPG, atau WebP.');
+      setUploadError(
+        'Format berkas tidak didukung. Unggah gambar PNG, JPG, JPEG, atau WebP.'
+      );
       return;
     }
     setUploadError(null);
@@ -104,36 +386,89 @@ export default function App() {
       const dataUrl = reader.result as string;
       const img = new Image();
       img.onload = () => {
-        const maxDim = 800;
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const w = Math.max(8, Math.round(img.width * scale));
-        const h = Math.max(8, Math.round(img.height * scale));
+        // Preserve full natural image dimensions (zero silent truncation to 800px)
+        const assessment = assessInputResolution(img.width, img.height);
+        const hqVariant = renderScaledCanvasVariant(
+          img,
+          assessment.naturalWidth,
+          assessment.naturalHeight
+        );
+        if (!hqVariant) return;
 
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
+        const fastVariant = assessment.hasSeparateFastPreview
+          ? renderScaledCanvasVariant(
+              img,
+              assessment.fastPreviewWidth,
+              assessment.fastPreviewHeight
+            )
+          : null;
 
-        ctx.clearRect(0, 0, w, h);
-        ctx.drawImage(img, 0, 0, w, h);
-        const imageData = ctx.getImageData(0, 0, w, h);
-        const degradation = detectRasterDegradation(imageData.data, w, h);
+        // Compact AI Vision payload <= 1024px so Gemini analysis remains fast on multi-megapixel uploads
+        const aiScale = Math.min(
+          1,
+          1024 / Math.max(assessment.naturalWidth, assessment.naturalHeight)
+        );
+        const aiThumbVariant =
+          aiScale < 1
+            ? renderScaledCanvasVariant(
+                img,
+                Math.max(8, Math.round(assessment.naturalWidth * aiScale)),
+                Math.max(8, Math.round(assessment.naturalHeight * aiScale))
+              )
+            : null;
+
+        const degradation = detectRasterDegradation(
+          hqVariant.imageData.data,
+          hqVariant.imageData.width,
+          hqVariant.imageData.height
+        );
+        const recMode = degradation.recommendedMode ?? 'off';
+        const autoRestore =
+          degradation.shouldSuggestRestoration && recMode !== 'off';
 
         setSource({
-          imageData,
-          dataUrl: canvas.toDataURL('image/png'),
+          highQuality: hqVariant,
+          fastPreview: fastVariant,
+          aiThumbnailDataUrl: aiThumbVariant?.dataUrl ?? hqVariant.dataUrl,
+          assessment,
           sampleId: null,
           fileName: file.name,
         });
-        setConfig((prev) => ({
-          ...prev,
-          curve_error_tolerance: DEFAULT_CONFIG.curve_error_tolerance,
-          processing: {
-            ...DEFAULT_CONFIG.processing,
-            palette: [],
+        // Keep full original dimensions active by default
+        setResolutionMode('high_quality');
+        const nextRev = ++nextConfigRevRef.current;
+        reset({
+          config: {
+            ...config,
+            curve_error_tolerance: autoRestore
+              ? recMode === 'strong'
+                ? 0.7
+                : 0.55
+              : DEFAULT_CONFIG.curve_error_tolerance,
+            processing: {
+              ...DEFAULT_CONFIG.processing,
+              palette: [],
+              restoration_mode: autoRestore ? recMode : 'off',
+              palette_tolerance: autoRestore
+                ? recMode === 'strong'
+                  ? 32
+                  : 28
+                : DEFAULT_CONFIG.processing.palette_tolerance,
+              shapes: {
+                min_area_px: autoRestore
+                  ? recMode === 'strong'
+                    ? 1.5
+                    : 0.75
+                  : DEFAULT_CONFIG.processing.shapes.min_area_px,
+              },
+            },
           },
-        }));
+          doc: null,
+          configRev: nextRev,
+          docSyncedRev: 0,
+        });
+        setSelectedLayerId(null);
+        setToolMode('select');
         setDegradedReport(
           degradation.shouldSuggestRestoration ? degradation : null
         );
@@ -184,14 +519,14 @@ export default function App() {
   };
 
   const handleRunAIAnalysis = async () => {
-    if (!source || !result) return;
+    if (!source || !activeVariant || !result) return;
     setAiLoading(true);
     setAiError(null);
 
     const degradationInfo = detectRasterDegradation(
-      source.imageData.data,
-      source.imageData.width,
-      source.imageData.height
+      activeVariant.imageData.data,
+      activeVariant.imageData.width,
+      activeVariant.imageData.height
     );
 
     try {
@@ -203,7 +538,7 @@ export default function App() {
           Accept: 'application/json',
         },
         body: JSON.stringify({
-          imageBase64: source.dataUrl,
+          imageBase64: source.aiThumbnailDataUrl,
           mimeType: 'image/png',
           currentStats: {
             width: result.stats.width,
@@ -243,7 +578,8 @@ export default function App() {
 
       if (!response.ok) {
         throw new Error(
-          payload?.error || `Gagal menjalankan analisis AI (HTTP ${response.status}).`
+          payload?.error ||
+            `Gagal menjalankan analisis AI (HTTP ${response.status}).`
         );
       }
       setAiAnalysis(payload.analysis as AIAnalysisResult);
@@ -263,30 +599,7 @@ export default function App() {
     alsoRemoveBg = false
   ) => {
     const r = rec.recommendedConfig;
-    const allowedCurves =
-      r.curve_preset === 'illustrator'
-        ? {
-            line: true,
-            cubic: true,
-            quadratic: false,
-            circular_arc: false,
-            elliptical_arc: false,
-          }
-        : r.curve_preset === 'cad'
-          ? {
-              line: true,
-              cubic: false,
-              quadratic: false,
-              circular_arc: true,
-              elliptical_arc: true,
-            }
-          : {
-              line: true,
-              cubic: true,
-              quadratic: true,
-              circular_arc: true,
-              elliptical_arc: true,
-            };
+    const allowedCurves = getAllowedCurvesForPreset(r.curve_preset);
 
     setConfig((prev) => {
       let nextPalette = prev.processing.palette;
@@ -295,11 +608,7 @@ export default function App() {
         rec.backgroundRecommendation.shouldRemove &&
         rec.backgroundRecommendation.targetHex
       ) {
-        const rawHex = rec.backgroundRecommendation.targetHex.trim();
-        const normalized = rawHex.startsWith('#')
-          ? rawHex.toUpperCase()
-          : `#${rawHex.toUpperCase()}`;
-        const fullHex = normalized.length === 7 ? `${normalized}FF` : normalized;
+        const fullHex = normalizeArgbHex(rec.backgroundRecommendation.targetHex);
         nextPalette = [
           ...nextPalette.filter((rule) => rule.sourceHex !== fullHex),
           {
@@ -326,6 +635,7 @@ export default function App() {
             Math.min(96, r.palette_tolerance ?? prev.processing.palette_tolerance)
           ),
           restoration_mode: r.restoration_mode ?? prev.processing.restoration_mode,
+          detail_level: 'custom',
           palette: nextPalette,
           shapes: {
             min_area_px: Math.max(0, r.min_area_px),
@@ -348,8 +658,7 @@ export default function App() {
   };
 
   const handleRemoveRecommendedBg = (hex: string) => {
-    const normalized = hex.startsWith('#') ? hex.toUpperCase() : `#${hex.toUpperCase()}`;
-    const fullHex = normalized.length === 7 ? `${normalized}FF` : normalized;
+    const fullHex = normalizeArgbHex(hex);
     handleAddPaletteRule({
       sourceHex: fullHex,
       targetHex: '#00000000',
@@ -364,6 +673,7 @@ export default function App() {
       processing: {
         ...prev.processing,
         restoration_mode: 'strong',
+        detail_level: 'custom',
         palette_tolerance: Math.max(36, prev.processing.palette_tolerance),
         shapes: {
           min_area_px: Math.max(2.0, prev.processing.shapes.min_area_px),
@@ -373,16 +683,390 @@ export default function App() {
     }));
   };
 
+  const formatHistoryError = (err: unknown, fallback: string): string => {
+    const raw = err instanceof Error ? err.message : String(err);
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      return parsed.error ?? fallback;
+    } catch {
+      return raw || fallback;
+    }
+  };
+
+  const handleSignIn = async () => {
+    setHistoryError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err: unknown) {
+      setHistoryError(
+        formatHistoryError(err, 'Gagal masuk dengan akun Google.')
+      );
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+      setHistoryItems([]);
+      setHistorySavedFeedback(null);
+    } catch (err: unknown) {
+      setHistoryError(formatHistoryError(err, 'Gagal keluar dari akun.'));
+    }
+  };
+
+  const defaultHistoryTitle = useMemo(() => {
+    if (source?.fileName) return source.fileName.replace(/\.[^.]+$/, '');
+    if (source?.sampleId) {
+      const match = SAMPLE_IMAGES.find((s) => s.id === source.sampleId);
+      if (match) return match.name;
+    }
+    return 'Konversi Vektoris';
+  }, [source?.fileName, source?.sampleId]);
+
+  const handleSaveToHistory = async (customTitle?: string) => {
+    if (!user?.uid) {
+      setHistoryOpen(true);
+      return;
+    }
+    if (!result) return;
+    setHistorySaving(true);
+    setHistoryError(null);
+    setHistorySavedFeedback(null);
+    try {
+      const svgText = doc ? serializeDocumentToSvg(doc) : result.svg;
+      const saved = await saveConversionHistory({
+        ownerId: user.uid,
+        title: customTitle?.trim() || defaultHistoryTitle,
+        sourceType: source?.sampleId ? 'sample' : 'upload',
+        sampleId: source?.sampleId ?? null,
+        result,
+        config,
+        svgText,
+        canvasBackground: doc?.canvasBackground ?? null,
+      });
+      setHistoryItems((prev) => [saved, ...prev]);
+      setHistorySavedFeedback(
+        saved.svgTruncated
+          ? 'Parameter tersimpan ke cloud (SVG terlalu besar untuk snapshot).'
+          : 'Tersimpan ke Riwayat Cloud.'
+      );
+      setTimeout(() => setHistorySavedFeedback(null), 3200);
+    } catch (err: unknown) {
+      setHistoryError(
+        formatHistoryError(err, 'Gagal menyimpan konversi ke cloud.')
+      );
+      setHistoryOpen(true);
+    } finally {
+      setHistorySaving(false);
+    }
+  };
+
+  const handleRenameHistoryItem = async (id: string, nextTitle: string) => {
+    setHistoryError(null);
+    try {
+      await renameConversionHistory(id, nextTitle);
+      setHistoryItems((prev) =>
+        prev.map((item) =>
+          item.id === id
+            ? { ...item, title: nextTitle, updatedAtMs: Date.now() }
+            : item
+        )
+      );
+    } catch (err: unknown) {
+      setHistoryError(formatHistoryError(err, 'Gagal mengganti nama riwayat.'));
+    }
+  };
+
+  const handleDeleteHistoryItem = async (id: string) => {
+    setHistoryError(null);
+    try {
+      await deleteConversionHistory(id);
+      setHistoryItems((prev) => prev.filter((item) => item.id !== id));
+    } catch (err: unknown) {
+      setHistoryError(formatHistoryError(err, 'Gagal menghapus riwayat.'));
+    }
+  };
+
+  const handleLoadHistoryItem = (item: SavedConversionRecord) => {
+    const restoredConfig = restoreConfigFromSnapshot(
+      item.configSnapshot,
+      item.colorMode
+    );
+
+    if (item.sourceType === 'sample') {
+      const sample =
+        SAMPLE_IMAGES.find((s) => s.id === item.sampleId) ?? SAMPLE_IMAGES[0];
+      loadSample(sample, restoredConfig);
+      return;
+    }
+
+    if (item.svgTruncated || !item.svgContent) {
+      setUploadError(
+        'Snapshot SVG untuk riwayat ini melebihi batas penyimpanan cloud. Hanya konfigurasi parameter yang dipulihkan.'
+      );
+      setConfig(restoredConfig);
+      return;
+    }
+
+    const hydrated = hydrateVectorDocumentFromSvg(
+      item.svgContent,
+      restoredConfig,
+      item.canvasBackground || null,
+      { width: item.width, height: item.height }
+    );
+    const w = hydrated.doc.width;
+    const h = hydrated.doc.height;
+    const assessment = assessInputResolution(w, h);
+    const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+      item.svgContent
+    )}`;
+    const placeholderData = new ImageData(w, h);
+    const historySourceKey = `history-${item.id}`;
+    prevSourceKeyRef.current = historySourceKey;
+
+    setSource({
+      highQuality: {
+        imageData: placeholderData,
+        dataUrl: svgDataUrl,
+        sourceKey: historySourceKey,
+      },
+      fastPreview: null,
+      aiThumbnailDataUrl: svgDataUrl,
+      assessment,
+      sampleId: null,
+      fileName: `${item.title}.svg`,
+    });
+    setResolutionMode('high_quality');
+
+    const nextRev = ++nextConfigRevRef.current;
+    reset({
+      config: restoredConfig,
+      doc: hydrated.doc,
+      configRev: nextRev,
+      docSyncedRev: nextRev,
+    });
+    setResult(hydrated.result);
+    setIsProcessing(false);
+    setProgress(null);
+    setSelectedLayerId(null);
+    setToolMode('select');
+    setDegradedReport(null);
+    setAiAnalysis(null);
+    setAiError(null);
+    setUploadError(null);
+
+    // Asynchronously rasterize the SVG onto an offscreen canvas so subsequent slider tweaks can re-vectorize
+    const img = new Image();
+    img.onload = () => {
+      const variant = renderScaledCanvasVariant(img, w, h);
+      if (!variant) return;
+      setSource((curr) =>
+        curr && curr.highQuality.sourceKey === historySourceKey
+          ? {
+              ...curr,
+              highQuality: {
+                ...variant,
+                sourceKey: historySourceKey,
+              },
+              aiThumbnailDataUrl: variant.dataUrl,
+            }
+          : curr
+      );
+    };
+    img.src = svgDataUrl;
+  };
+
+  // Derive valid selected layer ID so deleted/absent IDs never linger
+  const activeSelectedLayerId = useMemo(
+    () =>
+      doc && selectedLayerId && doc.layers.some((l) => l.id === selectedLayerId)
+        ? selectedLayerId
+        : null,
+    [doc, selectedLayerId]
+  );
+
+  // Interactive VectorDocument mutators recorded into unified history stack
+  const updateDoc = useCallback(
+    (mutator: (d: VectorDocument) => VectorDocument) => {
+      commit((prev) =>
+        prev.doc ? { ...prev, doc: mutator(prev.doc) } : prev
+      );
+    },
+    [commit]
+  );
+
+  const handleToggleLayerVisibility = useCallback(
+    (layerId: string) => updateDoc((d) => toggleLayerVisibility(d, layerId)),
+    [updateDoc]
+  );
+
+  const handleToggleLayerLock = useCallback(
+    (layerId: string) => updateDoc((d) => toggleLayerLock(d, layerId)),
+    [updateDoc]
+  );
+
+  const handleMoveLayerOrder = useCallback(
+    (layerId: string, dir: 'up' | 'down') =>
+      updateDoc((d) => moveLayerOrder(d, layerId, dir)),
+    [updateDoc]
+  );
+
+  const handleUpdateLayerColor = useCallback(
+    (layerId: string, hex: string) =>
+      updateDoc((d) => updateLayerColor(d, layerId, hex)),
+    [updateDoc]
+  );
+
+  const handleDeleteLayer = useCallback(
+    (layerId: string) => {
+      updateDoc((d) => deleteLayer(d, layerId));
+      setSelectedLayerId((curr) => (curr === layerId ? null : curr));
+    },
+    [updateDoc]
+  );
+
+  const handleDeleteSelected = useCallback(() => {
+    if (!activeSelectedLayerId) return;
+    handleDeleteLayer(activeSelectedLayerId);
+  }, [activeSelectedLayerId, handleDeleteLayer]);
+
+  const handleChangeCanvasBackground = useCallback(
+    (hex: string | null) => updateDoc((d) => setCanvasBackground(d, hex)),
+    [updateDoc]
+  );
+
+  const handleBeginNodeDrag = useCallback(() => {
+    dragBaselineRef.current = present;
+  }, [present]);
+
+  const handleMoveNode = useCallback(
+    (
+      layerId: string,
+      loopIndex: number,
+      segIndex: number,
+      role: NodeHandleRole,
+      nextPos: Point2D
+    ) => {
+      replacePresent((prev) =>
+        prev.doc
+          ? {
+              ...prev,
+              doc: moveLayerNode(
+                prev.doc,
+                layerId,
+                loopIndex,
+                segIndex,
+                role,
+                nextPos
+              ),
+            }
+          : prev
+      );
+    },
+    [replacePresent]
+  );
+
+  const handleEndNodeDrag = useCallback(() => {
+    if (dragBaselineRef.current) {
+      commitFromBaseline(dragBaselineRef.current);
+      dragBaselineRef.current = null;
+    }
+  }, [commitFromBaseline]);
+
+  // Global keyboard shortcuts: Undo (Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z / Ctrl+Y), Delete selected layer
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          redo();
+        } else {
+          undo();
+        }
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+      if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        activeSelectedLayerId
+      ) {
+        e.preventDefault();
+        handleDeleteSelected();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeSelectedLayerId, handleDeleteSelected, redo, undo]);
+
+  const activeDims = source
+    ? getDimensionsForResolutionMode(source.assessment, resolutionMode)
+    : null;
+
   return (
     <div
-      className="min-h-screen flex flex-col bg-slate-50 text-slate-900"
+      className="min-h-screen flex flex-col bg-slate-50 text-slate-900 relative"
+      onDragEnter={(e) => {
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+          dragDepthRef.current += 1;
+          setIsDraggingFile(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+          dragDepthRef.current -= 1;
+          if (dragDepthRef.current <= 0) {
+            dragDepthRef.current = 0;
+            setIsDraggingFile(false);
+          }
+        }
+      }}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
+        dragDepthRef.current = 0;
+        setIsDraggingFile(false);
         const file = e.dataTransfer.files?.[0];
         if (file) handleFileUpload(file);
       }}
     >
+      {isDraggingFile && (
+        <div
+          aria-live="polite"
+          className="fixed inset-0 z-50 pointer-events-none bg-blue-600/15 backdrop-blur-[2px] flex items-center justify-center p-6"
+        >
+          <div className="max-w-md w-full bg-white border-2 border-dashed border-blue-500 rounded-2xl p-8 text-center shadow-2xl space-y-3">
+            <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
+              <Upload className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <div className="text-base font-semibold text-slate-900">
+              Lepaskan Gambar untuk Vektorisasi
+            </div>
+            <p className="text-xs text-slate-600">
+              Mendukung PNG, JPG, JPEG, dan WebP pada dimensi resolusi penuh.
+            </p>
+          </div>
+        </div>
+      )}
+
       <input
         ref={fileInputRef}
         type="file"
@@ -396,7 +1080,15 @@ export default function App() {
         }}
       />
 
-      <TopBar onTriggerUpload={() => fileInputRef.current?.click()} />
+      <TopBar
+        onTriggerUpload={() => fileInputRef.current?.click()}
+        onOpenHistory={() => setHistoryOpen(true)}
+        historyCount={historyItems.length}
+        userDisplayName={user?.displayName ?? user?.email ?? null}
+        isSignedIn={Boolean(user)}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
+      />
 
       <main className="flex-1">
         {/* Interactive Vectorization Studio */}
@@ -407,15 +1099,15 @@ export default function App() {
           <div className="mb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div>
               <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight text-balance">
-                Studio Vektorisasi Grafik Planar &amp; Deep Learning AI
+                Studio Vektorisasi Grafik Planar &amp; AI Vision
               </h1>
               <p className="text-sm text-slate-600 mt-1">
                 Konversi raster 32-bit ke vektor SVG &amp; DXF presisi sub-piksel
-                dengan deteksi primitif geometris dan analisis struktur AI.
+                melalui Web Worker latar belakang dan analisis struktur AI.
               </p>
             </div>
             {result && (
-              <div className="text-xs text-slate-600 flex items-center gap-2 shrink-0">
+              <div className="text-xs text-slate-600 flex items-center gap-3 shrink-0 flex-wrap">
                 <span>Simetri: {result.stats.symmetrySummary}</span>
               </div>
             )}
@@ -430,6 +1122,61 @@ export default function App() {
             </div>
           )}
 
+          {/* Resolution Policy & Large Image Memory Warning */}
+          {source?.assessment.hasSeparateFastPreview && (
+            <div
+              className={`mb-4 px-4 py-2.5 rounded-lg border flex flex-wrap items-center justify-between gap-3 text-xs ${
+                source.assessment.isVeryLargeImage
+                  ? 'bg-amber-50 border-amber-200 text-amber-950'
+                  : 'bg-slate-100 border-slate-200 text-slate-800'
+              }`}
+            >
+              <div className="space-y-0.5">
+                <div className="font-medium">
+                  Resolusi Input Aktif: {activeDims?.width}×{activeDims?.height} px
+                  <span className="font-normal text-slate-600">
+                    {' '}
+                    (Asli: {source.assessment.naturalWidth}×
+                    {source.assessment.naturalHeight} px · ~
+                    {source.assessment.estimatedMemoryMb} MB)
+                  </span>
+                </div>
+                {source.assessment.memoryWarning && (
+                  <div className="text-[11px] opacity-90">
+                    {source.assessment.memoryWarning}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setResolutionMode('fast_preview')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                    resolutionMode === 'fast_preview'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Fast Preview ({source.assessment.fastPreviewWidth}×
+                  {source.assessment.fastPreviewHeight})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResolutionMode('high_quality')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                    resolutionMode === 'high_quality'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  High Quality ({source.assessment.naturalWidth}×
+                  {source.assessment.naturalHeight})
+                </button>
+              </div>
+            </div>
+          )}
+
           {degradedReport &&
             config.processing.restoration_mode === 'off' && (
               <div className="mb-4 px-4 py-2.5 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
@@ -437,7 +1184,9 @@ export default function App() {
                   Gambar terdeteksi{' '}
                   {degradedReport.isLowRes
                     ? 'beresolusi rendah (pecah/kotak-kotak)'
-                    : 'memiliki noise atau artefak kompresi'}
+                    : degradedReport.hasAliasing
+                      ? 'memiliki tepi bergerigi atau artefak kompresi'
+                      : 'memiliki noise atau artefak kompresi'}
                   . Aktifkan pemulihan untuk menghaluskan tepi sebelum
                   vektorisasi.
                 </span>
@@ -448,6 +1197,49 @@ export default function App() {
                 >
                   Atasi Gambar Pecah
                 </button>
+              </div>
+            )}
+
+          {degradedReport &&
+            config.processing.restoration_mode !== 'off' && (
+              <div className="mb-4 px-4 py-2 rounded-lg bg-blue-50 border border-blue-200 flex flex-wrap items-center justify-between gap-3 text-xs text-blue-950">
+                <span>
+                  Pemulihan tepi otomatis aktif (
+                  <span className="font-semibold">
+                    {config.processing.restoration_mode === 'strong'
+                      ? 'Kuat'
+                      : 'Ringan'}
+                  </span>
+                  ) untuk meredam tepi bergerigi &amp; artefak JPEG.
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {config.processing.restoration_mode !== 'strong' && (
+                    <button
+                      type="button"
+                      onClick={handleApplyRestorationPreset}
+                      className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium cursor-pointer"
+                    >
+                      Tingkatkan ke Kuat
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        curve_error_tolerance:
+                          DEFAULT_CONFIG.curve_error_tolerance,
+                        processing: {
+                          ...prev.processing,
+                          restoration_mode: 'off',
+                        },
+                      }))
+                    }
+                    className="px-2.5 py-1 rounded border border-blue-300 hover:bg-blue-100 text-blue-900 font-medium cursor-pointer"
+                  >
+                    Mode Normal
+                  </button>
+                </div>
               </div>
             )}
 
@@ -472,26 +1264,73 @@ export default function App() {
             />
 
             <VectorViewport
-              rasterDataUrl={source?.dataUrl ?? null}
+              rasterDataUrl={activeVariant?.dataUrl ?? null}
               result={result}
+              doc={doc}
               isProcessing={isProcessing}
+              progress={progress}
               viewMode={viewMode}
               onChangeViewMode={setViewMode}
+              selectedLayerId={activeSelectedLayerId}
+              toolMode={toolMode}
+              canUndo={canUndo}
+              canRedo={canRedo}
+              onSelectLayer={setSelectedLayerId}
+              onChangeToolMode={setToolMode}
+              onUndo={undo}
+              onRedo={redo}
+              onDeleteSelected={handleDeleteSelected}
+              onBeginNodeDrag={handleBeginNodeDrag}
+              onMoveNode={handleMoveNode}
+              onEndNodeDrag={handleEndNodeDrag}
+              onChangeCanvasBackground={handleChangeCanvasBackground}
             />
 
             <InspectorPanel
               config={config}
               onChangeConfig={setConfig}
               result={result}
+              doc={doc}
+              selectedLayerId={activeSelectedLayerId}
+              toolMode={toolMode}
+              onSelectLayer={setSelectedLayerId}
+              onChangeToolMode={setToolMode}
+              onToggleLayerVisibility={handleToggleLayerVisibility}
+              onToggleLayerLock={handleToggleLayerLock}
+              onMoveLayerOrder={handleMoveLayerOrder}
+              onUpdateLayerColor={handleUpdateLayerColor}
+              onDeleteLayer={handleDeleteLayer}
               aiAnalysis={aiAnalysis}
               aiLoading={aiLoading}
               aiError={aiError}
               onRunAIAnalysis={handleRunAIAnalysis}
               onApplyAIRecommendation={handleApplyAIRecommendation}
               onRemoveRecommendedBg={handleRemoveRecommendedBg}
+              onSaveToHistory={() => void handleSaveToHistory()}
+              savingHistory={historySaving}
+              historySavedFeedback={historySavedFeedback}
             />
           </div>
         </section>
+
+        <HistoryDrawer
+          open={historyOpen}
+          onClose={() => setHistoryOpen(false)}
+          userUid={user?.uid ?? null}
+          userName={user?.displayName ?? user?.email ?? null}
+          authReady={authReady}
+          items={historyItems}
+          loading={historyLoading}
+          saving={historySaving}
+          error={historyError}
+          canSaveCurrent={Boolean(result)}
+          defaultTitle={defaultHistoryTitle}
+          onSignIn={() => void handleSignIn()}
+          onSaveCurrent={(title) => void handleSaveToHistory(title)}
+          onLoadItem={handleLoadHistoryItem}
+          onRenameItem={(id, title) => void handleRenameHistoryItem(id, title)}
+          onDeleteItem={(id) => void handleDeleteHistoryItem(id)}
+        />
 
         {/* Full Technical Description & Engine Architecture */}
         <div className="bg-white border-t border-slate-200">

@@ -13,8 +13,9 @@ import {
   VectorizeStats,
 } from './types';
 
-function fmt(n: number): string {
-  const rounded = Math.round(n * 100) / 100;
+function fmt(n: number, decimals = 2): string {
+  const factor = decimals === 1 ? 10 : decimals === 3 ? 1000 : 100;
+  const rounded = Math.round(n * factor) / factor;
   return Object.is(rounded, -0) ? '0' : String(rounded);
 }
 
@@ -63,7 +64,11 @@ function reverseCurveSegment(seg: CurveSegment): CurveSegment {
   }
 }
 
-export function loopToSvgPathD(loop: PlanarLoop, edges: PlanarEdge[]): string {
+export function loopToSvgPathD(
+  loop: PlanarLoop,
+  edges: PlanarEdge[],
+  decimals = 2
+): string {
   const segs: CurveSegment[] = [];
   for (const ref of loop.edgeRefs) {
     const edge = edges[ref.edgeId];
@@ -74,30 +79,32 @@ export function loopToSvgPathD(loop: PlanarLoop, edges: PlanarEdge[]): string {
   }
   if (segs.length === 0) return '';
 
-  const parts: string[] = [`M ${fmt(segs[0].p0.x)} ${fmt(segs[0].p0.y)}`];
+  const parts: string[] = [
+    `M ${fmt(segs[0].p0.x, decimals)} ${fmt(segs[0].p0.y, decimals)}`,
+  ];
   for (const s of segs) {
     switch (s.type) {
       case 'line':
-        parts.push(`L ${fmt(s.p1.x)} ${fmt(s.p1.y)}`);
+        parts.push(`L ${fmt(s.p1.x, decimals)} ${fmt(s.p1.y, decimals)}`);
         break;
       case 'quadratic':
         parts.push(
-          `Q ${fmt(s.p1.x)} ${fmt(s.p1.y)} ${fmt(s.p2.x)} ${fmt(s.p2.y)}`
+          `Q ${fmt(s.p1.x, decimals)} ${fmt(s.p1.y, decimals)} ${fmt(s.p2.x, decimals)} ${fmt(s.p2.y, decimals)}`
         );
         break;
       case 'cubic':
         parts.push(
-          `C ${fmt(s.p1.x)} ${fmt(s.p1.y)} ${fmt(s.p2.x)} ${fmt(s.p2.y)} ${fmt(s.p3.x)} ${fmt(s.p3.y)}`
+          `C ${fmt(s.p1.x, decimals)} ${fmt(s.p1.y, decimals)} ${fmt(s.p2.x, decimals)} ${fmt(s.p2.y, decimals)} ${fmt(s.p3.x, decimals)} ${fmt(s.p3.y, decimals)}`
         );
         break;
       case 'circular_arc':
         parts.push(
-          `A ${fmt(s.r)} ${fmt(s.r)} 0 ${s.largeArc} ${s.sweep} ${fmt(s.p1.x)} ${fmt(s.p1.y)}`
+          `A ${fmt(s.r, decimals)} ${fmt(s.r, decimals)} 0 ${s.largeArc} ${s.sweep} ${fmt(s.p1.x, decimals)} ${fmt(s.p1.y, decimals)}`
         );
         break;
       case 'elliptical_arc':
         parts.push(
-          `A ${fmt(s.rx)} ${fmt(s.ry)} ${fmt(s.xAxisRotation)} ${s.largeArc} ${s.sweep} ${fmt(s.p1.x)} ${fmt(s.p1.y)}`
+          `A ${fmt(s.rx, decimals)} ${fmt(s.ry, decimals)} ${fmt(s.xAxisRotation, decimals)} ${s.largeArc} ${s.sweep} ${fmt(s.p1.x, decimals)} ${fmt(s.p1.y, decimals)}`
         );
         break;
     }
@@ -106,34 +113,34 @@ export function loopToSvgPathD(loop: PlanarLoop, edges: PlanarEdge[]): string {
   return parts.join(' ');
 }
 
-export function edgeToSvgPathD(edge: PlanarEdge): string {
+export function edgeToSvgPathD(edge: PlanarEdge, decimals = 2): string {
   if (edge.segments.length === 0) return '';
   const parts: string[] = [
-    `M ${fmt(edge.segments[0].p0.x)} ${fmt(edge.segments[0].p0.y)}`,
+    `M ${fmt(edge.segments[0].p0.x, decimals)} ${fmt(edge.segments[0].p0.y, decimals)}`,
   ];
   for (const s of edge.segments) {
     switch (s.type) {
       case 'line':
-        parts.push(`L ${fmt(s.p1.x)} ${fmt(s.p1.y)}`);
+        parts.push(`L ${fmt(s.p1.x, decimals)} ${fmt(s.p1.y, decimals)}`);
         break;
       case 'quadratic':
         parts.push(
-          `Q ${fmt(s.p1.x)} ${fmt(s.p1.y)} ${fmt(s.p2.x)} ${fmt(s.p2.y)}`
+          `Q ${fmt(s.p1.x, decimals)} ${fmt(s.p1.y, decimals)} ${fmt(s.p2.x, decimals)} ${fmt(s.p2.y, decimals)}`
         );
         break;
       case 'cubic':
         parts.push(
-          `C ${fmt(s.p1.x)} ${fmt(s.p1.y)} ${fmt(s.p2.x)} ${fmt(s.p2.y)} ${fmt(s.p3.x)} ${fmt(s.p3.y)}`
+          `C ${fmt(s.p1.x, decimals)} ${fmt(s.p1.y, decimals)} ${fmt(s.p2.x, decimals)} ${fmt(s.p2.y, decimals)} ${fmt(s.p3.x, decimals)} ${fmt(s.p3.y, decimals)}`
         );
         break;
       case 'circular_arc':
         parts.push(
-          `A ${fmt(s.r)} ${fmt(s.r)} 0 ${s.largeArc} ${s.sweep} ${fmt(s.p1.x)} ${fmt(s.p1.y)}`
+          `A ${fmt(s.r, decimals)} ${fmt(s.r, decimals)} 0 ${s.largeArc} ${s.sweep} ${fmt(s.p1.x, decimals)} ${fmt(s.p1.y, decimals)}`
         );
         break;
       case 'elliptical_arc':
         parts.push(
-          `A ${fmt(s.rx)} ${fmt(s.ry)} ${fmt(s.xAxisRotation)} ${s.largeArc} ${s.sweep} ${fmt(s.p1.x)} ${fmt(s.p1.y)}`
+          `A ${fmt(s.rx, decimals)} ${fmt(s.ry, decimals)} ${fmt(s.xAxisRotation, decimals)} ${s.largeArc} ${s.sweep} ${fmt(s.p1.x, decimals)} ${fmt(s.p1.y, decimals)}`
         );
         break;
     }
@@ -595,11 +602,17 @@ export function assembleShapesAndExport(
   // Detect mirror / rotational symmetry hints across centroids
   const symmetrySummary = analyzeSymmetry(orderedShapes, width, height);
 
+  const pathOpt = config.output.path_optimization ?? 'balanced';
+  const decimals = pathOpt === 'minimal' ? 3 : pathOpt === 'aggressive' ? 1 : 2;
+  const isPureOutline = config.processing.color_mode === 'pure_outline';
+  const outlineStrokeWidth = Math.max(0.5, config.output.outline_stroke_width ?? 1.5);
+
   // Collect gap filler edges & blended colors
   const gapFillerColorsSet = new Set<string>();
   const gapFillerLines: string[] = [];
 
   if (
+    !isPureOutline &&
     config.output.draw_style === 'fill_shapes' &&
     config.output.gap_filler.enabled
   ) {
@@ -611,13 +624,13 @@ export function assembleShapesAndExport(
       ) {
         const rgba = hexToRgba(edge.avgGapColorHex);
         if (rgba.a === 0) continue;
-        const d = edgeToSvgPathD(edge);
+        const d = edgeToSvgPathD(edge, decimals);
         if (!d) continue;
         const fillHex = edge.avgGapColorHex.slice(0, 7);
-        const opacity = rgba.a < 255 ? ` stroke-opacity="${fmt(rgba.a / 255)}"` : '';
+        const opacity = rgba.a < 255 ? ` stroke-opacity="${fmt(rgba.a / 255, decimals)}"` : '';
         gapFillerColorsSet.add(edge.avgGapColorHex);
         gapFillerLines.push(
-          `    <path d="${d}" fill="none" stroke="${fillHex}"${opacity} stroke-width="${fmt(config.output.gap_filler.stroke_width)}" stroke-linecap="round" stroke-linejoin="round" />`
+          `    <path d="${d}" fill="none" stroke="${fillHex}"${opacity} stroke-width="${fmt(config.output.gap_filler.stroke_width, decimals)}" stroke-linecap="round" stroke-linejoin="round" />`
         );
       }
     }
@@ -631,7 +644,7 @@ export function assembleShapesAndExport(
   if (config.output.draw_style === 'stroke_edges') {
     svgLines.push(`  <g id="planar-stroke-edges" fill="none" stroke="#0F172A" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">`);
     for (const edge of graph.edges) {
-      const d = edgeToSvgPathD(edge);
+      const d = edgeToSvgPathD(edge, decimals);
       if (d) {
         svgLines.push(`    <path d="${d}" data-edge-id="${edge.id}" />`);
       }
@@ -645,15 +658,20 @@ export function assembleShapesAndExport(
     }
 
     svgLines.push(
-      `  <g id="vector-shapes" data-stacking="${config.output.shape_stacking}">`
+      `  <g id="vector-shapes" data-stacking="${config.output.shape_stacking}"${isPureOutline ? ' data-color-mode="pure_outline"' : ''}>`
     );
 
     for (const sh of orderedShapes) {
       const rgba = hexToRgba(sh.colorHex);
       if (rgba.a === 0) continue;
-      const fill = sh.colorHex.slice(0, 7);
+      const colorBase = sh.colorHex.slice(0, 7);
       const opacityAttr =
-        rgba.a < 255 ? ` fill-opacity="${fmt(rgba.a / 255)}"` : '';
+        rgba.a < 255
+          ? ` ${isPureOutline ? 'stroke-opacity' : 'fill-opacity'}="${fmt(rgba.a / 255, decimals)}"`
+          : '';
+      const paintAttr = isPureOutline
+        ? `fill="none" stroke="${colorBase}" stroke-width="${fmt(outlineStrokeWidth, decimals)}" stroke-linecap="round" stroke-linejoin="round"${opacityAttr}`
+        : `fill="${colorBase}"${opacityAttr}`;
 
       // Emit native geometric primitive if parameterized and flatten=false and no holes
       if (
@@ -664,13 +682,13 @@ export function assembleShapesAndExport(
         const p = sh.parameterized;
         if (p.kind === 'circle') {
           svgLines.push(
-            `    <circle cx="${fmt(p.cx)}" cy="${fmt(p.cy)}" r="${fmt(p.rx)}" fill="${fill}"${opacityAttr} data-shape="${p.kind}" />`
+            `    <circle cx="${fmt(p.cx, decimals)}" cy="${fmt(p.cy, decimals)}" r="${fmt(p.rx, decimals)}" ${paintAttr} data-shape="${p.kind}" />`
           );
           continue;
         }
         if (p.kind === 'ellipse') {
           svgLines.push(
-            `    <ellipse cx="${fmt(p.cx)}" cy="${fmt(p.cy)}" rx="${fmt(p.rx)}" ry="${fmt(p.ry)}" fill="${fill}"${opacityAttr} data-shape="${p.kind}" />`
+            `    <ellipse cx="${fmt(p.cx, decimals)}" cy="${fmt(p.cy, decimals)}" rx="${fmt(p.rx, decimals)}" ry="${fmt(p.ry, decimals)}" ${paintAttr} data-shape="${p.kind}" />`
           );
           continue;
         }
@@ -679,32 +697,32 @@ export function assembleShapesAndExport(
           const y = p.cy - p.height * 0.5;
           const rAttr =
             p.cornerRadius && p.cornerRadius > 0.5
-              ? ` rx="${fmt(p.cornerRadius)}" ry="${fmt(p.cornerRadius)}"`
+              ? ` rx="${fmt(p.cornerRadius, decimals)}" ry="${fmt(p.cornerRadius, decimals)}"`
               : '';
           svgLines.push(
-            `    <rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(p.width)}" height="${fmt(p.height)}"${rAttr} fill="${fill}"${opacityAttr} data-shape="${p.kind}" />`
+            `    <rect x="${fmt(x, decimals)}" y="${fmt(y, decimals)}" width="${fmt(p.width, decimals)}" height="${fmt(p.height, decimals)}"${rAttr} ${paintAttr} data-shape="${p.kind}" />`
           );
           continue;
         }
       }
 
-      const outerD = loopToSvgPathD(sh.outerLoop, graph.edges);
+      const outerD = loopToSvgPathD(sh.outerLoop, graph.edges, decimals);
       if (!outerD) continue;
 
       if (
-        config.output.shape_stacking === 'cutouts' &&
+        (isPureOutline || config.output.shape_stacking === 'cutouts') &&
         sh.holeLoops.length > 0
       ) {
         const holeDs = sh.holeLoops
-          .map((h) => loopToSvgPathD(h, graph.edges))
+          .map((h) => loopToSvgPathD(h, graph.edges, decimals))
           .filter(Boolean);
         const combinedD = [outerD, ...holeDs].join(' ');
         svgLines.push(
-          `    <path d="${combinedD}" fill="${fill}"${opacityAttr} fill-rule="evenodd" />`
+          `    <path d="${combinedD}" ${paintAttr}${isPureOutline ? '' : ' fill-rule="evenodd"'} />`
         );
       } else {
         svgLines.push(
-          `    <path d="${outerD}" fill="${fill}"${opacityAttr} />`
+          `    <path d="${outerD}" ${paintAttr} />`
         );
       }
     }
@@ -714,11 +732,12 @@ export function assembleShapesAndExport(
   svgLines.push(`</svg>`);
   const svg = svgLines.join('\n');
 
-  // Generate DXF output
+  // Generate DXF output with adaptive Bezier/arc sampling precision
   const dxf = generateDxf(
     graph.edges,
     height,
-    config.output.dxf.compatibility_level
+    config.output.dxf.compatibility_level,
+    config.curve_error_tolerance
   );
 
   // Stats
@@ -828,10 +847,169 @@ function analyzeSymmetry(
   return 'Komposisi Asimetris Organik';
 }
 
-function generateDxf(
+function sampleQuadraticAdaptive(
+  p0: Point2D,
+  p1: Point2D,
+  p2: Point2D,
+  tol: number,
+  depth = 0
+): Point2D[] {
+  const dist = pointSegmentDistance(p1, p0, p2);
+  if (depth >= 8 || (dist <= tol && depth >= 1)) {
+    return [p0, p2];
+  }
+  const p01 = { x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5 };
+  const p12 = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
+  const p012 = { x: (p01.x + p12.x) * 0.5, y: (p01.y + p12.y) * 0.5 };
+  const left = sampleQuadraticAdaptive(p0, p01, p012, tol, depth + 1);
+  const right = sampleQuadraticAdaptive(p012, p12, p2, tol, depth + 1);
+  return [...left.slice(0, -1), ...right];
+}
+
+function sampleCubicAdaptive(
+  p0: Point2D,
+  p1: Point2D,
+  p2: Point2D,
+  p3: Point2D,
+  tol: number,
+  depth = 0
+): Point2D[] {
+  const d1 = pointSegmentDistance(p1, p0, p3);
+  const d2 = pointSegmentDistance(p2, p0, p3);
+  if (depth >= 8 || (Math.max(d1, d2) <= tol && depth >= 1)) {
+    return [p0, p3];
+  }
+  const p01 = { x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5 };
+  const p12 = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
+  const p23 = { x: (p2.x + p3.x) * 0.5, y: (p2.y + p3.y) * 0.5 };
+  const p012 = { x: (p01.x + p12.x) * 0.5, y: (p01.y + p12.y) * 0.5 };
+  const p123 = { x: (p12.x + p23.x) * 0.5, y: (p12.y + p23.y) * 0.5 };
+  const p0123 = { x: (p012.x + p123.x) * 0.5, y: (p012.y + p123.y) * 0.5 };
+  const left = sampleCubicAdaptive(p0, p01, p012, p0123, tol, depth + 1);
+  const right = sampleCubicAdaptive(p0123, p123, p23, p3, tol, depth + 1);
+  return [...left.slice(0, -1), ...right];
+}
+
+function pointSegmentDistance(p: Point2D, a: Point2D, b: Point2D): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) return Math.hypot(p.x - a.x, p.y - a.y);
+  return Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / len;
+}
+
+function sampleCircularArcAdaptive(
+  seg: Extract<CurveSegment, { type: 'circular_arc' }>,
+  tol: number
+): Point2D[] {
+  const a0 = Math.atan2(seg.p0.y - seg.cy, seg.p0.x - seg.cx);
+  const a1 = Math.atan2(seg.p1.y - seg.cy, seg.p1.x - seg.cx);
+  let delta = a1 - a0;
+  if (seg.sweep === 1 && delta < 0) delta += Math.PI * 2;
+  if (seg.sweep === 0 && delta > 0) delta -= Math.PI * 2;
+  if (seg.largeArc === 1 && Math.abs(delta) < Math.PI) {
+    delta += seg.sweep === 1 ? Math.PI * 2 : -Math.PI * 2;
+  }
+  const r = Math.max(0.5, seg.r);
+  const maxStepAngle = 2 * Math.acos(Math.max(-1, Math.min(1, 1 - Math.min(r * 0.5, tol) / r)));
+  const steps = Math.max(
+    4,
+    Math.min(128, Math.ceil(Math.abs(delta) / Math.max(0.05, maxStepAngle)))
+  );
+  const pts: Point2D[] = [seg.p0];
+  for (let k = 1; k < steps; k++) {
+    const ang = a0 + (delta * k) / steps;
+    pts.push({
+      x: seg.cx + seg.r * Math.cos(ang),
+      y: seg.cy + seg.r * Math.sin(ang),
+    });
+  }
+  pts.push(seg.p1);
+  return pts;
+}
+
+function sampleEllipticalArcAdaptive(
+  seg: Extract<CurveSegment, { type: 'elliptical_arc' }>,
+  tol: number
+): Point2D[] {
+  const { p0, p1, largeArc, sweep } = seg;
+  let rx = Math.abs(seg.rx);
+  let ry = Math.abs(seg.ry);
+  if (rx < 1e-4 || ry < 1e-4) return [p0, p1];
+  const phi = (seg.xAxisRotation * Math.PI) / 180;
+  const cosPhi = Math.cos(phi);
+  const sinPhi = Math.sin(phi);
+
+  const dx2 = (p0.x - p1.x) * 0.5;
+  const dy2 = (p0.y - p1.y) * 0.5;
+  const x1p = cosPhi * dx2 + sinPhi * dy2;
+  const y1p = -sinPhi * dx2 + cosPhi * dy2;
+
+  const lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+  if (lambda > 1) {
+    const scale = Math.sqrt(lambda);
+    rx *= scale;
+    ry *= scale;
+  }
+
+  const rxSq = rx * rx;
+  const rySq = ry * ry;
+  const x1pSq = x1p * x1p;
+  const y1pSq = y1p * y1p;
+  const denom = rxSq * y1pSq + rySq * x1pSq;
+  const num = Math.max(0, rxSq * rySq - denom);
+  const factor = denom > 1e-9 ? Math.sqrt(num / denom) * (largeArc === sweep ? -1 : 1) : 0;
+
+  const cxp = factor * ((rx * y1p) / ry);
+  const cyp = factor * (-(ry * x1p) / rx);
+
+  const cx = cosPhi * cxp - sinPhi * cyp + (p0.x + p1.x) * 0.5;
+  const cy = sinPhi * cxp + cosPhi * cyp + (p0.y + p1.y) * 0.5;
+
+  const vecAngle = (ux: number, uy: number, vx: number, vy: number) => {
+    const dot = ux * vx + uy * vy;
+    const len = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+    const ratio = len > 1e-9 ? Math.max(-1, Math.min(1, dot / len)) : 1;
+    const sign = ux * vy - uy * vx < 0 ? -1 : 1;
+    return sign * Math.acos(ratio);
+  };
+
+  const theta1 = vecAngle(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+  let dTheta = vecAngle(
+    (x1p - cxp) / rx,
+    (y1p - cyp) / ry,
+    (-x1p - cxp) / rx,
+    (-y1p - cyp) / ry
+  );
+  if (sweep === 0 && dTheta > 0) dTheta -= Math.PI * 2;
+  if (sweep === 1 && dTheta < 0) dTheta += Math.PI * 2;
+
+  const maxR = Math.max(1, rx, ry);
+  const maxStepAngle = 2 * Math.acos(Math.max(-1, Math.min(1, 1 - Math.min(maxR * 0.5, tol) / maxR)));
+  const steps = Math.max(
+    4,
+    Math.min(128, Math.ceil(Math.abs(dTheta) / Math.max(0.05, maxStepAngle)))
+  );
+
+  const pts: Point2D[] = [p0];
+  for (let k = 1; k < steps; k++) {
+    const th = theta1 + (dTheta * k) / steps;
+    const ex = rx * Math.cos(th);
+    const ey = ry * Math.sin(th);
+    pts.push({
+      x: cosPhi * ex - sinPhi * ey + cx,
+      y: sinPhi * ex + cosPhi * ey + cy,
+    });
+  }
+  pts.push(p1);
+  return pts;
+}
+
+export function generateDxf(
   edges: PlanarEdge[],
   canvasHeight: number,
-  level: DxfCompatibilityLevel
+  level: DxfCompatibilityLevel,
+  curveErrorTolerance = 0.45
 ): string {
   const acadVer =
     level === 'R12' ? 'AC1009' : level === 'R2000' ? 'AC1015' : 'AC1032';
@@ -853,27 +1031,60 @@ function generateDxf(
   ];
 
   // DXF Y-axis points up, so invert canvasHeight - y
-  const fy = (y: number) => fmt(canvasHeight - y);
+  const fy = (y: number) => fmt(canvasHeight - y, 3);
+  const fx = (x: number) => fmt(x, 3);
+  const dxfTol = Math.max(0.03, Math.min(0.25, curveErrorTolerance * 0.3));
+
+  const pushPolylineAsLines = (pts: Point2D[]) => {
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y) < 1e-4) {
+        continue;
+      }
+      lines.push(
+        '0',
+        'LINE',
+        '8',
+        '0',
+        '10',
+        fx(pts[i].x),
+        '20',
+        fy(pts[i].y),
+        '11',
+        fx(pts[i + 1].x),
+        '21',
+        fy(pts[i + 1].y)
+      );
+    }
+  };
 
   for (const edge of edges) {
     if (level === 'R12') {
-      // R12 prefers flat LINE / POLYLINE segments
-      const pts = edge.simplifiedPoints;
-      for (let i = 0; i < pts.length - 1; i++) {
-        lines.push(
-          '0',
-          'LINE',
-          '8',
-          '0',
-          '10',
-          fmt(pts[i].x),
-          '20',
-          fy(pts[i].y),
-          '11',
-          fmt(pts[i + 1].x),
-          '21',
-          fy(pts[i + 1].y)
-        );
+      if (edge.segments.length > 0) {
+        for (const seg of edge.segments) {
+          switch (seg.type) {
+            case 'line':
+              pushPolylineAsLines([seg.p0, seg.p1]);
+              break;
+            case 'quadratic':
+              pushPolylineAsLines(
+                sampleQuadraticAdaptive(seg.p0, seg.p1, seg.p2, dxfTol)
+              );
+              break;
+            case 'cubic':
+              pushPolylineAsLines(
+                sampleCubicAdaptive(seg.p0, seg.p1, seg.p2, seg.p3, dxfTol)
+              );
+              break;
+            case 'circular_arc':
+              pushPolylineAsLines(sampleCircularArcAdaptive(seg, dxfTol));
+              break;
+            case 'elliptical_arc':
+              pushPolylineAsLines(sampleEllipticalArcAdaptive(seg, dxfTol));
+              break;
+          }
+        }
+      } else {
+        pushPolylineAsLines(edge.simplifiedPoints);
       }
     } else {
       for (const seg of edge.segments) {
@@ -892,46 +1103,39 @@ function generateDxf(
             ) *
               180) /
             Math.PI;
+          // DXF ARC always sweeps counterclockwise in Y-up coordinates.
+          // SVG sweep=1 (clockwise in Y-down) maps to CW in Y-up when Y is negated via atan2(cy-y, x-cx),
+          // so start/end angles swap when sweep===1.
+          const startDeg = ((seg.sweep === 1 ? a1 : a0) + 360) % 360;
+          const endDeg = ((seg.sweep === 1 ? a0 : a1) + 360) % 360;
           lines.push(
             '0',
             'ARC',
             '8',
             '0',
             '10',
-            fmt(seg.cx),
+            fx(seg.cx),
             '20',
             fy(seg.cy),
             '40',
-            fmt(seg.r),
+            fx(seg.r),
             '50',
-            fmt((a0 + 360) % 360),
+            fmt(startDeg, 3),
             '51',
-            fmt((a1 + 360) % 360)
+            fmt(endDeg, 3)
           );
+        } else if (seg.type === 'cubic') {
+          pushPolylineAsLines(
+            sampleCubicAdaptive(seg.p0, seg.p1, seg.p2, seg.p3, dxfTol)
+          );
+        } else if (seg.type === 'quadratic') {
+          pushPolylineAsLines(
+            sampleQuadraticAdaptive(seg.p0, seg.p1, seg.p2, dxfTol)
+          );
+        } else if (seg.type === 'elliptical_arc') {
+          pushPolylineAsLines(sampleEllipticalArcAdaptive(seg, dxfTol));
         } else {
-          // Sample cubic/quadratic/elliptical or direct line
-          const p1 =
-            seg.type === 'line'
-              ? seg.p1
-              : seg.type === 'quadratic'
-                ? seg.p2
-                : seg.type === 'cubic'
-                  ? seg.p3
-                  : seg.p1;
-          lines.push(
-            '0',
-            'LINE',
-            '8',
-            '0',
-            '10',
-            fmt(seg.p0.x),
-            '20',
-            fy(seg.p0.y),
-            '11',
-            fmt(p1.x),
-            '21',
-            fy(p1.y)
-          );
+          pushPolylineAsLines([seg.p0, seg.p1]);
         }
       }
     }

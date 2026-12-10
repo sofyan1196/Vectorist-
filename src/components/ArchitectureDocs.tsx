@@ -10,14 +10,15 @@ export const ArchitectureDocs: React.FC = () => {
             Arsitektur &amp; Deskripsi Teknis Engine
           </p>
           <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight text-balance">
-            Sinergi Deep Learning GPU &amp; Geometri Komputasi Paralel CPU
+            Geometri Komputasi Planar Web Worker &amp; Analisis Struktur AI Vision
           </h2>
           <p className="mt-3 text-base text-slate-600 leading-relaxed">
             Berbeda dari auto-trace konvensional yang menelusuri tiap blok warna
-            secara terpisah, arsitektur modern memadukan jaringan Deep Learning
-            untuk memahami struktur semantik gambar dengan algoritme Geometri
-            Komputasi planar multi-core untuk menghasilkan kurva yang presisi,
-            rapat, dan siap produksi cetak maupun CAD/CNC.
+            secara terpisah, arsitektur ini menggabungkan Web Worker
+            berbasis stage-cache di browser dengan algoritme Geometri Komputasi
+            planar (sub-piksel 32-bit, kurva Bézier &amp; busur lingkaran) serta
+            analisis visi multimodal AI opsional untuk menyarankan konfigurasi
+            vektor yang siap produksi cetak maupun CAD/CNC.
           </p>
         </div>
 
@@ -352,6 +353,15 @@ export const ArchitectureDocs: React.FC = () => {
                 <tbody className="divide-y divide-slate-200 text-slate-700">
                   <tr>
                     <td className="py-2.5 px-4 font-mono text-[11px]">
+                      processing.color_mode
+                    </td>
+                    <td className="py-2.5 px-4 font-mono">full_color</td>
+                    <td className="py-2.5 px-4">
+                      Mode penuh, terbatas, grayscale, monokrom Otsu, atau pure outline
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 px-4 font-mono text-[11px]">
                       processing.max_colors
                     </td>
                     <td className="py-2.5 px-4 font-mono tabular-nums">0</td>
@@ -361,11 +371,20 @@ export const ArchitectureDocs: React.FC = () => {
                   </tr>
                   <tr>
                     <td className="py-2.5 px-4 font-mono text-[11px]">
-                      processing.palette
+                      processing.palette_tolerance
                     </td>
-                    <td className="py-2.5 px-4 font-mono">[]</td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums">24</td>
                     <td className="py-2.5 px-4">
-                      Kunci, gabung, remap, atau hapus ke #00000000
+                      Toleransi jarak warna perseptual ARGB (2–96)
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 px-4 font-mono text-[11px]">
+                      processing.auto_remove_background
+                    </td>
+                    <td className="py-2.5 px-4 font-mono">false</td>
+                    <td className="py-2.5 px-4">
+                      Deteksi latar tepi/sudut otomatis dan petakan ke #00000000
                     </td>
                   </tr>
                   <tr>
@@ -388,20 +407,29 @@ export const ArchitectureDocs: React.FC = () => {
                   </tr>
                   <tr>
                     <td className="py-2.5 px-4 font-mono text-[11px]">
-                      output.parameterized_shapes.flatten
+                      corner_threshold_deg
                     </td>
-                    <td className="py-2.5 px-4 font-mono">false</td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums">42°</td>
                     <td className="py-2.5 px-4">
-                      Ratakan primitif geometris menjadi kurva path biasa
+                      Ambang sudut belok untuk membedakan sudut tajam vs simpul halus
                     </td>
                   </tr>
                   <tr>
                     <td className="py-2.5 px-4 font-mono text-[11px]">
-                      output.draw_style
+                      curve_error_tolerance
                     </td>
-                    <td className="py-2.5 px-4 font-mono">fill_shapes</td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums">0.45</td>
                     <td className="py-2.5 px-4">
-                      Isi penuh atau stroke_edges satu kali untuk laser/CNC
+                      Batas deviasi error penyederhanaan &amp; fitting kurva (px)
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 px-4 font-mono text-[11px]">
+                      output.path_optimization
+                    </td>
+                    <td className="py-2.5 px-4 font-mono">balanced</td>
+                    <td className="py-2.5 px-4">
+                      Tingkat optimasi node, penggabungan garis segaris, &amp; presisi SVG
                     </td>
                   </tr>
                   <tr>
@@ -418,7 +446,7 @@ export const ArchitectureDocs: React.FC = () => {
                       output.gap_filler
                     </td>
                     <td className="py-2.5 px-4 font-mono tabular-nums">
-                      true (2.0)
+                      true (1.25)
                     </td>
                     <td className="py-2.5 px-4">
                       Goresan rata-rata warna di belakang batas antarsel

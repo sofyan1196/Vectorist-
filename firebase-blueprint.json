@@ -1,0 +1,131 @@
+{
+  "entities": {
+    "ConversionHistoryItem": {
+      "title": "ConversionHistoryItem",
+      "description": "Saved vectorization conversion record including dimensions, metrics, palette summary, structured config, and compact vector SVG output.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the record owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display name of the saved artwork or conversion.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "sourceType": {
+          "type": "string",
+          "description": "Origin type of the source raster.",
+          "enum": ["sample", "upload"],
+          "maxLength": 16
+        },
+        "sampleId": {
+          "type": "string",
+          "description": "Built-in sample identifier when sourceType is sample, or empty string.",
+          "maxLength": 64
+        },
+        "width": {
+          "type": "integer",
+          "description": "Artwork width in pixels."
+        },
+        "height": {
+          "type": "integer",
+          "description": "Artwork height in pixels."
+        },
+        "detectedColors": {
+          "type": "integer",
+          "description": "Number of quantized ARGB colors."
+        },
+        "outputShapes": {
+          "type": "integer",
+          "description": "Number of output vector shapes."
+        },
+        "svgByteSize": {
+          "type": "integer",
+          "description": "Original SVG size in bytes."
+        },
+        "processingTimeMs": {
+          "type": "number",
+          "description": "Vectorization runtime in milliseconds."
+        },
+        "colorMode": {
+          "type": "string",
+          "description": "Active color mode used for vectorization.",
+          "enum": [
+            "full_color",
+            "limited_color",
+            "grayscale",
+            "monochrome",
+            "pure_outline"
+          ],
+          "maxLength": 32
+        },
+        "canvasBackground": {
+          "type": "string",
+          "description": "Optional #RRGGBBAA canvas background hex or empty string for transparent.",
+          "maxLength": 16
+        },
+        "paletteHexes": {
+          "type": "array",
+          "description": "Up to 32 dominant #RRGGBB hex swatches."
+        },
+        "svgContent": {
+          "type": "string",
+          "description": "Compact SVG markup (truncated to empty string if exceeding 250000 characters).",
+          "maxLength": 250000
+        },
+        "svgTruncated": {
+          "type": "boolean",
+          "description": "Whether svgContent was omitted due to Firestore document size limits."
+        },
+        "configSnapshot": {
+          "type": "object",
+          "description": "Structured native map of VectorizerConfig settings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-modified timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "sourceType",
+        "sampleId",
+        "width",
+        "height",
+        "detectedColors",
+        "outputShapes",
+        "svgByteSize",
+        "processingTimeMs",
+        "colorMode",
+        "canvasBackground",
+        "paletteHexes",
+        "svgContent",
+        "svgTruncated",
+        "configSnapshot",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/conversions/{conversionId}": {
+      "schema": {
+        "$ref": "#/entities/ConversionHistoryItem"
+      },
+      "description": "Owner-scoped saved vectorization history records."
+    }
+  }
+}

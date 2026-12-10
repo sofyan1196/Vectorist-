@@ -2,6 +2,7 @@ import { averageHexColors, hexToRgba, RgbaColor } from './quantize';
 import {
   CurvePrimitiveType,
   CurveSegment,
+  PathOptimizationLevel,
   PlanarEdge,
   PlanarLoop,
   Point2D,
@@ -26,12 +27,23 @@ export interface PlanarGraphData {
   smoothNodes: number;
 }
 
+export interface PlanarTopologyData {
+  width: number;
+  sampleScale: number;
+  subpixelPrecision: boolean;
+  regions: Map<number, RegionInfo>;
+  edges: PlanarEdge[];
+  edgeAaRings: Point2D[][];
+  removedNoiseShapes: number;
+  vertexCount: number;
+}
+
 /**
- * Extracts connected components, cleans noise below minAreaPx,
- * builds a true planar half-edge boundary graph with sub-pixel precision,
- * analyzes corners, and fits up to 5 curve primitive types.
+ * Stage 3: Extracts connected components, cleans noise below minAreaPx,
+ * resolves diagonal saddles, builds half-edge planar boundary topology,
+ * and computes raw 32-bit RGBA sub-pixel boundary rings.
  */
-export function buildPlanarGraph(
+export function extractPlanarTopology(
   data: Uint8ClampedArray,
   width: number,
   height: number,
@@ -41,11 +53,10 @@ export function buildPlanarGraph(
   options: {
     minAreaPx: number;
     subpixelPrecision: boolean;
-    cornerThresholdDeg: number;
-    curveErrorTolerance: number;
-    allowedCurves: Record<CurvePrimitiveType, boolean>;
+    sampleScale?: number;
   }
-): PlanarGraphData {
+): PlanarTopologyData {
+  const sampleScale = Math.max(1, options.sampleScale ?? 1);
   const total = width * height;
   const regionMap = new Int32Array(total).fill(-1);
   const regions = new Map<number, RegionInfo>();
@@ -601,10 +612,7 @@ export function buildPlanarGraph(
     }
   }
 
-  // 5. Sub-pixel precision placement (with shared junction refinement), corner analysis, simplification & 5-primitive curve fitting
-  let sharpCorners = 0;
-  let smoothNodes = 0;
-
+  // 5A) Compute 32-bit RGBA sub-pixel boundary rings (immutable topology artifact for Stage 3 cache)
   const edgeColors = edges.map((edge) => ({
     left: regions.get(edge.leftRegion)
       ? hexToRgba(regions.get(edge.leftRegion)!.colorHex)
@@ -614,30 +622,86 @@ export function buildPlanarGraph(
       : { r: 0, g: 0, b: 0, a: 0 },
   }));
 
-  // 5A) Compute initial 32-bit RGBA sub-pixel + Taubin-smoothed points per edge
-  const edgeSubpixelPts: Point2D[][] = edges.map((edge, idx) =>
+  const edgeAaRings: Point2D[][] = edges.map((edge, idx) =>
     options.subpixelPrecision
-      ? taubinSmoothRing(
-          computeSubpixelAaRing(
-            edge.rawPoints,
-            edge.isClosedLoop,
-            data,
-            width,
-            height,
-            edgeColors[idx].left,
-            edgeColors[idx].right,
-            regionMap,
-            edge.leftRegion,
-            edge.rightRegion
-          ),
+      ? computeSubpixelAaRing(
+          edge.rawPoints,
           edge.isClosedLoop,
-          options.cornerThresholdDeg
+          data,
+          width,
+          height,
+          edgeColors[idx].left,
+          edgeColors[idx].right,
+          regionMap,
+          edge.leftRegion,
+          edge.rightRegion
         )
       : edge.rawPoints.map((p) => ({ ...p }))
   );
 
-  // 5A-bis) Refine shared topological junction vertices onto smooth through-curves/lines
-  if (options.subpixelPrecision) {
+  return {
+    width,
+    sampleScale,
+    subpixelPrecision: options.subpixelPrecision,
+    regions,
+    edges,
+    edgeAaRings,
+    removedNoiseShapes,
+    vertexCount: isJunction.size,
+  };
+}
+
+/**
+ * Stage 4: Runs Taubin smoothing, junction refinement, corner detection,
+ * adaptive simplification, and 5-primitive curve fitting on cached Stage 3 topology.
+ */
+export function fitPlanarCurves(
+  topology: PlanarTopologyData,
+  options: {
+    cornerThresholdDeg: number;
+    curveErrorTolerance: number;
+    allowedCurves: Record<CurvePrimitiveType, boolean>;
+    pathOptimization?: PathOptimizationLevel;
+  }
+): PlanarGraphData {
+  const { width, sampleScale, subpixelPrecision, removedNoiseShapes, vertexCount } =
+    topology;
+
+  const pathOpt = options.pathOptimization ?? 'balanced';
+  const optMult =
+    pathOpt === 'minimal' ? 0.72 : pathOpt === 'aggressive' ? 1.38 : 1.0;
+  const effectiveTol = Math.max(0.15, options.curveErrorTolerance * optMult);
+
+  // Clone regions and edges so Stage 3 cache remains strictly immutable
+  const regions = new Map<number, RegionInfo>();
+  for (const [k, v] of topology.regions.entries()) {
+    regions.set(k, { ...v, interiorPoint: { ...v.interiorPoint } });
+  }
+  const edges: PlanarEdge[] = topology.edges.map((e) => ({
+    ...e,
+    startVertex: { ...e.startVertex },
+    endVertex: { ...e.endVertex },
+    rawPoints: e.rawPoints,
+    simplifiedPoints: e.rawPoints.map((p) => ({ ...p })),
+    cornerIndices: [],
+    segments: [],
+  }));
+
+  let sharpCorners = 0;
+  let smoothNodes = 0;
+
+  const edgeSubpixelPts: Point2D[][] = edges.map((edge, idx) =>
+    subpixelPrecision
+      ? taubinSmoothRing(
+          topology.edgeAaRings[idx],
+          edge.isClosedLoop,
+          options.cornerThresholdDeg,
+          sampleScale
+        )
+      : topology.edgeAaRings[idx].map((p) => ({ ...p }))
+  );
+
+  if (subpixelPrecision) {
     refineSharedJunctions(edges, edgeSubpixelPts, width);
   }
 
@@ -645,17 +709,15 @@ export function buildPlanarGraph(
     const edge = edges[idx];
     const subpixelPts = edgeSubpixelPts[idx];
 
-    // B) Multi-scale corner detection (staircase-immune)
     const corners = detectCorners(
       subpixelPts,
       edge.isClosedLoop,
-      options.cornerThresholdDeg
+      options.cornerThresholdDeg,
+      sampleScale
     );
 
-    // B2) Snap interior sharp corners with straight incoming/outgoing arms to exact line intersections
     refineCornerIntersections(subpixelPts, corners, edge.isClosedLoop);
 
-    // C) Adaptive piecewise simplification between corners (tracking subpixel span slices)
     const {
       points: simpPts,
       cornerIndices,
@@ -665,28 +727,30 @@ export function buildPlanarGraph(
       subpixelPts,
       corners,
       edge.isClosedLoop,
-      options.curveErrorTolerance
+      effectiveTol
     );
 
-    // D) Fit 5 curve primitives + Schneider G1 least-squares cubics
     const fitResult = fitCurvesToChain(
       simpPts,
       cornerIndices,
       edge.isClosedLoop,
       options.allowedCurves,
-      options.curveErrorTolerance,
+      effectiveTol,
       spanSubSlices,
       spanIdxMaps
     );
 
     edge.simplifiedPoints = fitResult.simplifiedPoints;
     edge.cornerIndices = fitResult.cornerIndices;
+    edge.segments =
+      pathOpt === 'aggressive'
+        ? mergeCollinearLineSegments(fitResult.segments)
+        : fitResult.segments;
     const uniqueVertexCount = edge.isClosedLoop
       ? Math.max(0, edge.simplifiedPoints.length - 1)
       : edge.simplifiedPoints.length;
     sharpCorners += edge.cornerIndices.length;
     smoothNodes += Math.max(0, uniqueVertexCount - edge.cornerIndices.length);
-    edge.segments = fitResult.segments;
   }
 
   // 6. Assemble directed edge references per region into closed PlanarLoops
@@ -740,7 +804,6 @@ export function buildPlanarGraph(
         const endK = ptKey(ref.end);
         const startLoopK = ptKey(refs[i].start);
         if (endK === startLoopK && loopRefs.length >= 1) {
-          // Check if the single edge itself is closed
           if (loopRefs.length === 1 && !edges[ref.edgeId].isClosedLoop) {
             // keep searching
           } else {
@@ -748,7 +811,6 @@ export function buildPlanarGraph(
           }
         }
 
-        // Find next connected unused edge, disambiguating saddle vertices by tightest left turn
         const candidates: number[] = [];
         for (let j = 0; j < refs.length; j++) {
           if (!used[j] && ptKey(refs[j].start) === endK) {
@@ -777,7 +839,6 @@ export function buildPlanarGraph(
               : outEdge.rawPoints;
             const nxtPt = outPts[Math.min(outPts.length - 1, 1)];
             const outAngle = Math.atan2(nxtPt.y - currPt.y, nxtPt.x - currPt.x);
-            // Leftmost turn relative to incoming direction (keeping region on left in +Y-down coords)
             let delta = (outAngle - (inAngle + Math.PI)) % (Math.PI * 2);
             if (delta <= 0) delta += Math.PI * 2;
             if (delta < bestTurn) {
@@ -803,10 +864,77 @@ export function buildPlanarGraph(
     edges,
     loopsByRegion,
     removedNoiseShapes,
-    vertexCount: isJunction.size,
+    vertexCount,
     sharpCorners,
     smoothNodes,
   };
+}
+
+function mergeCollinearLineSegments(segs: CurveSegment[]): CurveSegment[] {
+  if (segs.length < 2) return segs;
+  const out: CurveSegment[] = [];
+  for (const seg of segs) {
+    const prev = out[out.length - 1];
+    if (prev && prev.type === 'line' && seg.type === 'line') {
+      const dx1 = prev.p1.x - prev.p0.x;
+      const dy1 = prev.p1.y - prev.p0.y;
+      const dx2 = seg.p1.x - seg.p0.x;
+      const dy2 = seg.p1.y - seg.p0.y;
+      const m1 = Math.hypot(dx1, dy1);
+      const m2 = Math.hypot(dx2, dy2);
+      if (m1 > 1e-4 && m2 > 1e-4) {
+        const cos = (dx1 * dx2 + dy1 * dy2) / (m1 * m2);
+        if (cos > 0.9994) {
+          // < 2 degrees collinear deviation
+          out[out.length - 1] = { type: 'line', p0: prev.p0, p1: seg.p1 };
+          continue;
+        }
+      }
+    }
+    out.push(seg);
+  }
+  return out;
+}
+
+/**
+ * Convenience single-call wrapper combining Stage 3 topology + Stage 4 curve fitting.
+ */
+export function buildPlanarGraph(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  labelMap: Int32Array,
+  alphaMap: Float32Array,
+  paletteHexes: string[],
+  options: {
+    minAreaPx: number;
+    subpixelPrecision: boolean;
+    cornerThresholdDeg: number;
+    curveErrorTolerance: number;
+    allowedCurves: Record<CurvePrimitiveType, boolean>;
+    pathOptimization?: PathOptimizationLevel;
+    sampleScale?: number;
+  }
+): PlanarGraphData {
+  const topology = extractPlanarTopology(
+    data,
+    width,
+    height,
+    labelMap,
+    alphaMap,
+    paletteHexes,
+    {
+      minAreaPx: options.minAreaPx,
+      subpixelPrecision: options.subpixelPrecision,
+      sampleScale: options.sampleScale,
+    }
+  );
+  return fitPlanarCurves(topology, {
+    cornerThresholdDeg: options.cornerThresholdDeg,
+    curveErrorTolerance: options.curveErrorTolerance,
+    allowedCurves: options.allowedCurves,
+    pathOptimization: options.pathOptimization,
+  });
 }
 
 function computeSubpixelAaRing(
@@ -1401,7 +1529,8 @@ function refineSharedJunctions(
 function taubinSmoothRing(
   aaRing: Point2D[],
   isClosed: boolean,
-  cornerThresholdDeg: number
+  cornerThresholdDeg: number,
+  sampleScale = 1
 ): Point2D[] {
   const ringLen = aaRing.length;
   if (ringLen < 3) {
@@ -1410,9 +1539,9 @@ function taubinSmoothRing(
       : aaRing.map((p) => ({ ...p }));
   }
 
-  // Pin true macro-corners (detected on a relaxed copy so 1px staircases don't pin)
+  // Pin true macro-corners (staircase-immune detection so jagged steps remain free to smooth)
   const closedForDetect = isClosed ? [...aaRing, { ...aaRing[0] }] : aaRing;
-  const macroCorners = detectCorners(closedForDetect, isClosed, cornerThresholdDeg);
+  const macroCorners = detectCorners(closedForDetect, isClosed, cornerThresholdDeg, sampleScale);
   const pinnedMask = new Uint8Array(ringLen);
   for (const cIdx of macroCorners) {
     if (cIdx >= 0 && cIdx < ringLen) {
@@ -1420,11 +1549,54 @@ function taubinSmoothRing(
     }
   }
 
-  // Arc-length-weighted non-shrinking Taubin smoothing ending on +0.45 (10 gentle passes)
+  // Measure unpinned staircase / sawtooth roughness to adapt smoothing strength automatically
+  let unpinnedCount = 0;
+  let zigzagCount = 0;
+  let prevSignedTurn = 0;
+  for (let i = 0; i < ringLen; i++) {
+    if (pinnedMask[i] || (!isClosed && (i === 0 || i === ringLen - 1))) {
+      prevSignedTurn = 0;
+      continue;
+    }
+    const prev = aaRing[(i - 1 + ringLen) % ringLen];
+    const curr = aaRing[i];
+    const nxt = aaRing[(i + 1) % ringLen];
+    const v1x = curr.x - prev.x;
+    const v1y = curr.y - prev.y;
+    const v2x = nxt.x - curr.x;
+    const v2y = nxt.y - curr.y;
+    const m1 = Math.hypot(v1x, v1y);
+    const m2 = Math.hypot(v2x, v2y);
+    if (m1 > 1e-4 && m2 > 1e-4) {
+      unpinnedCount++;
+      const dot = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (m1 * m2)));
+      const ang = Math.acos(dot);
+      const cross = v1x * v2y - v1y * v2x;
+      const signed = cross >= 0 ? ang : -ang;
+      if (ang >= 1.15 || (ang >= 0.38 && prevSignedTurn * signed < 0 && Math.abs(prevSignedTurn) >= 0.38)) {
+        zigzagCount++;
+      }
+      prevSignedTurn = signed;
+    }
+  }
+
+  const isStaircased = (unpinnedCount >= 8 && zigzagCount / unpinnedCount >= 0.18) || sampleScale >= 2;
+
+  // Arc-length-weighted non-shrinking Taubin smoothing:
+  // - Standard 10 gentle passes on clean AA edges
+  // - Extended 22 clamped passes when aliased staircases / JPEG teeth or 2x super-sampling are active
   let current = aaRing.map((p) => ({ ...p }));
-  const taubinFactors = [
-    0.45, -0.46, 0.45, -0.46, 0.45, -0.46, 0.45, -0.46, 0.45, -0.44,
-  ];
+  const taubinFactors = isStaircased
+    ? [
+        0.48, -0.49, 0.48, -0.49, 0.48, -0.49, 0.48, -0.49,
+        0.48, -0.49, 0.48, -0.49, 0.48, -0.49, 0.48, -0.49,
+        0.46, -0.47, 0.46, -0.47, 0.45, -0.44,
+      ]
+    : [
+        0.45, -0.46, 0.45, -0.46, 0.45, -0.46, 0.45, -0.46, 0.45, -0.44,
+      ];
+  const maxDriftPx = isStaircased ? 1.12 * sampleScale : 1.8;
+
   for (const factor of taubinFactors) {
     const nextPts: Point2D[] = [];
     for (let i = 0; i < ringLen; i++) {
@@ -1448,10 +1620,19 @@ function taubinSmoothRing(
         targetX = (prev.x + nxt.x) * 0.5;
         targetY = (prev.y + nxt.y) * 0.5;
       }
-      nextPts.push({
-        x: curr.x + factor * (targetX - curr.x),
-        y: curr.y + factor * (targetY - curr.y),
-      });
+      let nx = curr.x + factor * (targetX - curr.x);
+      let ny = curr.y + factor * (targetY - curr.y);
+      if (isStaircased) {
+        const dx0 = nx - aaRing[i].x;
+        const dy0 = ny - aaRing[i].y;
+        const dist0 = Math.hypot(dx0, dy0);
+        if (dist0 > maxDriftPx) {
+          const s = maxDriftPx / dist0;
+          nx = aaRing[i].x + dx0 * s;
+          ny = aaRing[i].y + dy0 * s;
+        }
+      }
+      nextPts.push({ x: nx, y: ny });
     }
     current = nextPts;
   }
@@ -1465,7 +1646,8 @@ function taubinSmoothRing(
 function detectCorners(
   pts: Point2D[],
   isClosed: boolean,
-  thresholdDeg: number
+  thresholdDeg: number,
+  sampleScale = 1
 ): number[] {
   const n = pts.length;
   const ringLen = isClosed ? n - 1 : n;
@@ -1493,9 +1675,11 @@ function detectCorners(
     return curr;
   };
 
-  // work1 preserves acute 36deg star tips & 2px stroke caps; work2 dissolves 1px staircases on smooth arcs
-  const work1 = relaxRing(pts, 1);
-  const work2 = relaxRing(work1, 1);
+  // Scale smoothing passes and chord arms by sampleScale so 2x supersampled rasters don't pin 2px staircases
+  const sc = Math.max(1, sampleScale);
+  const work1 = relaxRing(pts, sc > 1 ? 2 : 1);
+  const work2 = relaxRing(work1, sc > 1 ? 2 : 1);
+  const work4 = relaxRing(work2, sc > 1 ? 3 : 2);
 
   let perimPx = 0;
   for (let i = 0; i < (isClosed ? ringLen : ringLen - 1); i++) {
@@ -1503,9 +1687,10 @@ function detectCorners(
     const b = work2[(i + 1) % ringLen];
     perimPx += Math.hypot(b.x - a.x, b.y - a.y);
   }
-  const armScalePx = Math.min(5.5, Math.max(3.2, perimPx / 16));
-  const armTightPx = 2.2;
-  const armMicroPx = 1.5;
+  const armMacroPx = Math.min(8.2 * sc, Math.max(4.8 * sc, perimPx / 12));
+  const armScalePx = Math.min(5.5 * sc, Math.max(3.2 * sc, perimPx / 16));
+  const armTightPx = 2.2 * sc;
+  const armMicroPx = 1.5 * sc;
 
   const stepByChord = (
     ring: Point2D[],
@@ -1513,7 +1698,7 @@ function detectCorners(
     dir: -1 | 1,
     minDist: number
   ): number => {
-    const maxSteps = Math.min(12, Math.floor(ringLen * 0.4));
+    const maxSteps = Math.min(16, Math.floor(ringLen * 0.42));
     const origin = ring[startIdx];
     let best = startIdx;
     for (let s = 1; s <= maxSteps; s++) {
@@ -1530,7 +1715,7 @@ function detectCorners(
     return best;
   };
 
-  const measureChordAngle = (
+  const measureSignedChordAngle = (
     ring: Point2D[],
     i: number,
     minDist: number,
@@ -1550,26 +1735,64 @@ function detectCorners(
     const m2 = Math.hypot(v2x, v2y);
     if (m1 < minValidArm || m2 < minValidArm) return 0;
     const cos = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (m1 * m2)));
-    return Math.acos(cos);
+    const ang = Math.acos(cos);
+    const cross = v1x * v2y - v1y * v2x;
+    return cross >= 0 ? ang : -ang;
   };
 
   const effThresholdDeg = Math.max(24, thresholdDeg);
   const thresholdRad = (effThresholdDeg * Math.PI) / 180;
 
   const scores = new Float64Array(ringLen);
+  const signedTight = new Float64Array(ringLen);
+  const macroAngles = new Float64Array(ringLen);
   const startIdx = isClosed ? 0 : 1;
   const endIdx = isClosed ? ringLen - 1 : ringLen - 2;
 
   for (let i = startIdx; i <= endIdx; i++) {
-    const aScale = measureChordAngle(work2, i, armScalePx, 2.2);
+    signedTight[i] = measureSignedChordAngle(work1, i, armTightPx, 1.5 * sc);
+    const aScale = Math.abs(measureSignedChordAngle(work2, i, armScalePx, 2.2 * sc));
     if (aScale < thresholdRad) continue;
-    const aTight = measureChordAngle(work1, i, armTightPx, 1.5);
+    const aTight = Math.abs(signedTight[i]);
     if (aTight < thresholdRad * 0.65) continue;
+
+    // Macro turn check over work4: suppresses oscillating 2px staircase teeth on smooth edges
+    const aMacro = perimPx >= 24 * sc
+      ? Math.abs(measureSignedChordAngle(work4, i, armMacroPx, 2.6 * sc))
+      : aScale;
+    macroAngles[i] = aMacro;
+    if (perimPx >= 28 * sc && aMacro < thresholdRad * 0.72) continue;
+
     // Require sharp angular concentration at the apex (tighter ratio for 36-56deg bends so R>=5px lobes stay smooth)
-    const aMicro = measureChordAngle(work1, i, armMicroPx, 1.0);
+    const aMicro = Math.abs(measureSignedChordAngle(work1, i, armMicroPx, 1.0 * sc));
     const reqMicroRatio = aScale < 0.98 ? 0.68 : 0.52;
     if (aMicro >= Math.max(0.45, aScale * reqMicroRatio)) {
       scores[i] = aScale + aTight * 0.35;
+    }
+  }
+
+  // Reject oscillating sawtooth/staircase teeth where an immediate opposite-sign turn cancels the bend
+  for (let i = startIdx; i <= endIdx; i++) {
+    if (scores[i] <= 0) continue;
+    const sgnI = signedTight[i];
+    if (macroAngles[i] >= Math.max(thresholdRad * 1.18, 0.95)) continue;
+    let hasCancelingOscillation = false;
+    const oscWin = 3 * sc;
+    for (let d = -oscWin; d <= oscWin; d++) {
+      if (d === 0) continue;
+      const rawJ = i + d;
+      if (!isClosed && (rawJ < 1 || rawJ > ringLen - 2)) continue;
+      const j = (rawJ + ringLen) % ringLen;
+      const dist = Math.hypot(work1[j].x - work1[i].x, work1[j].y - work1[i].y);
+      if (dist > 3.4 * sc) continue;
+      const sgnJ = signedTight[j];
+      if (sgnI * sgnJ < 0 && Math.abs(sgnJ) >= Math.abs(sgnI) * 0.52) {
+        hasCancelingOscillation = true;
+        break;
+      }
+    }
+    if (hasCancelingOscillation) {
+      scores[i] = 0;
     }
   }
 

@@ -1,8 +1,65 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  clampPanOffset,
+  computeFitZoom,
+  computeZoomedCanvasSize,
+} from '../components/viewportMath';
+import {
+  hydrateVectorDocumentFromSvg,
+  parseSvgPathToLoops,
+} from '../editor/svgHydrator';
+import {
+  createHistoryState,
+  pushCheckpointState,
+  pushHistoryState,
+  redoHistoryState,
+  replacePresentState,
+  undoHistoryState,
+} from '../editor/useEditorHistory';
+import {
+  buildVectorResultFromDocument,
+  createVectorDocumentFromResult,
+  deleteLayer,
+  getSegmentEndPoint,
+  moveLayerNode,
+  moveLayerOrder,
+  serializeDocumentToSvg,
+  setCanvasBackground,
+  toggleLayerLock,
+  toggleLayerVisibility,
+  updateLayerColor,
+} from '../editor/VectorDocument';
+import {
+  buildConversionPayload,
+  MAX_PALETTE_HEXES,
+  MAX_SVG_HISTORY_CHARS,
+  restoreConfigFromSnapshot,
+  toConfigSnapshot,
+} from '../services/historyPayload';
+import {
+  createFallbackMlStatus,
+  validateMlInferenceBaseUrl,
+} from '../services/mlInferenceClient';
+import { VectorJobClient } from '../services/vectorJobClient';
 import { detectRasterDegradation } from './preprocess';
-import { vectorizeImageData } from './vectorizer';
-import { DEFAULT_CONFIG, VectorizerConfig } from './types';
+import { applyDetailLevelPreset } from './presets';
+import {
+  assessInputResolution,
+  getDimensionsForResolutionMode,
+} from './resolutionPolicy';
+import { generateDxf } from './shapesAndExport';
+import {
+  buildPngExportSvg,
+  generateEpsVector,
+  generatePdfVector,
+  generatePdfVectorString,
+  optimizeSvg,
+} from './exporters';
+import { ellipticalArcToCubics, quadraticToCubic } from './exporters/geometryMath';
+import { PipelineStageCache } from './stageCache';
+import { DEFAULT_CONFIG, PlanarEdge, VectorizerConfig, VectorizeResult } from './types';
+import { vectorizeImageData, vectorizeWithPipeline } from './vectorizer';
 
 function makeBuffer(w: number, h: number): Uint8ClampedArray {
   return new Uint8ClampedArray(w * h * 4);
@@ -1230,6 +1287,890 @@ test('acute 36-degree AA leaf preserves sharp tips and smooth outer arcs', () =>
   assert.ok(Math.abs(maxY - 185) <= 1.2, `Bottom acute leaf tip blunted: maxY=${maxY.toFixed(2)} vs 185`);
 });
 
+test('JPEG chroma-subsampled yellow-on-black curved typography collapses cleanly to 2 colors without jagged fringe explosion', () => {
+  const w = 420;
+  const h = 180;
+  const buf = makeBuffer(w, h);
+  // 85%+ solid black backdrop (#000000)
+  fillRect(buf, w, 0, 0, w, h, 0, 0, 0, 255);
+
+  // Compute signed distance to bold curved letter shapes ("O" ring + italic "P"-like curve)
+  const letterSdf = (px: number, py: number): number => {
+    // Bold italic O-ring centered at (110, 90)
+    const ox = (px - 110) - (py - 90) * -0.18;
+    const oy = py - 90;
+    const dO = Math.abs(Math.hypot(ox / 1.0, oy / 1.15) - 28) - 10;
+
+    // Bold italic S/G-like arc at (240, 90)
+    const gx = (px - 240) - (py - 90) * -0.18;
+    const gy = py - 90;
+    const dRing = Math.abs(Math.hypot(gx, gy) - 26) - 9;
+    const dG = gx > 8 && gy > -8 && gy < 10 ? 6 : dRing;
+
+    // Straight italic bar at (320, 90)
+    const bx = (px - 320) - (py - 90) * -0.18;
+    const dBar = Math.max(Math.abs(bx) - 9, Math.abs(py - 90) - 34);
+
+    return Math.min(dO, dG, dBar);
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const sd = letterSdf(x + 0.5, y + 0.5);
+      const i = (y * w + x) * 4;
+      if (sd <= -2.2) {
+        // Solid bright yellow #FEFA01
+        buf[i] = 254;
+        buf[i + 1] = 250;
+        buf[i + 2] = 1;
+        buf[i + 3] = 255;
+      } else if (sd < -0.6) {
+        // Multi-pixel JPEG 4:2:0 chroma-shifted yellow fringe (#F4F02C)
+        buf[i] = 244;
+        buf[i + 1] = 240;
+        buf[i + 2] = 44;
+        buf[i + 3] = 255;
+      } else if (sd < 0.7) {
+        // Second fringe band (#E3E033) with slight mosquito oscillation
+        const ring = ((x * 13 + y * 7) % 5) - 2;
+        buf[i] = 227 + ring;
+        buf[i + 1] = 224 + ring;
+        buf[i + 2] = 51;
+        buf[i + 3] = 255;
+      } else if (sd < 2.2) {
+        // Dark olive outer JPEG chroma halo
+        const ring = ((x * 17 + y * 11) % 7) - 3;
+        buf[i] = Math.max(0, 74 + ring);
+        buf[i + 1] = Math.max(0, 72 + ring);
+        buf[i + 2] = 12;
+        buf[i + 3] = 255;
+      }
+    }
+  }
+
+  // Must detect block/ringing degradation even when >85% background is solid black
+  const report = detectRasterDegradation(buf, w, h);
+  assert.equal(
+    report.shouldSuggestRestoration,
+    true,
+    'Expected JPEG fringe around typography to trigger restoration even on large black background'
+  );
+
+  // Even in default 'off' mode, palette & shapes should NOT fracture into halo colors
+  const offRes = vectorizeImageData(buf, w, h, cloneConfig());
+  assert.equal(
+    offRes.palette.length,
+    2,
+    `Expected 2 clean colors (#000000, #FEFA01) without JPEG halos, got ${offRes.palette.map((p) => p.displayHex).join(', ')}`
+  );
+  assert.ok(
+    offRes.shapes.length <= 6,
+    `Expected <= 6 clean shapes without 1500+ halo fragments, got ${offRes.shapes.length}`
+  );
+
+  // With auto-recommended restoration active, outlines stay smooth without staircase corner explosion
+  const restCfg = cloneConfig();
+  restCfg.processing.restoration_mode = report.recommendedMode ?? 'light';
+  restCfg.processing.palette_tolerance = 30;
+  restCfg.processing.shapes.min_area_px = 1.0;
+  restCfg.curve_error_tolerance = 0.65;
+  const restRes = vectorizeImageData(buf, w, h, restCfg);
+  assert.equal(restRes.palette.length, 2, 'Expected 2 colors after restoration');
+  assert.ok(restRes.shapes.length <= 6, `Expected <= 6 shapes, got ${restRes.shapes.length}`);
+  assert.ok(
+    restRes.stats.sharpCorners <= 14,
+    `Expected low sharp corners without staircase pinning, got ${restRes.stats.sharpCorners}`
+  );
+  assert.ok(
+    restRes.stats.curveCounts.cubic + restRes.stats.curveCounts.circular_arc >= 6,
+    `Expected smooth curves around bold typography, got ${JSON.stringify(restRes.stats.curveCounts)}`
+  );
+});
+
+test('hard-aliased 2x staircased curved ring vectorizes into smooth curves with 0 false staircase corners', () => {
+  const w = 160;
+  const h = 160;
+  const buf = makeBuffer(w, h);
+  fillRect(buf, w, 0, 0, w, h, 0, 0, 0, 255);
+
+  // Draw chunky 2x2 aliased ring (staircases of 2px steps everywhere)
+  for (let by = 0; by < h; by += 2) {
+    for (let bx = 0; bx < w; bx += 2) {
+      const dist = Math.hypot(bx + 1 - 80, by + 1 - 80);
+      if (dist >= 24 && dist <= 52) {
+        fillRect(buf, w, bx, by, 2, 2, 254, 250, 1, 255);
+      }
+    }
+  }
+
+  const report = detectRasterDegradation(buf, w, h);
+  assert.equal(
+    report.shouldSuggestRestoration,
+    true,
+    'Expected hard-aliased staircases to trigger restoration suggestion'
+  );
+
+  const cfg = cloneConfig();
+  cfg.processing.restoration_mode = 'light';
+  cfg.curve_error_tolerance = 0.55;
+  const res = vectorizeImageData(buf, w, h, cfg);
+  assert.equal(res.palette.length, 2);
+  assert.equal(res.shapes.length, 3);
+  const ringShape = res.shapes.find((s) => s.colorHex.startsWith('#FEFA'));
+  assert.ok(ringShape, 'Expected yellow ring shape');
+  const ringEdgeIds = [
+    ...ringShape.outerLoop.edgeRefs.map((r) => r.edgeId),
+    ...ringShape.holeLoops.flatMap((l) => l.edgeRefs.map((r) => r.edgeId)),
+  ];
+  let ringCorners = 0;
+  let ringCubics = 0;
+  for (const eid of ringEdgeIds) {
+    const e = res.edges[eid];
+    ringCorners += e.cornerIndices.length;
+    ringCubics += e.segments.filter((s) => s.type === 'cubic').length;
+  }
+  assert.equal(
+    ringCorners,
+    0,
+    `Expected 0 false staircase corners on restored ring boundaries, got ${ringCorners}`
+  );
+  assert.ok(
+    ringCubics >= 12,
+    `Expected smooth cubic curves on restored ring boundaries, got ${ringCubics}`
+  );
+});
+
+test('viewport zoom, fit-to-screen, and drag-pan math support unconstrained >100% zoom on wide images', () => {
+  const fitWide = computeFitZoom(720, 480, 1600, 600, 36);
+  assert.ok(
+    fitWide > 0.4 && fitWide < 0.5,
+    `Expected fit zoom ~0.427 for 1600px wide artwork in 720px viewport, got ${fitWide}`
+  );
+
+  // Zooming to 300% on a 1600x600 image must NOT be capped at 720px container width
+  const zoomed300 = computeZoomedCanvasSize(1600, 600, 3.0);
+  assert.equal(zoomed300.width, 4800);
+  assert.equal(zoomed300.height, 1800);
+
+  // Drag pan clamping keeps artwork reachable while allowing full horizontal pan across 4800px
+  const pan = clampPanOffset({ x: -1800, y: 200 }, 720, 480, 4800, 1800);
+  assert.equal(pan.x, -1800);
+  assert.equal(pan.y, 200);
+});
+
+test('DXF export adaptively subdivides cubic, quadratic, and elliptical curves across R12, R2000, and R2018', () => {
+  const syntheticEdge: PlanarEdge = {
+    id: 0,
+    leftRegion: 0,
+    rightRegion: -1,
+    startVertex: { x: 0, y: 50 },
+    endVertex: { x: 0, y: 50 },
+    rawPoints: [],
+    simplifiedPoints: [
+      { x: 0, y: 50 },
+      { x: 60, y: 50 },
+      { x: 100, y: 50 },
+      { x: 100, y: 10 },
+      { x: 0, y: 50 },
+    ],
+    cornerIndices: [0],
+    isClosedLoop: true,
+    avgGapColorHex: null,
+    segments: [
+      {
+        type: 'cubic',
+        p0: { x: 0, y: 50 },
+        p1: { x: 15, y: 0 },
+        p2: { x: 45, y: 0 },
+        p3: { x: 60, y: 50 },
+      },
+      {
+        type: 'quadratic',
+        p0: { x: 60, y: 50 },
+        p1: { x: 80, y: 95 },
+        p2: { x: 100, y: 50 },
+      },
+      {
+        type: 'elliptical_arc',
+        p0: { x: 100, y: 50 },
+        p1: { x: 60, y: 10 },
+        rx: 40,
+        ry: 40,
+        xAxisRotation: 0,
+        largeArc: 0,
+        sweep: 0,
+      },
+      {
+        type: 'circular_arc',
+        p0: { x: 60, y: 10 },
+        p1: { x: 0, y: 50 },
+        r: 50,
+        largeArc: 0,
+        sweep: 1,
+        cx: 30,
+        cy: 30,
+      },
+    ],
+  };
+
+  for (const level of ['R12', 'R2000', 'R2018'] as const) {
+    const dxf = generateDxf([syntheticEdge], 120, level, 0.35);
+    const expectedVer =
+      level === 'R12' ? 'AC1009' : level === 'R2000' ? 'AC1015' : 'AC1032';
+    assert.ok(dxf.includes(expectedVer), `Expected ${expectedVer} header`);
+
+    const lineMatches = dxf.match(/\n0\nLINE\n/g) || [];
+    assert.ok(
+      lineMatches.length >= 24,
+      `Expected >= 24 adaptive LINE segments for curved Bezier/ellipse export in ${level}, got ${lineMatches.length}`
+    );
+
+    if (level !== 'R12') {
+      assert.ok(
+        dxf.includes('\n0\nARC\n'),
+        `Expected native ARC entity for circular_arc in ${level}`
+      );
+    }
+  }
+});
+
+test('input resolution policy preserves original high-res dimensions and flags large images with Fast Preview option', () => {
+  const highRes = assessInputResolution(2400, 1200);
+  assert.equal(highRes.naturalWidth, 2400);
+  assert.equal(highRes.naturalHeight, 1200);
+  assert.equal(highRes.hasSeparateFastPreview, true);
+  assert.equal(highRes.fastPreviewWidth, 800);
+  assert.equal(highRes.fastPreviewHeight, 400);
+  assert.equal(highRes.isLargeImage, true);
+  assert.ok(highRes.memoryWarning && highRes.memoryWarning.includes('2400×1200'));
+
+  assert.deepEqual(getDimensionsForResolutionMode(highRes, 'high_quality'), {
+    width: 2400,
+    height: 1200,
+  });
+  assert.deepEqual(getDimensionsForResolutionMode(highRes, 'fast_preview'), {
+    width: 800,
+    height: 400,
+  });
+
+  const small = assessInputResolution(320, 240);
+  assert.equal(small.hasSeparateFastPreview, false);
+  assert.equal(small.isLargeImage, false);
+  assert.equal(small.memoryWarning, null);
+});
+
+test('5-stage pipeline cache skips upstream stages when downstream settings change', () => {
+  const w = 64;
+  const h = 64;
+  const buf = makeBuffer(w, h);
+  fillRect(buf, w, 0, 0, w, h, 241, 245, 249, 255);
+  fillCircle(buf, w, h, 32, 32, 18, 37, 99, 235, 255);
+
+  const cache = new PipelineStageCache();
+  const cfg1 = cloneConfig();
+  const r1 = vectorizeWithPipeline(buf, w, h, cfg1, { cache, sourceKey: 'test-circle' });
+  assert.equal(r1.stageReport?.cacheHits.preprocess, false);
+  assert.equal(r1.stageReport?.cacheHits.quantize, false);
+  assert.equal(r1.stageReport?.cacheHits.planar_graph, false);
+  assert.equal(r1.stageReport?.cacheHits.curve_fitting, false);
+
+  // Export-only change (gap_filler disabled) -> all 4 upstream stages hit cache!
+  const cfg2 = cloneConfig();
+  cfg2.output.gap_filler.enabled = false;
+  const r2 = vectorizeWithPipeline(buf, w, h, cfg2, { cache, sourceKey: 'test-circle' });
+  assert.equal(r2.stageReport?.cacheHits.preprocess, true);
+  assert.equal(r2.stageReport?.cacheHits.quantize, true);
+  assert.equal(r2.stageReport?.cacheHits.planar_graph, true);
+  assert.equal(r2.stageReport?.cacheHits.curve_fitting, true);
+  assert.equal(r2.gapFillerColors.length, 0);
+
+  // Curve/corner change -> stages 1..3 hit cache, stage 4 recalculates
+  const cfg3 = cloneConfig();
+  cfg3.output.gap_filler.enabled = false;
+  cfg3.corner_threshold_deg = 65;
+  cfg3.output.path_optimization = 'aggressive';
+  const r3 = vectorizeWithPipeline(buf, w, h, cfg3, { cache, sourceKey: 'test-circle' });
+  assert.equal(r3.stageReport?.cacheHits.preprocess, true);
+  assert.equal(r3.stageReport?.cacheHits.quantize, true);
+  assert.equal(r3.stageReport?.cacheHits.planar_graph, true);
+  assert.equal(r3.stageReport?.cacheHits.curve_fitting, false);
+
+  // Area filter change -> stages 1..2 hit cache, stages 3..4 recalculate
+  const cfg4 = cloneConfig();
+  cfg4.output.gap_filler.enabled = false;
+  cfg4.corner_threshold_deg = 65;
+  cfg4.output.path_optimization = 'aggressive';
+  cfg4.processing.shapes.min_area_px = 4.0;
+  const r4 = vectorizeWithPipeline(buf, w, h, cfg4, { cache, sourceKey: 'test-circle' });
+  assert.equal(r4.stageReport?.cacheHits.preprocess, true);
+  assert.equal(r4.stageReport?.cacheHits.quantize, true);
+  assert.equal(r4.stageReport?.cacheHits.planar_graph, false);
+  assert.equal(r4.stageReport?.cacheHits.curve_fitting, false);
+});
+
+test('VectorJobClient handles Transferable ArrayBuffer once per source, cancels outdated jobs, and rejects stale results', async () => {
+  const postedMessages: Array<{ msg: any; transferCount: number }> = [];
+  let workerInstance: {
+    onmessage: ((ev: { data: any }) => void) | null;
+    onerror: ((ev: any) => void) | null;
+    postMessage: (msg: any, transfer?: Transferable[]) => void;
+    terminate: () => void;
+  } | null = null;
+
+  const origWorker = globalThis.Worker;
+  // Temporarily define Worker constructor so VectorJobClient takes the real Worker path
+  const MockWorkerCtor = function MockWorker() {
+    workerInstance = {
+      onmessage: null,
+      onerror: null,
+      postMessage: (msg: any, transfer?: Transferable[]) => {
+        postedMessages.push({ msg, transferCount: transfer?.length ?? 0 });
+      },
+      terminate: () => {},
+    };
+    return workerInstance;
+  };
+  (globalThis as unknown as { Worker: unknown }).Worker = MockWorkerCtor;
+
+  try {
+    const client = new VectorJobClient(() => (MockWorkerCtor as unknown as () => Worker)());
+    const w = 16;
+    const h = 16;
+    const buf = makeBuffer(w, h);
+    fillCircle(buf, w, h, 8, 8, 5, 16, 185, 129, 255);
+
+    const events: string[] = [];
+    const job1 = client.schedule(
+      { sourceKey: 'src-1', data: buf, width: w, height: h, config: cloneConfig(), debounceMs: 0 },
+      {
+        onSuccess: () => events.push('job1-success'),
+        onCancelled: () => events.push('job1-cancelled'),
+      }
+    );
+    assert.equal(postedMessages[0].msg.type, 'vectorize');
+    assert.equal(postedMessages[0].transferCount, 1, 'Expected Transferable ArrayBuffer on first dispatch');
+
+    const job2 = client.schedule(
+      { sourceKey: 'src-1', data: buf, width: w, height: h, config: cloneConfig(), debounceMs: 0 },
+      {
+        onSuccess: () => events.push('job2-success'),
+        onCancelled: () => events.push('job2-cancelled'),
+      }
+    );
+    assert.ok(job2 > job1);
+    assert.equal(postedMessages[1].msg.type, 'cancel');
+    assert.equal(postedMessages[1].msg.jobId, job1);
+    assert.equal(postedMessages[2].msg.type, 'vectorize');
+    assert.equal(postedMessages[2].transferCount, 0, 'Same sourceKey should reuse worker-cached buffer');
+
+    // Simulate stale result arriving late from job1 -> MUST be ignored!
+    const fakeResult = { stats: { outputShapes: 1 } } as unknown as VectorizeResult;
+    workerInstance!.onmessage?.({ data: { type: 'result', jobId: job1, result: fakeResult } });
+    workerInstance!.onmessage?.({ data: { type: 'result', jobId: job2, result: fakeResult } });
+
+    assert.deepEqual(events, ['job2-success']);
+    client.dispose();
+  } finally {
+    (globalThis as unknown as { Worker: unknown }).Worker = origWorker;
+  }
+});
+
+test('professional vector settings (grayscale, monochrome, pure_outline, auto background removal, detail level) transform engine output', () => {
+  const w = 80;
+  const h = 80;
+  const buf = makeBuffer(w, h);
+  // Warm cream background (#F8FAFC) + colorful blue circle (#2563EB) + gold rect (#F59E0B)
+  fillRect(buf, w, 0, 0, w, h, 248, 250, 252, 255);
+  fillCircle(buf, w, h, 30, 40, 16, 37, 99, 235, 255);
+  fillRect(buf, w, 50, 24, 18, 32, 245, 158, 11, 255);
+
+  // 1. Grayscale mode converts all palette colors to R=G=B
+  const cfgGray = cloneConfig();
+  cfgGray.processing.color_mode = 'grayscale';
+  const resGray = vectorizeImageData(buf, w, h, cfgGray);
+  for (const p of resGray.palette) {
+    const r = parseInt(p.hex.slice(1, 3), 16);
+    const g = parseInt(p.hex.slice(3, 5), 16);
+    const b = parseInt(p.hex.slice(5, 7), 16);
+    assert.ok(
+      Math.abs(r - g) <= 1 && Math.abs(g - b) <= 1,
+      `Expected grayscale color R≈G≈B, got ${p.hex}`
+    );
+  }
+
+  // 2. Monochrome mode reduces to <= 2 B&W tones
+  const cfgMono = cloneConfig();
+  cfgMono.processing.color_mode = 'monochrome';
+  const resMono = vectorizeImageData(buf, w, h, cfgMono);
+  assert.ok(resMono.palette.length <= 2, `Expected <= 2 B&W colors, got ${resMono.palette.length}`);
+
+  // 3. Pure outline mode emits stroke-only SVG without fills or gap filler
+  const cfgOutline = cloneConfig();
+  cfgOutline.processing.color_mode = 'pure_outline';
+  cfgOutline.output.outline_stroke_width = 2.0;
+  const resOutline = vectorizeImageData(buf, w, h, cfgOutline);
+  assert.ok(resOutline.svg.includes('data-color-mode="pure_outline"'));
+  assert.ok(resOutline.svg.includes('fill="none"'));
+  assert.ok(resOutline.svg.includes('stroke-width="2"'));
+  assert.equal(resOutline.gapFillerColors.length, 0);
+
+  // 4. Automatic background removal removes border #F8FAFCFF
+  const cfgAutoBg = applyDetailLevelPreset(cloneConfig(), 'medium');
+  cfgAutoBg.processing.auto_remove_background = true;
+  const resAutoBg = vectorizeImageData(buf, w, h, cfgAutoBg);
+  assert.equal(resAutoBg.detectedBackgroundHex, '#F8FAFCFF');
+  assert.equal(resAutoBg.shapes.length, 2, 'Expected background removed leaving 2 foreground shapes');
+});
+
+test('optimizeSvg strips metadata, compacts paths, preserves viewBox, and injects optional background', () => {
+  const w = 72;
+  const h = 72;
+  const buf = makeBuffer(w, h);
+  fillCircle(buf, w, h, 36, 36, 20, 37, 99, 235, 255);
+  const res = vectorizeImageData(buf, w, h, cloneConfig());
+
+  const opt = optimizeSvg(res.svg, {
+    stripEditorMetadata: true,
+    precision: 1,
+    minifyWhitespace: true,
+    backgroundColor: '#F8FAFC',
+  });
+
+  assert.ok(!opt.svg.includes('data-shape='), 'Expected data-shape metadata stripped');
+  assert.ok(!opt.svg.includes('data-stacking='), 'Expected data-stacking metadata stripped');
+  assert.ok(!opt.svg.includes('id="vector-shapes"'), 'Expected editor group id stripped');
+  assert.ok(opt.svg.includes(`viewBox="0 0 ${w} ${h}"`), 'viewBox must stay intact');
+  assert.ok(opt.svg.includes('fill="#F8FAFC"'), 'Expected injected background rect');
+  assert.ok(opt.optimizedBytes < opt.originalBytes, 'Optimized SVG must be smaller');
+  assert.ok(opt.savingsPercent > 0);
+});
+
+test('generatePdfVector produces valid PDF 1.4 pure vector structure with accurate xref offsets and no raster embedding', () => {
+  const w = 80;
+  const h = 80;
+  const buf = makeBuffer(w, h);
+  // Ring with hole + semi-transparent circle
+  fillCircle(buf, w, h, 40, 40, 24, 15, 23, 42, 255);
+  fillCircle(buf, w, h, 40, 40, 10, 0, 0, 0, 0);
+  fillCircle(buf, w, h, 14, 14, 7, 59, 130, 246, 200);
+
+  const cfg = cloneConfig();
+  cfg.output.shape_stacking = 'cutouts';
+  const res = vectorizeImageData(buf, w, h, cfg);
+
+  const pdfBytes = generatePdfVector(res, cfg, { backgroundColor: '#FFFFFF' });
+  const pdfStr = generatePdfVectorString(res, cfg, { backgroundColor: '#FFFFFF' });
+
+  assert.ok(pdfBytes instanceof Uint8Array);
+  assert.ok(pdfStr.startsWith('%PDF-1.4\n'));
+  assert.ok(pdfStr.includes(`/MediaBox [0 0 ${w} ${h}]`));
+  assert.ok(pdfStr.includes('/ExtGState'), 'Semi-transparent shape must emit ExtGState');
+  assert.ok(!pdfStr.includes('/Subtype /Image'), 'Must be pure vector PDF without embedded raster image');
+  assert.ok(/\d+(\.\d+)? \d+(\.\d+)? m\n/.test(pdfStr), 'Expected PDF move operators');
+  assert.ok(/\bc\n/.test(pdfStr), 'Expected PDF cubic Bezier curve operators');
+  assert.ok(pdfStr.includes('f*') || pdfStr.includes('\nf\n'), 'Expected fill / even-odd fill operators');
+  assert.ok(pdfStr.includes('%%EOF'));
+
+  // Validate xref offsets match exact byte positions of "1 0 obj", "2 0 obj", "3 0 obj", "4 0 obj"
+  const xrefIdx = pdfStr.indexOf('xref\n');
+  assert.ok(xrefIdx > 0);
+  const startXrefMatch = pdfStr.match(/startxref\n(\d+)\n%%EOF/);
+  assert.ok(startXrefMatch);
+  assert.equal(Number(startXrefMatch![1]), xrefIdx);
+  for (let objNum = 1; objNum <= 4; objNum++) {
+    const expectedOffset = pdfStr.indexOf(`${objNum} 0 obj\n`);
+    const padded = String(expectedOffset).padStart(10, '0');
+    assert.ok(
+      pdfStr.includes(`${padded} 00000 n `),
+      `Expected valid xref byte offset for object ${objNum}`
+    );
+  }
+
+  // Also test pure_outline emits stroke operator S
+  const cfgOutline = cloneConfig();
+  cfgOutline.processing.color_mode = 'pure_outline';
+  const resOutline = vectorizeImageData(buf, w, h, cfgOutline);
+  const pdfOutline = generatePdfVectorString(resOutline, cfgOutline);
+  assert.ok(pdfOutline.includes('\nS\n'), 'Pure outline PDF should stroke paths with S');
+});
+
+test('generateEpsVector produces valid EPSF-3.0 PostScript vectors across fill, cutouts, and pure_outline modes', () => {
+  const w = 76;
+  const h = 76;
+  const buf = makeBuffer(w, h);
+  fillCircle(buf, w, h, 38, 38, 22, 220, 38, 38, 255);
+  fillCircle(buf, w, h, 38, 38, 9, 0, 0, 0, 0);
+
+  const cfg = cloneConfig();
+  cfg.output.shape_stacking = 'cutouts';
+  const res = vectorizeImageData(buf, w, h, cfg);
+  const eps = generateEpsVector(res, cfg, { backgroundColor: '#FFFFFF' });
+
+  assert.ok(eps.startsWith('%!PS-Adobe-3.0 EPSF-3.0\n'));
+  assert.ok(eps.includes(`%%BoundingBox: 0 0 ${w} ${h}`));
+  assert.ok(eps.includes(`%%HiResBoundingBox: 0 0 ${w} ${h}`));
+  assert.ok(eps.includes('/c { curveto } bind def'));
+  assert.ok(eps.includes(' c\n'), 'Expected cubic curveto operators in EPS');
+  assert.ok(eps.includes('\nf\n') || eps.includes('\nF\n'), 'Expected fill/eofill operators in EPS');
+  assert.ok(eps.includes('%%EOF'));
+
+  const cfgStroke = cloneConfig();
+  cfgStroke.output.draw_style = 'stroke_edges';
+  const resStroke = vectorizeImageData(buf, w, h, cfgStroke);
+  const epsStroke = generateEpsVector(resStroke, cfgStroke);
+  assert.ok(epsStroke.includes('\nS\n'), 'stroke_edges EPS should emit stroke operators');
+});
+
+test('curve-to-cubic math preserves arc precision and buildPngExportSvg scales dimensions at 1x/2x/4x', () => {
+  // Elliptical arc quarter turn from (20, 0) to (0, 10) with rx=20, ry=10
+  const cubics = ellipticalArcToCubics(
+    { x: 20, y: 0 },
+    { x: 0, y: 10 },
+    20,
+    10,
+    0,
+    0,
+    1
+  );
+  assert.equal(cubics.length, 1);
+  assert.equal(cubics[0].type, 'cubic');
+  const c = cubics[0];
+  if (c.type === 'cubic' && c.p2 && c.p3) {
+    // Midpoint at t=0.5 should lie close to ellipse (x/20)^2 + (y/10)^2 = 1
+    const mx = 0.125 * c.p0.x + 0.375 * c.p1.x + 0.375 * c.p2.x + 0.125 * c.p3.x;
+    const my = 0.125 * c.p0.y + 0.375 * c.p1.y + 0.375 * c.p2.y + 0.125 * c.p3.y;
+    const ellErr = Math.abs(Math.hypot(mx / 20, my / 10) - 1);
+    assert.ok(ellErr < 0.01, `Expected elliptical arc cubic approximation error < 1%, got ${ellErr}`);
+  }
+
+  // Quadratic degree elevation preserves midpoint exactly
+  const q = quadraticToCubic({ x: 0, y: 0 }, { x: 10, y: 20 }, { x: 20, y: 0 });
+  const qMidX = 0.125 * q.p0.x + 0.375 * q.p1.x + 0.375 * q.p2.x + 0.125 * q.p3.x;
+  const qMidY = 0.125 * q.p0.y + 0.375 * q.p1.y + 0.375 * q.p2.y + 0.125 * q.p3.y;
+  assert.ok(Math.abs(qMidX - 10) < 1e-6);
+  assert.ok(Math.abs(qMidY - 10) < 1e-6);
+
+  const sampleSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80" width="120" height="80"><rect width="10" height="10" fill="#000000" /></svg>`;
+  const png4x = buildPngExportSvg(sampleSvg, 120, 80, {
+    scale: 4,
+    backgroundColor: '#102030',
+  });
+  assert.equal(png4x.targetWidth, 480);
+  assert.equal(png4x.targetHeight, 320);
+  assert.ok(png4x.svg.includes('width="480" height="320"'));
+  assert.ok(png4x.svg.includes('viewBox="0 0 120 80"'));
+  assert.ok(png4x.svg.includes('fill="#102030"'));
+});
+
+test('VectorDocument layer management supports visibility, lock guard, z-order, recolor, delete, and canvas background', () => {
+  const w = 80;
+  const h = 80;
+  const buf = makeBuffer(w, h);
+  fillRect(buf, w, 0, 0, w, h, 248, 250, 252, 255);
+  fillCircle(buf, w, h, 28, 40, 14, 37, 99, 235, 255);
+  fillRect(buf, w, 46, 22, 22, 34, 225, 29, 72, 255);
+
+  const cfg = cloneConfig();
+  const res = vectorizeImageData(buf, w, h, cfg);
+  let doc = createVectorDocumentFromResult(res, cfg);
+  assert.equal(doc.layers.length, 3);
+
+  const blueLayer = doc.layers.find((l) => l.colorHex.startsWith('#2563EB'));
+  const redLayer = doc.layers.find((l) => l.colorHex.startsWith('#E11D48'));
+  assert.ok(blueLayer && redLayer);
+
+  // Toggle visibility hides layer from SVG export
+  doc = toggleLayerVisibility(doc, blueLayer.id);
+  const hiddenSvg = serializeDocumentToSvg(doc);
+  assert.ok(!hiddenSvg.includes('#2563EB'), 'Hidden layer must not render in SVG');
+  doc = toggleLayerVisibility(doc, blueLayer.id);
+  assert.ok(serializeDocumentToSvg(doc).includes('#2563EB'));
+
+  // Lock prevents color change, node movement, and deletion
+  doc = toggleLayerLock(doc, blueLayer.id);
+  const lockedColorTry = updateLayerColor(doc, blueLayer.id, '#10B981FF');
+  assert.equal(
+    lockedColorTry.layers.find((l) => l.id === blueLayer.id)?.colorHex,
+    blueLayer.colorHex
+  );
+  const lockedDeleteTry = deleteLayer(doc, blueLayer.id);
+  assert.equal(lockedDeleteTry.layers.length, 3);
+
+  // Unlock -> recolor & reorder & background
+  doc = toggleLayerLock(doc, blueLayer.id);
+  doc = updateLayerColor(doc, blueLayer.id, '#10B98180');
+  const updatedBlue = doc.layers.find((l) => l.id === blueLayer.id);
+  assert.equal(updatedBlue?.colorHex, '#10B98180');
+
+  doc = moveLayerOrder(doc, blueLayer.id, 'top');
+  assert.equal(doc.layers[doc.layers.length - 1].id, blueLayer.id);
+  doc = moveLayerOrder(doc, blueLayer.id, 'bottom');
+  assert.equal(doc.layers[0].id, blueLayer.id);
+  doc = moveLayerOrder(doc, blueLayer.id, 'up');
+  assert.equal(doc.layers[1].id, blueLayer.id);
+  doc = moveLayerOrder(doc, blueLayer.id, 'down');
+  assert.equal(doc.layers[0].id, blueLayer.id);
+
+  doc = setCanvasBackground(doc, '#1E293BFF');
+  const svgWithBg = serializeDocumentToSvg(doc, { includeBackground: true });
+  assert.ok(svgWithBg.includes('fill="#1E293B"'));
+
+  doc = deleteLayer(doc, redLayer.id);
+  assert.equal(doc.layers.length, 2);
+  assert.ok(!doc.layers.some((l) => l.id === redLayer.id));
+});
+
+test('moveLayerNode drags anchors/Bezier handles coherently and buildVectorResultFromDocument exports edited or selected objects', () => {
+  const w = 100;
+  const h = 100;
+  const buf = makeBuffer(w, h);
+  fillCircle(buf, w, h, 50, 50, 26, 16, 185, 129, 255);
+  fillRect(buf, w, 6, 6, 14, 14, 245, 158, 11, 255);
+
+  const cfg = cloneConfig();
+  cfg.output.allowed_curves = {
+    line: true,
+    cubic: true,
+    quadratic: false,
+    circular_arc: false,
+    elliptical_arc: false,
+  };
+  const res = vectorizeImageData(buf, w, h, cfg);
+  let doc = createVectorDocumentFromResult(res, cfg);
+
+  const circleLayer = doc.layers.find((l) => l.colorHex.startsWith('#10B981'));
+  const rectLayer = doc.layers.find((l) => l.colorHex.startsWith('#F59E0B'));
+  assert.ok(circleLayer && rectLayer);
+  const cubicIdx = circleLayer.outerSegs.findIndex((s) => s.type === 'cubic');
+  assert.ok(cubicIdx >= 0, 'Expected cubic segment on Illustrator-mode circle');
+
+  // Drag anchor 0 with out-of-bounds input -> must clamp to [0..w, 0..h] and update previous segment end
+  doc = moveLayerNode(doc, circleLayer.id, -1, 0, 'anchor', { x: -12, y: 31 });
+  const movedLayer = doc.layers.find((l) => l.id === circleLayer.id)!;
+  assert.equal(movedLayer.flattenParameterized, true);
+  assert.equal(movedLayer.outerSegs[0].p0.x, 0);
+  assert.equal(movedLayer.outerSegs[0].p0.y, 31);
+  const prevSeg = movedLayer.outerSegs[movedLayer.outerSegs.length - 1];
+  assert.deepEqual(getSegmentEndPoint(prevSeg), { x: 0, y: 31 });
+
+  // Drag cubic cp1 handle
+  doc = moveLayerNode(doc, circleLayer.id, -1, cubicIdx, 'cp1', { x: 77.5, y: 12.25 });
+  const segAfterCp = doc.layers.find((l) => l.id === circleLayer.id)!.outerSegs[cubicIdx];
+  assert.equal(segAfterCp.type, 'cubic');
+  if (segAfterCp.type === 'cubic') {
+    assert.equal(segAfterCp.p1.x, 77.5);
+    assert.equal(segAfterCp.p1.y, 12.25);
+  }
+
+  // Build selected-object-only export across SVG, DXF, PDF, EPS
+  const selectedExport = buildVectorResultFromDocument(doc, res, cfg, [circleLayer.id]);
+  assert.equal(selectedExport.shapes.length, 1);
+  assert.ok(selectedExport.svg.includes('#10B981'));
+  assert.ok(!selectedExport.svg.includes('#F59E0B'), 'Selected-object export must exclude unselected shapes');
+  assert.ok(selectedExport.dxf.includes('\n0\nLINE\n'));
+
+  const pdfSelected = generatePdfVectorString(selectedExport, cfg);
+  assert.ok(pdfSelected.includes('%PDF-1.4\n'));
+  const epsSelected = generateEpsVector(selectedExport, cfg);
+  assert.ok(epsSelected.includes('%!PS-Adobe-3.0 EPSF-3.0\n'));
+});
+
+test('editor history stack supports commit, replacePresent, drag checkpoint commit, undo, redo, branch truncation, and capacity cap', () => {
+  let h = createHistoryState({ value: 0 });
+  assert.equal(h.past.length, 0);
+  assert.equal(h.future.length, 0);
+
+  h = pushHistoryState(h, { value: 1 }, 3);
+  h = pushHistoryState(h, { value: 2 }, 3);
+  h = pushHistoryState(h, { value: 3 }, 3);
+  h = pushHistoryState(h, { value: 4 }, 3);
+  assert.equal(h.present.value, 4);
+  assert.equal(h.past.length, 3, 'Past history must respect maxEntries cap');
+  assert.deepEqual(
+    h.past.map((s) => s.value),
+    [1, 2, 3]
+  );
+
+  // Undo twice -> value 2, future [3, 4]
+  h = undoHistoryState(h);
+  h = undoHistoryState(h);
+  assert.equal(h.present.value, 2);
+  assert.deepEqual(
+    h.future.map((s) => s.value),
+    [3, 4]
+  );
+
+  // Redo once -> value 3
+  h = redoHistoryState(h);
+  assert.equal(h.present.value, 3);
+
+  // Live drag simulation: capture baseline, replacePresent multiple times, then commitFromBaseline -> single undo step
+  const baseline = h.present;
+  h = replacePresentState(h, { value: 31 });
+  h = replacePresentState(h, { value: 32 });
+  h = pushCheckpointState(h, baseline, 3);
+  assert.equal(h.present.value, 32);
+  assert.equal(h.future.length, 0, 'New commit must clear redo branch');
+
+  h = undoHistoryState(h);
+  assert.equal(h.present.value, 3, 'Single undo must jump directly back to pre-drag baseline');
+});
+
+test('historyPayload clamps config snapshots, builds bounded conversion payloads, and flags oversized SVG snapshots', () => {
+  const dirtyCfg = cloneConfig();
+  dirtyCfg.curve_error_tolerance = 0.05; // below min 0.2
+  dirtyCfg.corner_threshold_deg = 220; // above max 120
+  dirtyCfg.processing.max_colors = 999; // above max 256
+  dirtyCfg.processing.palette_tolerance = 1; // below min 2
+  dirtyCfg.processing.shapes.min_area_px = 45; // above max 12
+  dirtyCfg.processing.color_mode = 'monochrome';
+  dirtyCfg.processing.monochrome_threshold = -25; // below min -1
+  dirtyCfg.output.gap_filler.stroke_width = 12; // above max 4
+  dirtyCfg.output.outline_stroke_width = 20; // above max 6
+  dirtyCfg.output.path_optimization = 'aggressive';
+
+  const snap = toConfigSnapshot(dirtyCfg);
+  assert.equal(snap.curve_error_tolerance, 0.2);
+  assert.equal(snap.corner_threshold_deg, 120);
+  assert.equal(snap.max_colors, 256);
+  assert.equal(snap.palette_tolerance, 2);
+  assert.equal(snap.min_area_px, 12);
+  assert.equal(snap.monochrome_threshold, -1);
+  assert.equal(snap.gap_filler_stroke_width, 4);
+  assert.equal(snap.outline_stroke_width, 6);
+
+  const restored = restoreConfigFromSnapshot(snap, 'monochrome');
+  assert.equal(restored.processing.color_mode, 'monochrome');
+  assert.equal(restored.output.path_optimization, 'aggressive');
+  assert.equal(restored.processing.max_colors, 256);
+
+  const fakePalette = Array.from({ length: 40 }, (_, idx) => ({
+    hex: `#${String(idx % 9).repeat(6)}FF`,
+    displayHex: idx === 0 ? 'invalid-hex' : `#${String(idx % 9).repeat(6)}`,
+    pixelCount: 100,
+    coveragePercent: 2.5,
+    avgAlpha: 255,
+  }));
+
+  const compactSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80"><circle cx="50" cy="40" r="20" fill="#2563EB"/></svg>`;
+  const fakeResult = {
+    svg: compactSvg,
+    dxf: '',
+    palette: fakePalette,
+    gapFillerColors: [],
+    edges: [],
+    shapes: [],
+    stats: {
+      width: 100,
+      height: 80,
+      detectedColors: 2,
+      planarEdges: 1,
+      sharpCorners: 0,
+      smoothNodes: 4,
+      outputShapes: 1,
+      holeLoops: 0,
+      parameterizedCount: 1,
+      curveCounts: { line: 0, cubic: 0, quadratic: 0, circular_arc: 4, elliptical_arc: 0 },
+      symmetrySummary: 'Radial',
+      svgByteSize: compactSvg.length,
+      processingTimeMs: 12,
+    },
+  } as unknown as VectorizeResult;
+
+  const payloadOk = buildConversionPayload({
+    ownerId: 'user-123',
+    title: '   ',
+    sourceType: 'upload',
+    result: fakeResult,
+    config: restored,
+    svgText: compactSvg,
+    canvasBackground: '#abcdef',
+  });
+
+  assert.equal(payloadOk.title, 'Konversi Vektoris');
+  assert.equal(payloadOk.canvasBackground, '#ABCDEF');
+  assert.equal(payloadOk.svgTruncated, false);
+  assert.equal(payloadOk.svgContent, compactSvg);
+  assert.ok(payloadOk.paletteHexes.length <= MAX_PALETTE_HEXES);
+  assert.ok(payloadOk.paletteHexes.every((h) => /^#[0-9A-F]{6}([0-9A-F]{2})?$/.test(h)));
+
+  const oversizedSvg = `<svg>${'M0,0'.repeat(Math.ceil((MAX_SVG_HISTORY_CHARS + 500) / 4))}</svg>`;
+  const payloadBig = buildConversionPayload({
+    ownerId: 'user-123',
+    title: 'Logo Besar',
+    sourceType: 'sample',
+    sampleId: 'emblem-1',
+    result: fakeResult,
+    config: restored,
+    svgText: oversizedSvg,
+  });
+  assert.equal(payloadBig.svgTruncated, true);
+  assert.equal(payloadBig.svgContent, '');
+  assert.equal(payloadBig.sampleId, 'emblem-1');
+});
+
+test('svgHydrator parses multi-command SVG paths and rehydrates editable VectorDocument with layers and cutouts', () => {
+  const loops = parseSvgPathToLoops(
+    'M 10 10 L 90 10 Q 100 50 90 90 C 60 95 40 95 10 90 Z m 20 20 l 30 0 l 0 30 l -30 0 z'
+  );
+  assert.equal(loops.length, 2, 'Expected outer contour + inner hole loop');
+  assert.equal(loops[0][0].type, 'line');
+  assert.equal(loops[0][1].type, 'quadratic');
+  assert.equal(loops[0][2].type, 'cubic');
+  assert.equal(loops[1].length, 4, 'Expected 4 closed hole edges from relative subpath');
+
+  const savedSvg = [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" width="160" height="120">',
+    '<rect width="100%" height="100%" fill="#FFFFFF" />',
+    '<rect x="12" y="14" width="40" height="30" rx="6" fill="#2563EB" fill-opacity="0.50" />',
+    '<circle cx="110" cy="60" r="22" fill="#10B981" />',
+    '<path d="M 60 20 L 90 20 L 90 90 L 60 90 Z M 68 35 L 82 35 L 82 65 L 68 65 Z" fill="#0F172A" />',
+    '</svg>',
+  ].join('');
+
+  const { doc, result } = hydrateVectorDocumentFromSvg(
+    savedSvg,
+    cloneConfig(),
+    '#FFFFFF'
+  );
+
+  assert.equal(doc.width, 160);
+  assert.equal(doc.height, 120);
+  assert.equal(doc.canvasBackground, '#FFFFFF');
+  // Full-canvas background rect must be skipped, leaving 3 vector layers
+  assert.equal(doc.layers.length, 3);
+  assert.equal(doc.layers[0].colorHex, '#2563EB80');
+  assert.equal(doc.layers[0].parameterized?.kind, 'rounded_rect');
+  assert.equal(doc.layers[1].parameterized?.kind, 'circle');
+  assert.equal(doc.layers[2].holeSegs.length, 1);
+  assert.equal(doc.layers[2].useCutouts, true);
+
+  assert.equal(result.stats.width, 160);
+  assert.equal(result.stats.height, 120);
+  assert.equal(result.stats.outputShapes, 3);
+  assert.ok(result.svg.includes('viewBox="0 0 160 120"'));
+  assert.ok(result.dxf.includes('\n0\nLINE\n'));
+});
+
+test('mlInferenceClient strictly validates http/https ML_INFERENCE_URL and builds TypeScript fallback status', () => {
+  assert.equal(validateMlInferenceBaseUrl(undefined), null);
+  assert.equal(validateMlInferenceBaseUrl('   '), null);
+  assert.equal(validateMlInferenceBaseUrl('file:///etc/passwd'), null);
+  assert.equal(validateMlInferenceBaseUrl('javascript:alert(1)'), null);
+
+  const valid = validateMlInferenceBaseUrl('http://127.0.0.1:8001');
+  assert.ok(valid !== null);
+  assert.equal(valid?.origin, 'http://127.0.0.1:8001');
+
+  const validHttps = validateMlInferenceBaseUrl('https://ml.example.com/v1');
+  assert.ok(validHttps !== null);
+  assert.equal(validHttps?.protocol, 'https:');
+
+  const fallback = createFallbackMlStatus('Tidak aktif');
+  assert.equal(fallback.available, false);
+  assert.equal(fallback.checkpointLoaded, false);
+  assert.equal(fallback.fallbackEngine, 'typescript_planar_worker');
+});
 
 
 

@@ -12,6 +12,34 @@ export type ShapeStacking = 'cutouts' | 'stacked';
 export type DxfCompatibilityLevel = 'R12' | 'R2000' | 'R2018';
 
 export type RasterRestorationMode = 'off' | 'light' | 'strong';
+export type ColorMode =
+  | 'full_color'
+  | 'limited_color'
+  | 'grayscale'
+  | 'monochrome'
+  | 'pure_outline';
+export type DetailLevel = 'low' | 'medium' | 'high' | 'custom';
+export type PathOptimizationLevel = 'minimal' | 'balanced' | 'aggressive';
+export type InputResolutionMode = 'fast_preview' | 'high_quality';
+
+export type PipelineStage =
+  | 'preprocess'
+  | 'quantize'
+  | 'planar_graph'
+  | 'curve_fitting'
+  | 'export';
+
+export interface PipelineProgress {
+  stage: PipelineStage;
+  percent: number;
+  label: string;
+  cacheHit?: boolean;
+}
+
+export interface PipelineStageReport {
+  cacheHits: Record<PipelineStage, boolean>;
+  stageDurationsMs: Record<PipelineStage, number>;
+}
 
 export interface PaletteRule {
   id: string;
@@ -26,6 +54,10 @@ export interface VectorizerConfig {
     max_colors: number; // 0 = auto, 2..256
     palette_tolerance: number; // ARGB Euclidean distance tolerance (0..120)
     restoration_mode: RasterRestorationMode;
+    color_mode?: ColorMode;
+    detail_level?: DetailLevel;
+    auto_remove_background?: boolean;
+    monochrome_threshold?: number; // -1 = Otsu auto, 0..255 manual
     palette: PaletteRule[];
     shapes: {
       min_area_px: number; // default 0.125
@@ -38,9 +70,11 @@ export interface VectorizerConfig {
     allowed_curves: Record<CurvePrimitiveType, boolean>;
     draw_style: DrawStyle;
     shape_stacking: ShapeStacking;
+    path_optimization?: PathOptimizationLevel;
+    outline_stroke_width?: number;
     gap_filler: {
       enabled: boolean;
-      stroke_width: number; // default 2.0
+      stroke_width: number; // default 1.25
     };
     dxf: {
       compatibility_level: DxfCompatibilityLevel;
@@ -174,6 +208,8 @@ export interface VectorizeResult {
   edges: PlanarEdge[];
   palette: PaletteEntry[];
   gapFillerColors: string[];
+  detectedBackgroundHex?: string | null;
+  stageReport?: PipelineStageReport;
   stats: VectorizeStats;
 }
 
@@ -209,6 +245,10 @@ export const DEFAULT_CONFIG: VectorizerConfig = {
     max_colors: 0,
     palette_tolerance: 24,
     restoration_mode: 'off',
+    color_mode: 'full_color',
+    detail_level: 'high',
+    auto_remove_background: false,
+    monochrome_threshold: -1,
     palette: [],
     shapes: {
       min_area_px: 0.125,
@@ -227,6 +267,8 @@ export const DEFAULT_CONFIG: VectorizerConfig = {
     },
     draw_style: 'fill_shapes',
     shape_stacking: 'cutouts',
+    path_optimization: 'balanced',
+    outline_stroke_width: 1.5,
     gap_filler: {
       enabled: true,
       stroke_width: 1.25,

@@ -4,6 +4,10 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  createFallbackMlStatus,
+  validateMlInferenceBaseUrl,
+} from './src/services/mlInferenceClient.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,7 +41,129 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     const hasKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
-    res.type('application/json').json({ ok: true, hasApiKey: hasKey });
+    const hasMlUrl = Boolean(validateMlInferenceBaseUrl(process.env.ML_INFERENCE_URL));
+    res.type('application/json').json({ ok: true, hasApiKey: hasKey, hasMlInference: hasMlUrl });
+  });
+
+  app.get('/api/ml/status', async (_req, res) => {
+    const baseUrl = validateMlInferenceBaseUrl(process.env.ML_INFERENCE_URL);
+    if (!baseUrl) {
+      res.type('application/json').json(
+        createFallbackMlStatus(
+          'ML_INFERENCE_URL belum diatur. Menggunakan engine Geometri Komputasi TypeScript di Web Worker.'
+        )
+      );
+      return;
+    }
+
+    try {
+      const target = new URL('/health', baseUrl);
+      const upstream = await fetch(target.toString(), {
+        method: 'GET',
+        signal: AbortSignal.timeout(2500),
+        headers: { Accept: 'application/json' },
+      });
+      if (!upstream.ok) {
+        res.type('application/json').json({
+          ...createFallbackMlStatus(
+            `Layanan ML merespons HTTP ${upstream.status}; fallback ke engine TypeScript lokal.`
+          ),
+          configured: true,
+        });
+        return;
+      }
+      const data = (await upstream.json()) as {
+        checkpoint_loaded?: boolean;
+        version?: string;
+        arch?: string;
+        device?: string;
+      };
+      res.type('application/json').json({
+        configured: true,
+        available: true,
+        checkpointLoaded: Boolean(data.checkpoint_loaded),
+        version: data.version ?? null,
+        arch: data.arch ?? null,
+        device: data.device ?? null,
+        fallbackEngine: 'typescript_planar_worker',
+        message: data.checkpoint_loaded
+          ? `Model PyTorch ${data.arch ?? 'unet'} v${data.version ?? '0.1.0'} aktif (${data.device ?? 'cpu'}).`
+          : 'Server FastAPI aktif namun checkpoint model terlatih belum dimuat; berjalan pada fallback engine TypeScript.',
+      });
+    } catch {
+      res.type('application/json').json({
+        ...createFallbackMlStatus(
+          'Layanan ML eksternal tidak terjangkau; menggunakan fallback engine TypeScript lokal.'
+        ),
+        configured: true,
+      });
+    }
+  });
+
+  app.post('/api/ml/segment', async (req, res) => {
+    const { imageBase64 } = req.body as { imageBase64?: unknown };
+    if (
+      typeof imageBase64 !== 'string' ||
+      imageBase64.length < 16 ||
+      imageBase64.length > 10_000_000
+    ) {
+      res.status(400).type('application/json').json({
+        error: 'Data imageBase64 tidak valid atau melebihi batas ukuran (10 MB).',
+      });
+      return;
+    }
+
+    const baseUrl = validateMlInferenceBaseUrl(process.env.ML_INFERENCE_URL);
+    if (!baseUrl) {
+      res.type('application/json').json({
+        active: false,
+        fallbackEngine: 'typescript_planar_worker',
+        reason: 'ML_INFERENCE_URL belum dikonfigurasi.',
+      });
+      return;
+    }
+
+    try {
+      const target = new URL('/v1/infer/restore-segment', baseUrl);
+      const upstream = await fetch(target.toString(), {
+        method: 'POST',
+        signal: AbortSignal.timeout(12000),
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          image_base64: imageBase64,
+          return_maps: false,
+        }),
+      });
+      const payload = (await upstream.json()) as Record<string, unknown>;
+      if (!upstream.ok) {
+        res.type('application/json').json({
+          active: false,
+          fallbackEngine: 'typescript_planar_worker',
+          reason: String(payload.detail ?? `Inference HTTP ${upstream.status}`),
+        });
+        return;
+      }
+      res.type('application/json').json({
+        active: true,
+        fallbackEngine: 'typescript_planar_worker',
+        modelVersion: payload.model_version,
+        arch: payload.arch,
+        foregroundRatio: payload.foreground_ratio,
+        edgeDensity: payload.edge_density,
+        cornerCountEstimate: payload.corner_count_estimate,
+        primitiveHint: payload.primitive_hint,
+        recommendedRestoration: payload.recommended_restoration,
+      });
+    } catch {
+      res.type('application/json').json({
+        active: false,
+        fallbackEngine: 'typescript_planar_worker',
+        reason: 'Timeout atau gagal terhubung ke layanan inferensi PyTorch.',
+      });
+    }
   });
 
   app.post('/api/ai/analyze', async (req, res) => {
@@ -67,6 +193,7 @@ async function startServer() {
         degradationInfo?: {
           isLowRes?: boolean;
           hasBlockNoise?: boolean;
+          hasAliasing?: boolean;
           shouldSuggestRestoration?: boolean;
         };
       };
@@ -90,20 +217,20 @@ Konteks hasil awal engine planar:
 - Warna terdeteksi: ${currentStats?.detectedColors ?? '-'}
 - Bentuk planar awal: ${currentStats?.outputShapes ?? '-'} (primitif terparameterisasi: ${currentStats?.parameterizedCount ?? '-'})
 - Palet dominan: ${(paletteHexes || []).slice(0, 10).join(', ')}
-- Deteksi degradasi awal: lowRes=${Boolean(degradationInfo?.isLowRes)}, blockNoise=${Boolean(degradationInfo?.hasBlockNoise)}
+- Deteksi degradasi awal: lowRes=${Boolean(degradationInfo?.isLowRes)}, blockNoise=${Boolean(degradationInfo?.hasBlockNoise)}, aliasing=${Boolean(degradationInfo?.hasAliasing)}
 
 Tugas Anda:
-1. Identifikasi jenis subjek gambar (logo, ikon geometris, ilustrasi berlapis, diagram teknis/CNC, stiker, dll).
-2. Nilai qualityScore (0-100) kejernihan struktur raster dan apakah isDegradedOrPixelated (gambar pecah, resolusi rendah, blok JPEG, atau tepi sangat bergerigi).
+1. Identifikasi jenis subjek gambar (tipografi/banner teks, logo, ikon geometris, ilustrasi berlapis, diagram teknis/CNC, stiker, dll).
+2. Nilai qualityScore (0-100) kejernihan struktur raster dan apakah isDegradedOrPixelated (gambar pecah, resolusi rendah, blok JPEG/chroma halo di tepi teks, atau tepi bergerigi).
 3. Nilai simetri (cermin/rotasi), sudut tajam vs sudut membulat, tepi kabur/anti-aliasing, atau detail tipis di bawah 1 px.
 4. Identifikasi bentuk terparameterisasi yang tampak (lingkaran, elips, persegi panjang bersudut bulat, segitiga sama kaki, bintang, bentuk D).
 5. Berikan rekomendasi apakah ada warna latar belakang yang sebaiknya dipetakan ke #00000000 (transparan) dari daftar palet di atas.
 6. Berikan konfigurasi optimal:
-   - max_colors: gunakan 0 (otomatis) untuk menjaga seluruh warna asli pada ilustrasi/stiker multi-warna, atau angka spesifik 2-256 hanya jika memang perlu menyederhanakan palet
-   - min_area_px: 0.125 untuk gambar bersih, atau 1.5-3.0 untuk gambar pecah/berbintik
-   - palette_tolerance: 12-22 untuk gambar bersih/ilustrasi (agar warna mirip seperti putih vs krem atau highlight vs warna dasar tidak tergabung), 26-34 untuk gambar kompresi/JPEG
-   - restoration_mode: 'off' (gambar bersih/tajam), 'light' (anti-aliasing kasar), atau 'strong' (gambar pecah/resolusi rendah/noise JPEG)
-   - curve_error_tolerance: 0.35-0.50 untuk presisi tajam, 0.65-0.95 untuk meratakan noise/gambar pecah
+   - max_colors: gunakan 0 (otomatis) untuk menjaga seluruh warna asli pada ilustrasi/stiker multi-warna, atau tentukan angka tepat (misal 2 atau 3) untuk logo/tipografi dua-warna yang mengalami halo warna campuran JPEG agar tepi teks bersih
+   - min_area_px: 0.125 untuk gambar bersih, atau 1.5-3.0 untuk gambar bergerigi/pecah/artefak JPEG
+   - palette_tolerance: 12-22 untuk gambar bersih/ilustrasi (agar warna mirip seperti putih vs krem tidak tergabung), 28-40 untuk gambar kompresi/JPEG dengan halo tepi
+   - restoration_mode: 'off' (gambar vektor/bersih sangat tajam), 'light' (anti-aliasing kasar/tepi bergerigi ringan), atau 'strong' (gambar pecah/resolusi rendah/artefak JPEG/tepi bergerigi parah)
+   - curve_error_tolerance: 0.35-0.48 untuk presisi tajam, 0.55-0.85 untuk meratakan kurva huruf/tepi yang bergerigi
    - shape_stacking: 'cutouts' atau 'stacked'
    - flatten_parameterized: boolean
    - curve_preset: 'full' | 'illustrator' | 'cad'

@@ -1,36 +1,72 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  BookmarkPlus,
   BrainCircuit,
   Check,
+  Code2,
   Copy,
   Download,
+  Layers,
   RotateCcw,
   Sliders,
-  Code2,
 } from 'lucide-react';
 import {
+  buildVectorResultFromDocument,
+  VectorDocument,
+} from '../editor/VectorDocument';
+import {
+  exportSvgToPngBlob,
+  generateEpsVector,
+  generatePdfVector,
+  injectSvgBackground,
+  optimizeSvg,
+  PngExportScale,
+} from '../engine/exporters';
+import {
+  applyDetailLevelPreset,
+  getAllowedCurvesForPreset,
+} from '../engine/presets';
+import {
   AIAnalysisResult,
+  ColorMode,
   CurvePreset,
   CurvePrimitiveType,
   DEFAULT_CONFIG,
+  DetailLevel,
   DxfCompatibilityLevel,
+  PathOptimizationLevel,
   RasterRestorationMode,
   VectorizerConfig,
   VectorizeResult,
 } from '../engine/types';
+import { EditorToolMode } from './EditorCanvas';
+import { LayerPanel } from './LayerPanel';
 
-export type InspectorTab = 'parameters' | 'ai' | 'export';
+export type InspectorTab = 'parameters' | 'layers' | 'ai' | 'export';
 
 interface InspectorPanelProps {
   config: VectorizerConfig;
   onChangeConfig: (next: VectorizerConfig) => void;
   result: VectorizeResult | null;
+  doc: VectorDocument | null;
+  selectedLayerId: string | null;
+  toolMode: EditorToolMode;
+  onSelectLayer: (layerId: string | null) => void;
+  onChangeToolMode: (mode: EditorToolMode) => void;
+  onToggleLayerVisibility: (layerId: string) => void;
+  onToggleLayerLock: (layerId: string) => void;
+  onMoveLayerOrder: (layerId: string, dir: 'up' | 'down') => void;
+  onUpdateLayerColor: (layerId: string, hex: string) => void;
+  onDeleteLayer: (layerId: string) => void;
   aiAnalysis: AIAnalysisResult | null;
   aiLoading: boolean;
   aiError: string | null;
   onRunAIAnalysis: () => void;
   onApplyAIRecommendation: (rec: AIAnalysisResult, alsoRemoveBg?: boolean) => void;
   onRemoveRecommendedBg: (hex: string) => void;
+  onSaveToHistory: () => void;
+  savingHistory: boolean;
+  historySavedFeedback: string | null;
 }
 
 const CURVE_LABELS: Record<CurvePrimitiveType, string> = {
@@ -45,47 +81,120 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   config,
   onChangeConfig,
   result,
+  doc,
+  selectedLayerId,
+  toolMode,
+  onSelectLayer,
+  onChangeToolMode,
+  onToggleLayerVisibility,
+  onToggleLayerLock,
+  onMoveLayerOrder,
+  onUpdateLayerColor,
+  onDeleteLayer,
   aiAnalysis,
   aiLoading,
   aiError,
   onRunAIAnalysis,
   onApplyAIRecommendation,
   onRemoveRecommendedBg,
+  onSaveToHistory,
+  savingHistory,
+  historySavedFeedback,
 }) => {
   const [activeTab, setActiveTab] = useState<InspectorTab>('parameters');
   const [copiedSvg, setCopiedSvg] = useState(false);
 
-  const applyCurvePreset = (preset: CurvePreset) => {
-    const allowed: Record<CurvePrimitiveType, boolean> =
-      preset === 'full'
-        ? {
-            line: true,
-            cubic: true,
-            quadratic: true,
-            circular_arc: true,
-            elliptical_arc: true,
-          }
-        : preset === 'illustrator'
-          ? {
-              line: true,
-              cubic: true,
-              quadratic: false,
-              circular_arc: false,
-              elliptical_arc: false,
-            }
-          : {
-              line: true,
-              cubic: false,
-              quadratic: false,
-              circular_arc: true,
-              elliptical_arc: true,
-            };
+  // Professional export options ('follow' follows live canvasBackground from VectorDocument)
+  const [exportBgOverride, setExportBgOverride] = useState<'follow' | string | null>('follow');
+  const [customBgHex, setCustomBgHex] = useState('#FFFFFF');
+  const [exportSelectedOnly, setExportSelectedOnly] = useState(false);
+  const [optimizeSvgEnabled, setOptimizeSvgEnabled] = useState(true);
+  const [svgPrecision, setSvgPrecision] = useState<1 | 2 | 3>(2);
+  const [pngScale, setPngScale] = useState<PngExportScale>(2);
+  const [pngExporting, setPngExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
+  const selectedLayer = useMemo(
+    () =>
+      doc && selectedLayerId
+        ? doc.layers.find((l) => l.id === selectedLayerId) ?? null
+        : null,
+    [doc, selectedLayerId]
+  );
+
+  const effectiveSelectedOnly = exportSelectedOnly && Boolean(selectedLayer);
+  const effectiveExportBg =
+    exportBgOverride === 'follow'
+      ? doc?.canvasBackground ?? null
+      : exportBgOverride;
+
+  const exportArtifacts = useMemo(() => {
+    if (!result || activeTab !== 'export') return null;
+
+    const activeResult = doc
+      ? buildVectorResultFromDocument(
+          doc,
+          result,
+          config,
+          effectiveSelectedOnly && selectedLayer ? [selectedLayer.id] : undefined
+        )
+      : result;
+
+    const svgForExport = optimizeSvgEnabled
+      ? optimizeSvg(activeResult.svg, {
+          stripEditorMetadata: true,
+          precision: svgPrecision,
+          minifyWhitespace: true,
+          backgroundColor: effectiveExportBg,
+        })
+      : {
+          svg: effectiveExportBg
+            ? injectSvgBackground(activeResult.svg, effectiveExportBg)
+            : activeResult.svg,
+          originalBytes: activeResult.stats.svgByteSize,
+          optimizedBytes: new Blob([
+            effectiveExportBg
+              ? injectSvgBackground(activeResult.svg, effectiveExportBg)
+              : activeResult.svg,
+          ]).size,
+          savingsPercent: 0,
+        };
+
+    const pdfBytes = generatePdfVector(activeResult, config, {
+      backgroundColor: effectiveExportBg,
+    });
+    const epsText = generateEpsVector(activeResult, config, {
+      backgroundColor: effectiveExportBg,
+    });
+    const epsBytes = new Blob([epsText]).size;
+    const dxfBytes = new Blob([activeResult.dxf]).size;
+
+    return {
+      activeResult,
+      svgResult: svgForExport,
+      pdfBytes,
+      epsText,
+      epsBytes,
+      dxfBytes,
+    };
+  }, [
+    activeTab,
+    config,
+    doc,
+    effectiveExportBg,
+    effectiveSelectedOnly,
+    optimizeSvgEnabled,
+    result,
+    selectedLayer,
+    svgPrecision,
+  ]);
+
+  const applyCurvePreset = (preset: CurvePreset) => {
     onChangeConfig({
       ...config,
       output: {
         ...config.output,
-        allowed_curves: allowed,
+        allowed_curves: getAllowedCurvesForPreset(preset),
       },
     });
   };
@@ -108,8 +217,17 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     });
   };
 
-  const handleDownload = (content: string, filename: string, mime: string) => {
-    const blob = new Blob([content], { type: mime });
+  const handleDownload = (
+    content: string | Uint8Array | Blob,
+    filename: string,
+    mime: string
+  ) => {
+    const blob =
+      content instanceof Blob
+        ? content
+        : content instanceof Uint8Array
+          ? new Blob([content.slice().buffer], { type: mime })
+          : new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -121,15 +239,58 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   };
 
   const handleCopySvg = async () => {
-    if (!result?.svg) return;
+    const svgText = exportArtifacts?.svgResult.svg ?? result?.svg;
+    if (!svgText) return;
     try {
-      await navigator.clipboard.writeText(result.svg);
+      await navigator.clipboard.writeText(svgText);
       setCopiedSvg(true);
       setTimeout(() => setCopiedSvg(false), 1800);
     } catch {
       // Fallback ignored if clipboard blocked
     }
   };
+
+  const handleExportPng = async () => {
+    if (!result) return;
+    const activeResult =
+      exportArtifacts?.activeResult ??
+      (doc
+        ? buildVectorResultFromDocument(
+            doc,
+            result,
+            config,
+            effectiveSelectedOnly && selectedLayer ? [selectedLayer.id] : undefined
+          )
+        : result);
+    setExportError(null);
+    setPngExporting(true);
+    try {
+      const { blob } = await exportSvgToPngBlob(
+        activeResult.svg,
+        activeResult.stats.width,
+        activeResult.stats.height,
+        {
+          scale: pngScale,
+          backgroundColor: effectiveExportBg,
+        }
+      );
+      handleDownload(
+        blob,
+        effectiveSelectedOnly
+          ? `vektoris-objek-${pngScale}x.png`
+          : `vektoris-${pngScale}x.png`,
+        'image/png'
+      );
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : 'Gagal mengekspor PNG.'
+      );
+    } finally {
+      setPngExporting(false);
+    }
+  };
+
+  const formatKb = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`;
 
   const activeCurveCounts = result?.stats.curveCounts;
 
@@ -138,15 +299,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       {/* Tab Selector */}
       <div
         role="tablist"
-        aria-label="Panel inspeksi dan ekspor"
-        className="grid grid-cols-3 border-b border-slate-200 bg-slate-50/70 p-1 gap-1"
+        aria-label="Panel inspeksi, layer, dan ekspor"
+        className="grid grid-cols-4 border-b border-slate-200 bg-slate-50/70 p-1 gap-1"
       >
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'parameters'}
           onClick={() => setActiveTab('parameters')}
-          className={`flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+          className={`flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
             activeTab === 'parameters'
               ? 'bg-white text-slate-900 shadow-xs'
               : 'text-slate-600 hover:text-slate-900'
@@ -159,16 +320,31 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         <button
           type="button"
           role="tab"
+          aria-selected={activeTab === 'layers'}
+          onClick={() => setActiveTab('layers')}
+          className={`flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+            activeTab === 'layers'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Layer{doc ? ` (${doc.layers.length})` : ''}</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeTab === 'ai'}
           onClick={() => setActiveTab('ai')}
-          className={`flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+          className={`flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
             activeTab === 'ai'
               ? 'bg-white text-slate-900 shadow-xs'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
           <BrainCircuit className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>AI Vision</span>
+          <span>AI</span>
         </button>
 
         <button
@@ -176,7 +352,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           role="tab"
           aria-selected={activeTab === 'export'}
           onClick={() => setActiveTab('export')}
-          className={`flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+          className={`flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
             activeTab === 'export'
               ? 'bg-white text-slate-900 shadow-xs'
               : 'text-slate-600 hover:text-slate-900'
@@ -188,6 +364,25 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       </div>
 
       <div className="p-4 flex flex-col gap-5">
+        {activeTab === 'layers' && (
+          <LayerPanel
+            doc={doc}
+            selectedLayerId={selectedLayerId}
+            toolMode={toolMode}
+            onSelectLayer={onSelectLayer}
+            onChangeToolMode={onChangeToolMode}
+            onToggleVisibility={onToggleLayerVisibility}
+            onToggleLock={onToggleLayerLock}
+            onMoveOrder={onMoveLayerOrder}
+            onUpdateColor={onUpdateLayerColor}
+            onDeleteLayer={onDeleteLayer}
+            onExportSelectedSvg={(layerId) => {
+              onSelectLayer(layerId);
+              setExportSelectedOnly(true);
+              setActiveTab('export');
+            }}
+          />
+        )}
         {activeTab === 'parameters' && (
           <>
             {/* 1. Segmentasi Warna & Pembersihan Noise */}
@@ -215,6 +410,201 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </div>
 
               <div className="space-y-3">
+                {/* Mode Warna Profesional */}
+                <div>
+                  <div className="text-xs font-medium text-slate-800 mb-1.5">
+                    Mode Warna Vektor
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+                    {(
+                      [
+                        ['full_color', 'Penuh'],
+                        ['limited_color', 'Terbatas'],
+                        ['grayscale', 'Abu-abu'],
+                        ['monochrome', 'Hitam-Putih'],
+                        ['pure_outline', 'Outline'],
+                      ] as Array<[ColorMode, string]>
+                    ).map(([mode, label]) => {
+                      const activeMode = config.processing.color_mode ?? 'full_color';
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() =>
+                            onChangeConfig({
+                              ...config,
+                              processing: {
+                                ...config.processing,
+                                color_mode: mode,
+                                detail_level: config.processing.detail_level ?? 'high',
+                              },
+                            })
+                          }
+                          className={`py-1 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                            activeMode === mode
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {(config.processing.color_mode ?? 'full_color') === 'monochrome' && (
+                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-800">
+                        Ambang Hitam-Putih
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeConfig({
+                            ...config,
+                            processing: {
+                              ...config.processing,
+                              monochrome_threshold:
+                                (config.processing.monochrome_threshold ?? -1) < 0
+                                  ? 128
+                                  : -1,
+                            },
+                          })
+                        }
+                        className="text-[11px] font-medium text-blue-700 hover:text-blue-900 cursor-pointer"
+                      >
+                        {(config.processing.monochrome_threshold ?? -1) < 0
+                          ? 'Otomatis (Otsu)'
+                          : 'Beralih ke Otsu'}
+                      </button>
+                    </div>
+                    {(config.processing.monochrome_threshold ?? -1) >= 0 && (
+                      <div>
+                        <div className="flex items-center justify-between text-[11px] text-slate-600 mb-1">
+                          <label htmlFor="mono-threshold-input">Threshold</label>
+                          <span className="font-mono tabular-nums text-slate-900">
+                            {config.processing.monochrome_threshold}
+                          </span>
+                        </div>
+                        <input
+                          id="mono-threshold-input"
+                          type="range"
+                          min={16}
+                          max={240}
+                          step={2}
+                          value={config.processing.monochrome_threshold ?? 128}
+                          onChange={(e) =>
+                            onChangeConfig({
+                              ...config,
+                              processing: {
+                                ...config.processing,
+                                monochrome_threshold: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="w-full accent-blue-600 cursor-pointer"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {(config.processing.color_mode ?? 'full_color') === 'pure_outline' && (
+                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                    <div className="flex items-center justify-between text-[11px] text-slate-700 mb-1">
+                      <label htmlFor="outline-width-input">
+                        Ketebalan Garis Outline
+                      </label>
+                      <span className="font-mono tabular-nums font-medium text-slate-900">
+                        {(config.output.outline_stroke_width ?? 1.5).toFixed(1)} px
+                      </span>
+                    </div>
+                    <input
+                      id="outline-width-input"
+                      type="range"
+                      min={0.5}
+                      max={6}
+                      step={0.25}
+                      value={config.output.outline_stroke_width ?? 1.5}
+                      onChange={(e) =>
+                        onChangeConfig({
+                          ...config,
+                          output: {
+                            ...config.output,
+                            outline_stroke_width: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full accent-blue-600 cursor-pointer"
+                    />
+                  </div>
+                )}
+
+                {/* Tingkat Detail Terpadu */}
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-1.5">
+                    <span className="font-medium text-slate-800">
+                      Tingkat Detail (Detail Level)
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-500">
+                      {config.processing.detail_level ?? 'custom'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+                    {(
+                      [
+                        ['low', 'Rendah'],
+                        ['medium', 'Sedang'],
+                        ['high', 'Tinggi'],
+                      ] as Array<[Exclude<DetailLevel, 'custom'>, string]>
+                    ).map(([lvl, label]) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() =>
+                          onChangeConfig(applyDetailLevelPreset(config, lvl))
+                        }
+                        className={`py-1 px-2 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                          config.processing.detail_level === lvl
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Hapus Latar Otomatis */}
+                <div className="space-y-1">
+                  <label className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer">
+                    <span>Hapus Latar Otomatis (Border Flood)</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(config.processing.auto_remove_background)}
+                      onChange={(e) =>
+                        onChangeConfig({
+                          ...config,
+                          processing: {
+                            ...config.processing,
+                            auto_remove_background: e.target.checked,
+                          },
+                        })
+                      }
+                      className="rounded accent-blue-600 w-4 h-4 cursor-pointer"
+                    />
+                  </label>
+                  {config.processing.auto_remove_background &&
+                    result?.detectedBackgroundHex && (
+                      <div className="text-[11px] text-slate-500 font-mono">
+                        Latar terdeteksi dihapus: {result.detectedBackgroundHex}
+                      </div>
+                    )}
+                </div>
+
                 <div>
                   <div className="flex items-center justify-between text-xs mb-1">
                     <label
@@ -295,9 +685,43 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         ...config,
                         processing: {
                           ...config.processing,
+                          detail_level: 'custom',
                           shapes: {
                             min_area_px: Number(e.target.value),
                           },
+                        },
+                      })
+                    }
+                    className="w-full accent-blue-600 cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <label
+                      htmlFor="corner-threshold-input"
+                      className="text-[11px] text-slate-700"
+                    >
+                      Ambang Sudut Tajam (corner_threshold)
+                    </label>
+                    <span className="font-mono text-xs tabular-nums font-medium text-slate-900">
+                      {config.corner_threshold_deg}°
+                    </span>
+                  </div>
+                  <input
+                    id="corner-threshold-input"
+                    type="range"
+                    min={15}
+                    max={120}
+                    step={1}
+                    value={config.corner_threshold_deg}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        corner_threshold_deg: Number(e.target.value),
+                        processing: {
+                          ...config.processing,
+                          detail_level: 'custom',
                         },
                       })
                     }
@@ -414,10 +838,50 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         onChangeConfig({
                           ...config,
                           curve_error_tolerance: Number(e.target.value),
+                          processing: {
+                            ...config.processing,
+                            detail_level: 'custom',
+                          },
                         })
                       }
                       className="w-full accent-blue-600 cursor-pointer"
                     />
+                  </div>
+
+                  <div>
+                    <div className="text-[11px] text-slate-700 mb-1">
+                      Optimasi Path (path_optimization)
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+                      {(
+                        [
+                          ['minimal', 'Minimal'],
+                          ['balanced', 'Seimbang'],
+                          ['aggressive', 'Agresif'],
+                        ] as Array<[PathOptimizationLevel, string]>
+                      ).map(([opt, label]) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() =>
+                            onChangeConfig({
+                              ...config,
+                              output: {
+                                ...config.output,
+                                path_optimization: opt,
+                              },
+                            })
+                          }
+                          className={`py-1 px-2 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                            (config.output.path_optimization ?? 'balanced') === opt
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -687,7 +1151,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           <div className="flex flex-col gap-4">
             <div>
               <h3 className="text-sm font-semibold text-slate-900 mb-1">
-                Analisis Struktur Deep Learning AI
+                Analisis Struktur AI Vision
               </h3>
               <p className="text-xs text-slate-600 leading-relaxed">
                 Gunakan visi multimodal AI untuk memahami jenis subjek, sumbu
@@ -853,40 +1317,317 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
         {activeTab === 'export' && (
           <div className="flex flex-col gap-4">
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={!result}
-                onClick={() =>
-                  result &&
-                  handleDownload(
-                    result.svg,
-                    'vektoris-output.svg',
-                    'image/svg+xml'
-                  )
-                }
-                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+            {/* Cakupan Ekspor: Dokumen Penuh vs Objek Terpilih */}
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+              <label
+                className={`flex items-center justify-between gap-2 text-xs font-medium ${
+                  selectedLayer
+                    ? 'text-slate-800 cursor-pointer'
+                    : 'text-slate-400 cursor-not-allowed'
+                }`}
               >
-                <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Unduh SVG</span>
-              </button>
+                <span>Ekspor Hanya Objek Terpilih</span>
+                <input
+                  type="checkbox"
+                  disabled={!selectedLayer}
+                  checked={effectiveSelectedOnly}
+                  onChange={(e) => setExportSelectedOnly(e.target.checked)}
+                  className="rounded accent-blue-600 w-4 h-4 cursor-pointer disabled:cursor-not-allowed"
+                />
+              </label>
+              <div className="text-[11px] text-slate-500 truncate">
+                {selectedLayer
+                  ? `Objek terpilih: ${selectedLayer.name}`
+                  : 'Klik objek di kanvas atau tab Layer untuk mengekspor objek terpisah.'}
+              </div>
+            </div>
 
+            {/* Latar Belakang Ekspor */}
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-slate-900">
+                  Latar Belakang Ekspor
+                </div>
+                {exportBgOverride !== 'follow' && (
+                  <button
+                    type="button"
+                    onClick={() => setExportBgOverride('follow')}
+                    className="text-[11px] font-medium text-blue-700 hover:text-blue-900 cursor-pointer"
+                  >
+                    Ikuti Kanvas
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setExportBgOverride(null)}
+                  className={`py-1 px-1.5 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                    effectiveExportBg === null
+                      ? 'bg-white border-blue-500 text-slate-900 shadow-xs'
+                      : 'bg-slate-100 border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Transparan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExportBgOverride('#FFFFFF')}
+                  className={`py-1 px-1.5 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                    effectiveExportBg === '#FFFFFF'
+                      ? 'bg-white border-blue-500 text-slate-900 shadow-xs'
+                      : 'bg-slate-100 border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Putih
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExportBgOverride('#0F172A')}
+                  className={`py-1 px-1.5 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                    effectiveExportBg === '#0F172A'
+                      ? 'bg-white border-blue-500 text-slate-900 shadow-xs'
+                      : 'bg-slate-100 border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Gelap
+                </button>
+                <label className="flex items-center justify-center gap-1 py-1 px-1.5 text-[11px] font-medium rounded border border-slate-200 bg-white text-slate-700 cursor-pointer">
+                  <input
+                    type="color"
+                    aria-label="Pilih warna latar ekspor kustom"
+                    value={customBgHex}
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase();
+                      setCustomBgHex(val);
+                      setExportBgOverride(val);
+                    }}
+                    className="w-4 h-4 border-0 p-0 bg-transparent cursor-pointer"
+                  />
+                  <span>Kustom</span>
+                </label>
+              </div>
+              <div className="text-[11px] text-slate-500 font-mono">
+                Latar aktif: {effectiveExportBg ?? 'Transparan (#00000000)'}
+              </div>
+            </div>
+
+            {/* Pengaturan Optimasi SVG */}
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+              <label className="flex items-center justify-between gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+                <span>Optimasi SVG &amp; Hapus Metadata</span>
+                <input
+                  type="checkbox"
+                  checked={optimizeSvgEnabled}
+                  onChange={(e) => setOptimizeSvgEnabled(e.target.checked)}
+                  className="rounded accent-blue-600 w-4 h-4 cursor-pointer"
+                />
+              </label>
+
+              {optimizeSvgEnabled && (
+                <>
+                  <div className="flex items-center justify-between text-[11px] text-slate-600">
+                    <span>Presisi Koordinat</span>
+                    <div className="flex items-center gap-1">
+                      {([1, 2, 3] as const).map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setSvgPrecision(p)}
+                          className={`px-2 py-0.5 rounded font-mono text-[11px] cursor-pointer ${
+                            svgPrecision === p
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-white border border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {p}d
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {exportArtifacts && (
+                    <div className="text-[11px] font-mono text-slate-600 pt-1 border-t border-slate-200 flex items-center justify-between">
+                      <span>
+                        {formatKb(exportArtifacts.svgResult.originalBytes)} →{' '}
+                        {formatKb(exportArtifacts.svgResult.optimizedBytes)}
+                      </span>
+                      <span className="text-emerald-700 font-semibold">
+                        {exportArtifacts.svgResult.savingsPercent >= 0
+                          ? `-${exportArtifacts.svgResult.savingsPercent}%`
+                          : `+${Math.abs(exportArtifacts.svgResult.savingsPercent)}%`}
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Multi-Format Vector Downloads */}
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-slate-900">
+                {effectiveSelectedOnly
+                  ? 'Ekspor Objek Terpilih'
+                  : 'Ekspor Vektor Profesional'}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={!result || !exportArtifacts}
+                  onClick={() =>
+                    exportArtifacts &&
+                    handleDownload(
+                      exportArtifacts.svgResult.svg,
+                      effectiveSelectedOnly
+                        ? 'vektoris-objek.svg'
+                        : optimizeSvgEnabled
+                          ? 'vektoris-optimized.svg'
+                          : 'vektoris-output.svg',
+                      'image/svg+xml'
+                    )
+                  }
+                  className="flex flex-col items-start gap-0.5 py-2 px-3 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-lg transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    SVG
+                  </span>
+                  <span className="text-[10px] font-mono opacity-90">
+                    {exportArtifacts
+                      ? formatKb(exportArtifacts.svgResult.optimizedBytes)
+                      : '—'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!result || !exportArtifacts}
+                  onClick={() =>
+                    exportArtifacts &&
+                    handleDownload(
+                      exportArtifacts.activeResult.dxf,
+                      effectiveSelectedOnly
+                        ? `vektoris-objek-${config.output.dxf.compatibility_level}.dxf`
+                        : `vektoris-${config.output.dxf.compatibility_level}.dxf`,
+                      'application/dxf'
+                    )
+                  }
+                  className="flex flex-col items-start gap-0.5 py-2 px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white rounded-lg transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    DXF ({config.output.dxf.compatibility_level})
+                  </span>
+                  <span className="text-[10px] font-mono opacity-90">
+                    {exportArtifacts
+                      ? formatKb(exportArtifacts.dxfBytes)
+                      : '—'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!result || !exportArtifacts}
+                  onClick={() =>
+                    exportArtifacts &&
+                    handleDownload(
+                      exportArtifacts.pdfBytes,
+                      effectiveSelectedOnly
+                        ? 'vektoris-objek.pdf'
+                        : 'vektoris-vector.pdf',
+                      'application/pdf'
+                    )
+                  }
+                  className="flex flex-col items-start gap-0.5 py-2 px-3 bg-slate-800 hover:bg-slate-700 disabled:bg-slate-300 text-white rounded-lg transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    PDF Vektor
+                  </span>
+                  <span className="text-[10px] font-mono opacity-90">
+                    {exportArtifacts
+                      ? formatKb(exportArtifacts.pdfBytes.byteLength)
+                      : '—'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!result || !exportArtifacts}
+                  onClick={() =>
+                    exportArtifacts &&
+                    handleDownload(
+                      exportArtifacts.epsText,
+                      effectiveSelectedOnly
+                        ? 'vektoris-objek.eps'
+                        : 'vektoris-vector.eps',
+                      'application/postscript'
+                    )
+                  }
+                  className="flex flex-col items-start gap-0.5 py-2 px-3 bg-slate-800 hover:bg-slate-700 disabled:bg-slate-300 text-white rounded-lg transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    EPS PostScript
+                  </span>
+                  <span className="text-[10px] font-mono opacity-90">
+                    {exportArtifacts
+                      ? formatKb(exportArtifacts.epsBytes)
+                      : '—'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* High-DPI PNG Export */}
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-900">
+                  PNG High-DPI
+                </span>
+                {result && (
+                  <span className="font-mono text-[11px] text-slate-600">
+                    {result.stats.width * pngScale}×
+                    {result.stats.height * pngScale} px
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {([1, 2, 4] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setPngScale(s)}
+                    className={`py-1 text-[11px] font-mono font-medium rounded border cursor-pointer ${
+                      pngScale === s
+                        ? 'bg-white border-blue-500 text-slate-900 shadow-xs'
+                        : 'bg-slate-100 border-transparent text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {s}× DPI
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
-                disabled={!result}
-                onClick={() =>
-                  result &&
-                  handleDownload(
-                    result.dxf,
-                    `vektoris-${config.output.dxf.compatibility_level}.dxf`,
-                    'application/dxf'
-                  )
-                }
-                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                disabled={!result || pngExporting}
+                onClick={handleExportPng}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Unduh DXF</span>
+                <span>
+                  {pngExporting
+                    ? 'Merender PNG...'
+                    : `Unduh PNG (${pngScale}×)`}
+                </span>
               </button>
+              {exportError && (
+                <div
+                  role="alert"
+                  className="text-[11px] text-rose-700 font-medium"
+                >
+                  {exportError}
+                </div>
+              )}
             </div>
 
             <button
@@ -908,6 +1649,26 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               )}
             </button>
 
+            <button
+              type="button"
+              disabled={!result || savingHistory}
+              onClick={onSaveToHistory}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-900 text-xs font-medium rounded-lg transition-colors cursor-pointer"
+            >
+              <BookmarkPlus className="w-3.5 h-3.5 text-blue-600" />
+              <span>
+                {savingHistory
+                  ? 'Menyimpan ke Riwayat...'
+                  : 'Simpan ke Riwayat Cloud'}
+              </span>
+            </button>
+
+            {historySavedFeedback && (
+              <div className="text-[11px] text-emerald-700 font-medium text-center">
+                {historySavedFeedback}
+              </div>
+            )}
+
             <div>
               <div className="text-xs font-semibold text-slate-900 mb-1.5">
                 Konfigurasi Aktif (JSON)
@@ -917,6 +1678,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   {
                     processing: {
                       max_colors: config.processing.max_colors,
+                      color_mode: config.processing.color_mode ?? 'full_color',
                       palette_rules: config.processing.palette.length,
                       shapes: config.processing.shapes,
                     },
@@ -928,7 +1690,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </pre>
             </div>
 
-            {result && (
+            {exportArtifacts && (
               <div>
                 <div className="text-xs font-semibold text-slate-900 mb-1.5">
                   Pratinjau XML SVG
@@ -937,7 +1699,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   data-testid="svg-source-preview"
                   className="p-3 rounded-lg bg-slate-900 text-slate-200 font-mono text-[10px] overflow-x-auto max-h-56"
                 >
-                  {result.svg}
+                  {exportArtifacts.svgResult.svg}
                 </pre>
               </div>
             )}

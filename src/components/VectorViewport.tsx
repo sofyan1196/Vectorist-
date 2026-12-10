@@ -1,40 +1,219 @@
-import React, { useState } from 'react';
-import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Maximize2,
+  MousePointer2,
+  Move,
+  PenTool,
+  Redo2,
+  ScanSearch,
+  Trash2,
+  Undo2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { NodeHandleRole, VectorDocument } from '../editor/VectorDocument';
 import { edgeToSvgPathD } from '../engine/shapesAndExport';
-import { VectorizeResult } from '../engine/types';
+import { PipelineProgress, Point2D, VectorizeResult } from '../engine/types';
+import { EditorCanvas, EditorToolMode } from './EditorCanvas';
+import {
+  clampPanOffset,
+  clampViewportZoom,
+  computeFitZoom,
+  computeZoomedCanvasSize,
+  PointOffset,
+} from './viewportMath';
 
 export type ViewportMode = 'vector' | 'split' | 'planar' | 'raster';
-export type BackdropStyle = 'checker' | 'white' | 'dark';
+export type BackdropStyle = 'checker' | 'white' | 'dark' | 'custom';
 
 interface VectorViewportProps {
   rasterDataUrl: string | null;
   result: VectorizeResult | null;
+  doc: VectorDocument | null;
   isProcessing: boolean;
+  progress?: PipelineProgress | null;
   viewMode: ViewportMode;
   onChangeViewMode: (mode: ViewportMode) => void;
+  selectedLayerId: string | null;
+  toolMode: EditorToolMode;
+  canUndo: boolean;
+  canRedo: boolean;
+  onSelectLayer: (layerId: string | null) => void;
+  onChangeToolMode: (mode: EditorToolMode) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onDeleteSelected: () => void;
+  onBeginNodeDrag: () => void;
+  onMoveNode: (
+    layerId: string,
+    loopIndex: number,
+    segIndex: number,
+    role: NodeHandleRole,
+    nextPos: Point2D
+  ) => void;
+  onEndNodeDrag: () => void;
+  onChangeCanvasBackground: (hex: string | null) => void;
 }
 
 export const VectorViewport: React.FC<VectorViewportProps> = ({
   rasterDataUrl,
   result,
+  doc,
   isProcessing,
+  progress,
   viewMode,
   onChangeViewMode,
+  selectedLayerId,
+  toolMode,
+  canUndo,
+  canRedo,
+  onSelectLayer,
+  onChangeToolMode,
+  onUndo,
+  onRedo,
+  onDeleteSelected,
+  onBeginNodeDrag,
+  onMoveNode,
+  onEndNodeDrag,
+  onChangeCanvasBackground,
 }) => {
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
+    width: 720,
+    height: 480,
+  });
   const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<PointOffset>({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+  const dragStartRef = useRef<{
+    clientX: number;
+    clientY: number;
+    panX: number;
+    panY: number;
+  } | null>(null);
+
   const [backdrop, setBackdrop] = useState<BackdropStyle>('checker');
+  const [customStageBg, setCustomStageBg] = useState('#F1F5F9');
   const [splitPercent, setSplitPercent] = useState<number>(50);
+
+  const stats = result?.stats;
+  const w = doc?.width ?? stats?.width ?? 320;
+  const h = doc?.height ?? stats?.height ?? 240;
+
+  // Measure actual stage container size for dynamic Fit-to-Screen
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setStageSize({ width: rect.width, height: rect.height });
+      }
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const handleFitToScreen = useCallback(() => {
+    const fit = computeFitZoom(stageSize.width, stageSize.height, w, h, 36);
+    setZoom(fit);
+    setPan({ x: 0, y: 0 });
+  }, [stageSize.width, stageSize.height, w, h]);
+
+  // Auto-fit when image dimensions change (new upload or sample selected)
+  const lastDimsRef = useRef<string>('');
+  useEffect(() => {
+    const key = `${w}x${h}`;
+    if (key !== lastDimsRef.current && w > 0 && h > 0) {
+      lastDimsRef.current = key;
+      const fit = computeFitZoom(stageSize.width, stageSize.height, w, h, 36);
+      setZoom(fit);
+      setPan({ x: 0, y: 0 });
+    }
+  }, [w, h, stageSize.width, stageSize.height]);
+
+  const zoomedSize = computeZoomedCanvasSize(w, h, zoom);
+
+  const applyZoom = (nextZoom: number) => {
+    const clamped = clampViewportZoom(nextZoom);
+    setZoom(clamped);
+    const nextSize = computeZoomedCanvasSize(w, h, clamped);
+    setPan((prev) =>
+      clampPanOffset(
+        prev,
+        stageSize.width,
+        stageSize.height,
+        nextSize.width,
+        nextSize.height
+      )
+    );
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    // Ignore drags starting on range inputs or buttons
+    const target = e.target as HTMLElement;
+    if (target.closest('input, button, select, label')) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsDragging(true);
+    dragStartRef.current = {
+      clientX: e.clientX,
+      clientY: e.clientY,
+      panX: pan.x,
+      panY: pan.y,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDragging || !dragStartRef.current) return;
+    const dx = e.clientX - dragStartRef.current.clientX;
+    const dy = e.clientY - dragStartRef.current.clientY;
+    setPan(
+      clampPanOffset(
+        {
+          x: dragStartRef.current.panX + dx,
+          y: dragStartRef.current.panY + dy,
+        },
+        stageSize.width,
+        stageSize.height,
+        zoomedSize.width,
+        zoomedSize.height
+      )
+    );
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDragging) return;
+    setIsDragging(false);
+    dragStartRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    applyZoom(zoom * factor);
+  };
 
   const backdropClass =
     backdrop === 'checker'
       ? 'checkerboard-bg'
       : backdrop === 'white'
         ? 'bg-white'
-        : 'checkerboard-dark';
+        : backdrop === 'dark'
+          ? 'checkerboard-dark'
+          : '';
 
-  const stats = result?.stats;
-  const w = stats?.width ?? 320;
-  const h = stats?.height ?? 240;
+  const selectedLayer =
+    doc && selectedLayerId
+      ? doc.layers.find((l) => l.id === selectedLayerId) ?? null
+      : null;
 
   return (
     <section
@@ -73,19 +252,78 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Interactive Editor Tools & Undo/Redo */}
+          <div className="flex items-center gap-0.5 p-0.5 bg-slate-200/70 rounded-lg">
+            <button
+              type="button"
+              title="Pilih Objek & Pan Kanvas"
+              onClick={() => onChangeToolMode('select')}
+              className={`px-2 py-1 text-[11px] font-medium rounded inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                toolMode === 'select'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <MousePointer2 className="w-3 h-3" />
+              <span>Pilih</span>
+            </button>
+            <button
+              type="button"
+              title="Edit Titik & Handle Bézier"
+              onClick={() => {
+                onChangeToolMode('node');
+                if (viewMode === 'raster') onChangeViewMode('vector');
+              }}
+              className={`px-2 py-1 text-[11px] font-medium rounded inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                toolMode === 'node'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <PenTool className="w-3 h-3" />
+              <span>Node</span>
+            </button>
+          </div>
+
+          <div className="flex items-center border border-slate-200 bg-white rounded-lg overflow-hidden">
+            <button
+              type="button"
+              aria-label="Undo"
+              title="Undo (Ctrl+Z)"
+              disabled={!canUndo}
+              onClick={onUndo}
+              className="p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-35 cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Redo"
+              title="Redo (Ctrl+Shift+Z)"
+              disabled={!canRedo}
+              onClick={onRedo}
+              className="p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-35 border-l border-slate-200 cursor-pointer"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
           <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
             {(
               [
                 ['checker', 'Alfa'],
                 ['white', 'Terang'],
                 ['dark', 'Gelap'],
-              ] as Array<[BackdropStyle, string]>
+              ] as Array<[Exclude<BackdropStyle, 'custom'>, string]>
             ).map(([bg, label]) => (
               <button
                 key={bg}
                 type="button"
-                onClick={() => setBackdrop(bg)}
+                onClick={() => {
+                  setBackdrop(bg);
+                  onChangeCanvasBackground(null);
+                }}
                 className={`px-2 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
                   backdrop === bg
                     ? 'bg-white text-slate-900 shadow-xs'
@@ -95,68 +333,187 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                 {label}
               </button>
             ))}
+            <label
+              title="Pilih warna latar belakang kanvas"
+              className={`px-1.5 py-0.5 rounded inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer ${
+                backdrop === 'custom'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <input
+                type="color"
+                aria-label="Warna latar kanvas kustom"
+                value={doc?.canvasBackground?.slice(0, 7) || customStageBg}
+                onChange={(e) => {
+                  const hex = e.target.value.toUpperCase();
+                  setCustomStageBg(hex);
+                  setBackdrop('custom');
+                  onChangeCanvasBackground(`${hex}FF`);
+                }}
+                className="w-3.5 h-3.5 border-0 p-0 bg-transparent cursor-pointer"
+              />
+              <span>Latar</span>
+            </label>
           </div>
 
           <div className="flex items-center border border-slate-200 bg-white rounded-lg overflow-hidden">
             <button
               type="button"
               aria-label="Perkecil zoom"
-              onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+              title="Perkecil zoom"
+              onClick={() => applyZoom(zoom / 1.25)}
               className="p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            <span className="px-2 font-mono text-[11px] tabular-nums text-slate-700">
+            <button
+              type="button"
+              aria-label="Reset zoom 100%"
+              title="Atur skala 100% piksel asli"
+              onClick={() => {
+                applyZoom(1);
+                setPan({ x: 0, y: 0 });
+              }}
+              className="px-2 py-1 font-mono text-[11px] tabular-nums text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
               {Math.round(zoom * 100)}%
-            </span>
+            </button>
             <button
               type="button"
               aria-label="Perbesar zoom"
-              onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
+              title="Perbesar zoom (hingga 800%)"
+              onClick={() => applyZoom(zoom * 1.25)}
               className="p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
-              aria-label="Reset zoom 100%"
-              onClick={() => setZoom(1)}
-              className="p-1.5 text-slate-600 hover:bg-slate-100 border-l border-slate-200 cursor-pointer"
+              aria-label="Fit to screen"
+              title="Sesuaikan ke ukuran layar (Fit to Screen)"
+              onClick={handleFitToScreen}
+              className="p-1.5 text-slate-600 hover:bg-slate-100 border-l border-slate-200 inline-flex items-center gap-1 cursor-pointer"
             >
               <Maximize2 className="w-3.5 h-3.5" />
+              <span className="text-[11px] font-medium pr-0.5 hidden sm:inline">Fit</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Main Canvas Stage */}
+      {/* Active Selected Object Quick Bar */}
+      {selectedLayer && (
+        <div className="px-3 sm:px-4 py-1.5 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className="w-3 h-3 rounded-xs border border-slate-300 shrink-0"
+              style={{ backgroundColor: selectedLayer.colorHex.slice(0, 7) }}
+            />
+            <span className="font-medium text-blue-950 truncate">
+              Terpilih: {selectedLayer.name}
+            </span>
+            {selectedLayer.locked && (
+              <span className="text-[11px] text-amber-800 font-medium">
+                (Terkunci)
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                onChangeToolMode(toolMode === 'node' ? 'select' : 'node')
+              }
+              className="px-2 py-0.5 rounded bg-white border border-blue-200 text-blue-900 text-[11px] font-medium hover:bg-blue-100 cursor-pointer"
+            >
+              {toolMode === 'node' ? 'Mode Pilih' : 'Edit Node'}
+            </button>
+            <button
+              type="button"
+              disabled={selectedLayer.locked}
+              onClick={onDeleteSelected}
+              className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 text-white text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>Hapus</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Bersihkan seleksi"
+              onClick={() => onSelectLayer(null)}
+              className="p-1 text-blue-700 hover:text-blue-950 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Canvas Stage with real unconstrained zoom + drag pan */}
       <div
+        ref={stageRef}
         data-testid="vector-canvas-stage"
-        className={`relative min-h-[280px] sm:min-h-[420px] lg:min-h-[480px] flex items-center justify-center p-4 sm:p-6 overflow-auto ${backdropClass}`}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onWheel={handleWheel}
+        onDoubleClick={handleFitToScreen}
+        style={
+          backdrop === 'custom'
+            ? { backgroundColor: customStageBg }
+            : undefined
+        }
+        className={`relative min-h-[320px] sm:min-h-[440px] lg:min-h-[500px] flex items-center justify-center overflow-hidden select-none touch-none ${
+          isDragging ? 'cursor-grabbing' : 'cursor-grab'
+        } ${backdropClass}`}
       >
         {isProcessing && (
-          <div className="absolute top-3 right-3 z-20 px-3 py-1.5 rounded-lg bg-slate-900/90 text-white text-xs font-medium">
-            Memproses grafik planar...
+          <div className="absolute top-3 right-3 z-20 px-3 py-2 rounded-lg bg-slate-900/95 text-white text-xs shadow-sm min-w-[200px] pointer-events-none">
+            <div className="flex items-center justify-between gap-3 font-medium">
+              <span>{progress?.label ?? 'Memproses grafik planar...'}</span>
+              <span className="font-mono tabular-nums text-[11px] text-blue-300">
+                {progress ? `${Math.round(progress.percent)}%` : ''}
+              </span>
+            </div>
+            {progress && (
+              <div className="mt-1.5 h-1.5 w-full bg-slate-700 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-blue-400 transition-all duration-150"
+                  style={{ width: `${Math.max(4, Math.min(100, progress.percent))}%` }}
+                />
+              </div>
+            )}
           </div>
         )}
 
-        {!result || !rasterDataUrl ? (
-          <div className="text-center text-sm text-slate-500">
+        <div className="absolute bottom-2.5 right-3 z-10 pointer-events-none hidden sm:flex items-center gap-1.5 px-2 py-1 rounded bg-white/85 backdrop-blur border border-slate-200 text-[10px] text-slate-600">
+          <Move className="w-3 h-3" aria-hidden="true" />
+          <span>Seret untuk pan · Ctrl+Scroll zoom · Klik ganda Fit</span>
+        </div>
+
+        {!doc || !result || !rasterDataUrl ? (
+          <div className="text-center text-sm text-slate-500 px-6">
+            <ScanSearch className="w-6 h-6 mx-auto mb-2 text-slate-400" />
             Pilih contoh atau unggah gambar raster untuk memulai vektorisasi.
           </div>
         ) : (
           <div
-            className="relative shadow-sm border border-slate-300/60 transition-transform duration-150 shrink-0"
+            data-testid="zoomed-canvas-wrapper"
+            className="relative shadow-sm border border-slate-300/60 shrink-0"
             style={{
-              width: w * 1.75 * zoom,
-              aspectRatio: `${w} / ${h}`,
-              maxWidth: '100%',
+              width: `${zoomedSize.width}px`,
+              height: `${zoomedSize.height}px`,
+              transform: `translate3d(${pan.x}px, ${pan.y}px, 0)`,
+              willChange: isDragging ? 'transform' : undefined,
             }}
           >
             {viewMode === 'raster' && (
               <img
                 src={rasterDataUrl}
                 alt="Gambar raster asli"
+                draggable={false}
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-contain block"
                 style={{ imageRendering: zoom > 1.5 ? 'pixelated' : 'auto' }}
@@ -166,20 +523,42 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
             {viewMode === 'vector' && (
               <div
                 data-testid="svg-preview-container"
-                className="w-full h-full [&>svg]:w-full [&>svg]:h-full"
-                dangerouslySetInnerHTML={{ __html: result.svg }}
-              />
+                className="w-full h-full"
+              >
+                <EditorCanvas
+                  doc={doc}
+                  zoom={zoom}
+                  interactive={true}
+                  toolMode={toolMode}
+                  selectedLayerId={selectedLayerId}
+                  onSelectLayer={onSelectLayer}
+                  onBeginNodeDrag={onBeginNodeDrag}
+                  onMoveNode={onMoveNode}
+                  onEndNodeDrag={onEndNodeDrag}
+                />
+              </div>
             )}
 
             {viewMode === 'split' && (
               <div className="relative w-full h-full select-none">
                 <div
-                  className="absolute inset-0 [&>svg]:w-full [&>svg]:h-full"
+                  className="absolute inset-0"
                   style={{
                     clipPath: `inset(0 0 0 ${splitPercent}%)`,
                   }}
-                  dangerouslySetInnerHTML={{ __html: result.svg }}
-                />
+                >
+                  <EditorCanvas
+                    doc={doc}
+                    zoom={zoom}
+                    interactive={true}
+                    toolMode={toolMode}
+                    selectedLayerId={selectedLayerId}
+                    onSelectLayer={onSelectLayer}
+                    onBeginNodeDrag={onBeginNodeDrag}
+                    onMoveNode={onMoveNode}
+                    onEndNodeDrag={onEndNodeDrag}
+                  />
+                </div>
                 <div
                   className="absolute inset-0 overflow-hidden"
                   style={{
@@ -189,6 +568,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                   <img
                     src={rasterDataUrl}
                     alt="Lapisan raster asli untuk perbandingan"
+                    draggable={false}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-contain block"
                   />
@@ -197,7 +577,10 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                   className="absolute top-0 bottom-0 w-0.5 bg-blue-600 pointer-events-none"
                   style={{ left: `${splitPercent}%` }}
                 />
-                <div className="absolute bottom-3 left-4 right-4 z-10 flex items-center gap-3 bg-white/90 backdrop-blur px-3 py-1.5 rounded-lg border border-slate-200">
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="absolute bottom-3 left-3 right-3 z-10 flex items-center gap-3 bg-white/95 backdrop-blur px-3 py-1.5 rounded-lg border border-slate-200 cursor-default"
+                >
                   <span className="text-[11px] font-medium text-slate-700 whitespace-nowrap">
                     Raster Asli
                   </span>
@@ -219,10 +602,14 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
 
             {viewMode === 'planar' && (
               <div className="relative w-full h-full">
-                <div
-                  className="w-full h-full opacity-25 [&>svg]:w-full [&>svg]:h-full"
-                  dangerouslySetInnerHTML={{ __html: result.svg }}
-                />
+                <div className="w-full h-full">
+                  <EditorCanvas
+                    doc={doc}
+                    zoom={zoom}
+                    interactive={false}
+                    opacity={0.25}
+                  />
+                </div>
                 <svg
                   viewBox={`0 0 ${w} ${h}`}
                   className="absolute inset-0 w-full h-full pointer-events-none"
