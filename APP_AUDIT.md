@@ -1,9 +1,9 @@
 # APP_AUDIT.md — Audit Menyeluruh Aplikasi Vektoris Studio
 
 **Tanggal Audit Awal:** 2026-12-10  
-**Pembaruan Terakhir:** 2026-12-10 (Pasca Phase 1 + Prioritas 3–5 + Prioritas 6 Pipeline PyTorch `ml/` Terpisah)  
+**Pembaruan Terakhir:** 2026-12-24 (Pasca Prioritas 7 Benchmark 10 Kategori & `DEPLOYMENT_GUIDE.md`)  
 **Target Referensi:** Kelas platform profesional (seperti `id.vectorizer.ai`)  
-**Aturan Audit:** Seluruh status diverifikasi langsung terhadap implementasi aktual, unit test (`44/44` TypeScript + `3/3` Python `unittest` & `py_compile`), ESLint security rules (`npx eslint firestore.rules`), `npm run lint`, dan `npm run build`. Tidak ada fitur lama yang dihapus.
+**Aturan Audit:** Seluruh status diverifikasi langsung terhadap implementasi aktual, unit test (`44/44` TypeScript + `10/10` kategori benchmark + `3/3` Python `unittest` & `py_compile`), ESLint security rules (`npx eslint firestore.rules`), `npm run lint`, dan `npm run build`. Tidak ada fitur lama yang dihapus.
 
 ---
 
@@ -16,7 +16,7 @@ Vektoris Studio adalah **aplikasi SPA React + Vite dengan server Express ringan*
 ## 2. Inventaris Struktur Project & Tech Stack
 
 ### 2.1 Struktur Direktori
-- `/` (Root): `package.json`, `tsconfig.json`, `vite.config.ts`, `server.ts`, `index.html`, `metadata.json`, `.env.example`, `.gitignore`, `firebase-applet-config.json`, `firebase-blueprint.json`, `firestore.rules`, `eslint.config.mjs`, `security_spec.md`, `bun.lock` (sisa lockfile tidak terpakai).
+- `/` (Root): `package.json`, `tsconfig.json`, `vite.config.ts`, `server.ts`, `index.html`, `metadata.json`, `.env.example`, `.gitignore`, `firebase-applet-config.json`, `firebase-blueprint.json`, `firestore.rules`, `eslint.config.mjs`, `security_spec.md`, `DEPLOYMENT_GUIDE.md`, `bun.lock` (sisa lockfile tidak terpakai).
 - `/src`: `App.tsx`, `main.tsx` (dibungkus `ErrorBoundary`), `firebase.ts`, `index.css`.
 - `/src/editor`:
   - `VectorDocument.ts` — Model dokumen vektor editable (`VectorDocument`, `VectorLayer`), mutator layer (visibilitas, kunci, urutan-z, warna/alfa, hapus, latar kustom), `moveLayerNode` (anchor & handle Bézier), serta serializer SVG & `buildVectorResultFromDocument` untuk ekspor dokumen hidup / objek terpilih saja.
@@ -51,6 +51,7 @@ Vektoris Studio adalah **aplikasi SPA React + Vite dengan server Express ringan*
   - `vectorizer.ts` — Orkestrator pipeline lokal (`vectorizeWithPipeline` dengan stage cache + progress + cancellation, serta wrapper `vectorizeImageData`).
   - `sampleImages.ts` — 3 gambar sampel deterministik berbasis Canvas 2D.
   - `vectorizer.test.ts` — 44 unit/integration test berbasis `node:test` (`npx tsx --test`).
+  - `benchmark.test.ts` — Suite benchmark otomatis 10 kategori gambar (menguji pure-vector non-raster, warna, kurva, optimasi SVG, dan latensi).
 - `/src/workers`:
   - `vectorizer.worker.ts` — Web Worker off-main-thread dengan cache buffer per `sourceKey`, stage cache, progres per tahap, dan pembatalan job.
 - `/src/services`:
@@ -125,3 +126,22 @@ Vektoris Studio adalah **aplikasi SPA React + Vite dengan server Express ringan*
 2. **Validasi File Upload**: Saat ini hanya memeriksa `file.type.startsWith('image/')` di klien; perlu validasi ekstensi/ukuran file dan pemeriksaan MIME di backend bila backend mulai memproses gambar/job di server.
 3. **Penghapusan `dangerouslySetInnerHTML` SVG (`EditorCanvas.tsx`)**: Seluruh pratinjau dan editor kanvas (`vector`, `split`, `planar`) kini merender elemen React SVG terkelola (`<path>`, `<circle>`, `<ellipse>`, `<rect>`) langsung dari `VectorDocument`, sehingga bebas dari risiko injeksi HTML mentah (`dangerouslySetInnerHTML`).
 4. **Header Keamanan & Pembersihan File**: Ketika upload backend/inference API Python ditambahkan (Phase 3/8), wajib ada validasi *magic bytes*, batas ukuran ketat, dan cron/lifecycle pembersihan berkas sementara.
+
+---
+
+## 6. Hasil Benchmark 10 Kategori Gambar (`src/engine/benchmark.test.ts`)
+
+| Kategori | Resolusi | Warna | Bentuk | Kurva | SVG Asli → Optimasi | Penghematan | Waktu |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `logo_sederhana` | 160×160 | 2 | 3 | 4 | 0.86KB → 0.70KB | -18.7% | 144.1ms |
+| `logo_kompleks` | 240×200 | 6 | 7 | 13 | 3.21KB → 2.84KB | -11.7% | 369.7ms |
+| `kartun` | 180×180 | 4 | 8 | 12 | 2.61KB → 2.23KB | -14.6% | 180.1ms |
+| `ilustrasi` | 220×160 | 7 | 9 | 19 | 4.91KB → 4.44KB | -9.7% | 166.0ms |
+| `line_art` | 160×160 | 2 | 5 | 4 | 1.16KB → 0.96KB | -17.0% | 89.9ms |
+| `banyak_warna` | 160×160 | 16 | 16 | 0 | 4.65KB → 3.87KB | -16.8% | 145.5ms |
+| `foto_gradasi` | 160×120 | 12 | 28 | 97 | 20.31KB → 18.76KB | -7.7% | 231.5ms |
+| `transparan_alfa` | 160×160 | 3 | 3 | 17 | 1.92KB → 1.73KB | -9.5% | 86.8ms |
+| `resolusi_rendah` | 120×120 | 2 | 2 | 32 | 3.98KB → 3.67KB | -7.9% | 242.6ms |
+| `resolusi_tinggi` | 1280×720 | 5 | 5 | 6 | 2.07KB → 1.81KB | -12.8% | 871.8ms |
+
+Seluruh kategori menghasilkan path vektor murni tanpa tag raster `<image>` tertanam. Panduan produksi tersedia di `DEPLOYMENT_GUIDE.md`.

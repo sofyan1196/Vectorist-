@@ -24,7 +24,9 @@ import {
 } from '../engine/exporters';
 import {
   applyDetailLevelPreset,
+  applyQualityPreset,
   getAllowedCurvesForPreset,
+  QUALITY_PRESET_LIST,
 } from '../engine/presets';
 import {
   AIAnalysisResult,
@@ -58,6 +60,10 @@ interface InspectorPanelProps {
   onMoveLayerOrder: (layerId: string, dir: 'up' | 'down') => void;
   onUpdateLayerColor: (layerId: string, hex: string) => void;
   onDeleteLayer: (layerId: string) => void;
+  onApplyDocTransform: (
+    updater: (doc: VectorDocument) => VectorDocument,
+    nextSelectedId?: string | null
+  ) => void;
   aiAnalysis: AIAnalysisResult | null;
   aiLoading: boolean;
   aiError: string | null;
@@ -91,6 +97,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onMoveLayerOrder,
   onUpdateLayerColor,
   onDeleteLayer,
+  onApplyDocTransform,
   aiAnalysis,
   aiLoading,
   aiError,
@@ -381,10 +388,72 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               setExportSelectedOnly(true);
               setActiveTab('export');
             }}
+            onApplyDocTransform={onApplyDocTransform}
           />
         )}
         {activeTab === 'parameters' && (
           <>
+            {/* Klasifikasi Tipe Gambar & Preset Kualitas */}
+            {result?.imageClassification && (
+              <div
+                className={`p-2.5 rounded-lg border text-[11px] space-y-1.5 ${
+                  result.imageClassification.isPhotoStylizedWarning
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900">
+                    Tipe: {result.imageClassification.label}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeConfig(
+                        applyQualityPreset(
+                          config,
+                          result.imageClassification!.recommendedPreset
+                        )
+                      )
+                    }
+                    className="text-[10px] font-semibold text-blue-700 hover:text-blue-900 cursor-pointer shrink-0"
+                  >
+                    Pakai Preset
+                  </button>
+                </div>
+                <p className="leading-snug text-[11px]">
+                  {result.imageClassification.advisory}
+                </p>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-slate-900">
+                Preset Kualitas Rekonstruksi
+              </div>
+              <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+                {QUALITY_PRESET_LIST.map((preset) => {
+                  const active = config.processing.quality_preset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      title={preset.description}
+                      onClick={() =>
+                        onChangeConfig(applyQualityPreset(config, preset.id))
+                      }
+                      className={`py-1 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {preset.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             {/* 1. Segmentasi Warna & Pembersihan Noise */}
             <div>
               <div className="flex items-center justify-between mb-2">
@@ -1358,11 +1427,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-4 gap-1">
+              <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
                   onClick={() => setExportBgOverride(null)}
-                  className={`py-1 px-1.5 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                  className={`py-1.5 px-2 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
                     effectiveExportBg === null
                       ? 'bg-white border-blue-500 text-slate-900 shadow-xs'
                       : 'bg-slate-100 border-transparent text-slate-600 hover:text-slate-900'
@@ -1373,7 +1442,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setExportBgOverride('#FFFFFF')}
-                  className={`py-1 px-1.5 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                  className={`py-1.5 px-2 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
                     effectiveExportBg === '#FFFFFF'
                       ? 'bg-white border-blue-500 text-slate-900 shadow-xs'
                       : 'bg-slate-100 border-transparent text-slate-600 hover:text-slate-900'
@@ -1384,7 +1453,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setExportBgOverride('#0F172A')}
-                  className={`py-1 px-1.5 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                  className={`py-1.5 px-2 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
                     effectiveExportBg === '#0F172A'
                       ? 'bg-white border-blue-500 text-slate-900 shadow-xs'
                       : 'bg-slate-100 border-transparent text-slate-600 hover:text-slate-900'
@@ -1392,7 +1461,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 >
                   Gelap
                 </button>
-                <label className="flex items-center justify-center gap-1 py-1 px-1.5 text-[11px] font-medium rounded border border-slate-200 bg-white text-slate-700 cursor-pointer">
+                <label className="flex items-center justify-center gap-1.5 py-1.5 px-2 text-[11px] font-medium rounded border border-slate-200 bg-white text-slate-700 cursor-pointer">
                   <input
                     type="color"
                     aria-label="Pilih warna latar ekspor kustom"
@@ -1402,7 +1471,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       setCustomBgHex(val);
                       setExportBgOverride(val);
                     }}
-                    className="w-4 h-4 border-0 p-0 bg-transparent cursor-pointer"
+                    className="w-4 h-4 shrink-0 border-0 p-0 bg-transparent cursor-pointer"
                   />
                   <span>Kustom</span>
                 </label>

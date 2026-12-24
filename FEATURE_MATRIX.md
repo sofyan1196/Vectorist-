@@ -101,3 +101,4 @@ Legenda Status:
 | Responsive layout | **Tersedia** | Grid adaptif 1 kolom (mobile) ke 3 kolom (desktop). |
 | Off-main-thread Web Worker | **Tersedia** | `src/workers/vectorizer.worker.ts` + `VectorJobClient` dengan Transferable `ArrayBuffer` satu kali per sumber, debounce `60ms`, pembatalan job, dan proteksi hasil usang. |
 | Stage caching, job queue, large image support (>800px) | **Tersedia** | `PipelineStageCache` menyimpan 5 tahap independen sehingga perubahan parameter hilir melewati tahap hulu; gambar besar diproses pada resolusi asli atau `Fast Preview`. |
+| Benchmark 10 kategori gambar & Deployment Guide | **Tersedia** | `src/engine/benchmark.test.ts` lulus 10/10 kategori (pure-vector non-raster, optimasi SVG `-7.7%` s.d. `-18.7%`, `1280×720` selesai `871.8ms`) dan `DEPLOYMENT_GUIDE.md` siap digunakan. |

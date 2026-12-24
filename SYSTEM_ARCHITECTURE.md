@@ -4,7 +4,7 @@ Dokumen ini memetakan arsitektur aplikasi Vektoris Studio saat ini serta arsitek
 
 ---
 
-## 1. Arsitektur Saat Ini (Pasca Prioritas 6 Pipeline PyTorch `ml/` Terpisah)
+## 1. Arsitektur Saat Ini (Pasca Prioritas 7 Benchmark & Deployment Guide)
 
 ```
 +-------------------------------------------------------------------+
@@ -57,6 +57,7 @@ Dokumen ini memetakan arsitektur aplikasi Vektoris Studio saat ini serta arsitek
 3. **Ekspor Multi-Format Profesional (`src/engine/exporters/*`)**: Sudah mendukung SVG (teroptimasi & standar), DXF (`R12`, `R2000`, `R2018` dengan sampling kurva adaptif), **PDF Vektor 1.4**, **EPS PostScript**, serta **PNG High-DPI (`1×/2×/4×`)** dengan warna latar kustom.
 4. **Cloud Persistence & Auth**: Google Sign-In dan riwayat konversi Firestore aktif (`/conversions/{conversionId}` dengan aturan Eight-Pillars terdeploy) plus rehidrasi snapshot SVG (`svgHydrator.ts`).
 5. **Pipeline PyTorch Terisolasi (`ml/`)**: Seluruh modul dataset SVG–raster, preprocessing, `VectorUNet`/`DeepLabV3PlusBackbone`, skrip training/evaluasi hold-out, serta server FastAPI tersedia dan terkompilasi; bobot checkpoint terlatih dihasilkan saat training dijalankan pada environment PyTorch target.
+6. **Pengujian & Deployment Produksi**: Suite benchmark otomatis 10 kategori (`src/engine/benchmark.test.ts`) memvalidasi akurasi warna, kurva, non-raster SVG, optimasi ukuran, dan latensi; panduan operasional produksi lengkap tersedia di `DEPLOYMENT_GUIDE.md`.
 
 ---
 

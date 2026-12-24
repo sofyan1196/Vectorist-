@@ -1,5 +1,7 @@
+import { validateAndAnalyzeVectorGraph } from './graphTopology';
 import { PlanarGraphData } from './planarGraph';
 import { hexToRgba } from './quantize';
+import { analyzeArtworkSymmetry } from './symmetry';
 import {
   CurvePrimitiveType,
   CurveSegment,
@@ -9,7 +11,9 @@ import {
   PlanarLoop,
   PlanarShape,
   Point2D,
+  SymmetryReport,
   VectorizerConfig,
+  VectorGraphTopologyReport,
   VectorizeStats,
 } from './types';
 
@@ -512,6 +516,8 @@ export function assembleShapesAndExport(
   svg: string;
   dxf: string;
   gapFillerColors: string[];
+  topologyReport: VectorGraphTopologyReport;
+  symmetryReport: SymmetryReport;
   stats: VectorizeStats;
 } {
   const shapes: PlanarShape[] = [];
@@ -599,8 +605,17 @@ export function assembleShapesAndExport(
     (a, b) => a.depth - b.depth || b.areaPx - a.areaPx
   );
 
-  // Detect mirror / rotational symmetry hints across centroids
-  const symmetrySummary = analyzeSymmetry(orderedShapes, width, height);
+  // Validate Vector Graph invariants, build neighbor adjacency map, & classify BG vs internal white
+  const topologyReport = validateAndAnalyzeVectorGraph(
+    graph.edges,
+    orderedShapes,
+    width,
+    height
+  );
+
+  // Quantitative symmetry modeling across Vector Graph faces (diagnostic / optional)
+  const symmetryReport = analyzeArtworkSymmetry(orderedShapes, width, height);
+  const symmetrySummary = symmetryReport.summary;
 
   const pathOpt = config.output.path_optimization ?? 'balanced';
   const decimals = pathOpt === 'minimal' ? 3 : pathOpt === 'aggressive' ? 1 : 2;
@@ -781,6 +796,8 @@ export function assembleShapesAndExport(
     svg,
     dxf,
     gapFillerColors: Array.from(gapFillerColorsSet),
+    topologyReport,
+    symmetryReport,
     stats,
   };
 }

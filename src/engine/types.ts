@@ -22,6 +22,72 @@ export type DetailLevel = 'low' | 'medium' | 'high' | 'custom';
 export type PathOptimizationLevel = 'minimal' | 'balanced' | 'aggressive';
 export type InputResolutionMode = 'fast_preview' | 'high_quality';
 
+export type QualityPreset =
+  | 'fast'
+  | 'balanced'
+  | 'high_fidelity'
+  | 'precise_geometry'
+  | 'print_screen_print';
+
+export type ImageCategory =
+  | 'logo'
+  | 'flat_illustration'
+  | 'mascot'
+  | 'tshirt_graphic'
+  | 'typography'
+  | 'line_drawing'
+  | 'photograph'
+  | 'ai_artwork';
+
+export interface ImageClassificationReport {
+  category: ImageCategory;
+  label: string;
+  confidence: number;
+  recommendedPreset: QualityPreset;
+  advisory: string;
+  isPhotoStylizedWarning: boolean;
+  metrics: {
+    uniqueColorEstimate: number;
+    edgeSharpnessRatio: number;
+    gradientRatio: number;
+    transparencyRatio: number;
+    darkInkRatio: number;
+    saturationMean: number;
+  };
+}
+
+export interface SymmetryReport {
+  horizontalScore: number; // Mirror across vertical center line (X-axis symmetry)
+  verticalScore: number; // Mirror across horizontal center line (Y-axis symmetry)
+  radialScore: number;
+  rotationalOrder: number | null; // e.g. 2, 3, 4, 5, 6, 8
+  rotationalScore: number;
+  hasHorizontal: boolean;
+  hasVertical: boolean;
+  hasRadial: boolean;
+  axisX: number;
+  axisY: number;
+  summary: string;
+}
+
+export interface VectorGraphTopologyReport {
+  isValid: boolean;
+  faceCount: number;
+  edgeCount: number;
+  sharedEdgeCount: number;
+  boundaryEdgeCount: number;
+  vertexCount: number;
+  closedLoopCount: number;
+  holeLoopCount: number;
+  openEdgeErrors: number;
+  orientationErrors: number;
+  orphanFaceErrors: number;
+  backgroundRegionIds: number[];
+  internalWhiteRegionIds: number[];
+  neighborMap: Record<number, number[]>;
+  messages: string[];
+}
+
 export type PipelineStage =
   | 'preprocess'
   | 'quantize'
@@ -56,6 +122,7 @@ export interface VectorizerConfig {
     restoration_mode: RasterRestorationMode;
     color_mode?: ColorMode;
     detail_level?: DetailLevel;
+    quality_preset?: QualityPreset;
     auto_remove_background?: boolean;
     monochrome_threshold?: number; // -1 = Otsu auto, 0..255 manual
     palette: PaletteRule[];
@@ -168,6 +235,8 @@ export interface PlanarShape {
   holeLoops: PlanarLoop[];
   parameterized: ParameterizedShapeMeta | null;
   parentRegionId: number | null;
+  neighborRegionIds?: number[];
+  isBackgroundCandidate?: boolean;
   depth: number;
 }
 
@@ -210,6 +279,9 @@ export interface VectorizeResult {
   gapFillerColors: string[];
   detectedBackgroundHex?: string | null;
   stageReport?: PipelineStageReport;
+  topologyReport?: VectorGraphTopologyReport;
+  symmetryReport?: SymmetryReport;
+  imageClassification?: ImageClassificationReport;
   stats: VectorizeStats;
 }
 

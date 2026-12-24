@@ -925,6 +925,19 @@ export default function App() {
     [updateDoc]
   );
 
+  const handleApplyDocTransform = useCallback(
+    (
+      updater: (doc: VectorDocument) => VectorDocument,
+      nextSelectedId?: string | null
+    ) => {
+      updateDoc(updater);
+      if (nextSelectedId !== undefined) {
+        setSelectedLayerId(nextSelectedId);
+      }
+    },
+    [updateDoc]
+  );
+
   const handleDeleteSelected = useCallback(() => {
     if (!activeSelectedLayerId) return;
     handleDeleteLayer(activeSelectedLayerId);
@@ -1099,11 +1112,12 @@ export default function App() {
           <div className="mb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div>
               <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight text-balance">
-                Studio Vektorisasi Grafik Planar &amp; AI Vision
+                Naysoft Tracing Vectori
               </h1>
               <p className="text-sm text-slate-600 mt-1">
-                Konversi raster 32-bit ke vektor SVG &amp; DXF presisi sub-piksel
-                melalui Web Worker latar belakang dan analisis struktur AI.
+                di buat oleh Sofyan Cititex Jember · Konversi raster 32-bit ke
+                vektor SVG &amp; DXF presisi sub-piksel melalui Web Worker latar
+                belakang dan analisis struktur AI.
               </p>
             </div>
             {result && (
@@ -1300,6 +1314,7 @@ export default function App() {
               onMoveLayerOrder={handleMoveLayerOrder}
               onUpdateLayerColor={handleUpdateLayerColor}
               onDeleteLayer={handleDeleteLayer}
+              onApplyDocTransform={handleApplyDocTransform}
               aiAnalysis={aiAnalysis}
               aiLoading={aiLoading}
               aiError={aiError}
@@ -1340,7 +1355,9 @@ export default function App() {
 
       <footer className="border-t border-slate-200 bg-slate-50 py-6">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-          <span>Vektoris Studio · Grafik Vektor Planar &amp; Visi AI</span>
+          <span>
+            Naysoft Tracing Vectori · di buat oleh Sofyan Cititex Jember
+          </span>
           <div className="flex items-center gap-5">
             <a href="#studio" className="hover:text-slate-900">
               Studio

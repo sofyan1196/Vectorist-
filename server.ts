@@ -209,7 +209,7 @@ async function startServer() {
       const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, '');
       const safeMime = mimeType && mimeType.startsWith('image/') ? mimeType : 'image/png';
 
-      const prompt = `Anda adalah arsitek Deep Learning & Geometri Komputasi untuk engine vektorisasi Vektoris Studio (serupa Vectorizer.AI).
+      const prompt = `Anda adalah arsitek Deep Learning & Geometri Komputasi untuk engine vektorisasi Naysoft Tracing Vectori (di buat oleh Sofyan Cititex Jember, serupa Vectorizer.AI).
 Analisis gambar raster ini secara mendalam dalam Bahasa Indonesia untuk membantu proses vektorisasi presisi tinggi.
 
 Konteks hasil awal engine planar:
@@ -505,7 +505,7 @@ Tugas Anda:
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Vektoris Studio running on http://localhost:${PORT}`);
+    console.log(`Naysoft Tracing Vectori running on http://localhost:${PORT}`);
   });
 }
 

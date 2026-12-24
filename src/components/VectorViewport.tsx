@@ -750,7 +750,11 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
           <div>
             <div className="text-slate-500">Tepi &amp; Simpul Planar</div>
             <div className="font-mono font-semibold tabular-nums text-slate-900">
-              {stats.planarEdges} tepi · {stats.sharpCorners} tajam / {stats.smoothNodes} halus
+              {stats.planarEdges} tepi
+              {result?.topologyReport
+                ? ` (${result.topologyReport.sharedEdgeCount} bersama)`
+                : ''}{' '}
+              · {stats.sharpCorners} tajam / {stats.smoothNodes} halus
             </div>
           </div>
           <div>

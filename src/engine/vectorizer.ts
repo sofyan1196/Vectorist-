@@ -1,3 +1,4 @@
+import { classifyRasterImage } from './imageClassifier';
 import { extractPlanarTopology, fitPlanarCurves } from './planarGraph';
 import { preprocessRaster, scalePlanarGraph } from './preprocess';
 import { detectBorderBackgroundColor, segmentImageColors } from './quantize';
@@ -273,6 +274,8 @@ export function vectorizeWithPipeline(
   report.stageDurationsMs.export = Math.max(0, Math.round(nowMs() - s5Start));
   emitProgress('export', 100, 'Selesai', false);
 
+  const imageClassification = classifyRasterImage(data, width, height);
+
   return {
     svg: assembled.svg,
     dxf: assembled.dxf,
@@ -282,6 +285,9 @@ export function vectorizeWithPipeline(
     gapFillerColors: assembled.gapFillerColors,
     detectedBackgroundHex: s2.detectedBackgroundHex,
     stageReport: report,
+    topologyReport: assembled.topologyReport,
+    symmetryReport: assembled.symmetryReport,
+    imageClassification,
     stats: assembled.stats,
   };
 }

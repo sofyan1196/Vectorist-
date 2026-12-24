@@ -88,8 +88,8 @@ export function generateEpsVector(
 
   const lines: string[] = [
     '%!PS-Adobe-3.0 EPSF-3.0',
-    '%%Creator: Vektoris Studio',
-    '%%Title: Vektoris Studio Vector Export',
+    '%%Creator: Naysoft Tracing Vectori (Sofyan Cititex Jember)',
+    '%%Title: Naysoft Tracing Vectori Export',
     `%%BoundingBox: 0 0 ${Math.ceil(width)} ${Math.ceil(height)}`,
     `%%HiResBoundingBox: 0 0 ${formatCoord(width, 3)} ${formatCoord(height, 3)}`,
     '%%LanguageLevel: 2',

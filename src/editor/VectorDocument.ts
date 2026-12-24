@@ -23,6 +23,9 @@ export interface VectorGapFiller {
 export interface VectorLayer {
   id: string;
   shapeId: number;
+  regionId?: number;
+  neighborRegionIds?: number[];
+  isBackgroundCandidate?: boolean;
   name: string;
   visible: boolean;
   locked: boolean;
@@ -178,6 +181,9 @@ export function createVectorDocumentFromResult(
     layers.push({
       id: `layer-${sh.id}`,
       shapeId: sh.id,
+      regionId: sh.regionId,
+      neighborRegionIds: sh.neighborRegionIds ? [...sh.neighborRegionIds] : [],
+      isBackgroundCandidate: Boolean(sh.isBackgroundCandidate),
       name: `${kindName} #${sh.colorHex.slice(1, 7)}`,
       visible: true,
       locked: false,
@@ -424,10 +430,58 @@ export function moveLayerNode(
     y: Math.max(0, Math.min(doc.height, nextPos.y)),
   };
 
+  // Capture original vertex coordinates so anchor drags propagate across shared boundaries
+  let origAnchor: Point2D | null = null;
+  if (role === 'anchor') {
+    const srcLayer = doc.layers.find((l) => l.id === layerId && !l.locked);
+    const srcLoop = srcLayer
+      ? loopIndex < 0
+        ? srcLayer.outerSegs
+        : srcLayer.holeSegs[loopIndex]
+      : null;
+    if (srcLoop && srcLoop[segIndex]) {
+      origAnchor = { x: srcLoop[segIndex].p0.x, y: srcLoop[segIndex].p0.y };
+    }
+  }
+
+  const snapSharedVertex = (segs: CurveSegment[], target: Point2D): { segs: CurveSegment[]; changed: boolean } => {
+    const n = segs.length;
+    if (n === 0) return { segs, changed: false };
+    let changed = false;
+    const out = segs.map(cloneCurveSegment);
+    for (let i = 0; i < n; i++) {
+      if (Math.hypot(out[i].p0.x - target.x, out[i].p0.y - target.y) <= 0.35) {
+        out[i] = withSegmentStart(out[i], clampedPos);
+        const prevIdx = (i - 1 + n) % n;
+        out[prevIdx] = withSegmentEnd(out[prevIdx], clampedPos);
+        changed = true;
+      }
+    }
+    return { segs: out, changed };
+  };
+
   return {
     ...doc,
     layers: doc.layers.map((layer) => {
-      if (layer.id !== layerId || layer.locked) return layer;
+      if (layer.locked) return layer;
+
+      if (layer.id !== layerId) {
+        if (!origAnchor) return layer;
+        const outerRes = snapSharedVertex(layer.outerSegs, origAnchor);
+        let holeChanged = false;
+        const nextHoles = layer.holeSegs.map((hl) => {
+          const hr = snapSharedVertex(hl, origAnchor!);
+          if (hr.changed) holeChanged = true;
+          return hr.segs;
+        });
+        if (!outerRes.changed && !holeChanged) return layer;
+        return {
+          ...layer,
+          flattenParameterized: true,
+          outerSegs: outerRes.segs,
+          holeSegs: nextHoles,
+        };
+      }
 
       const targetLoop =
         loopIndex < 0 ? layer.outerSegs : layer.holeSegs[loopIndex];
@@ -470,6 +524,133 @@ export function moveLayerNode(
         holeSegs: nextHoles,
       };
     }),
+  };
+}
+
+/**
+ * Returns neighboring VectorLayers adjacent to the given layer in the planar Vector Graph.
+ */
+export function getNeighborLayers(
+  doc: VectorDocument,
+  layerId: string
+): VectorLayer[] {
+  const layer = doc.layers.find((l) => l.id === layerId);
+  if (!layer || !layer.neighborRegionIds || layer.neighborRegionIds.length === 0) {
+    return [];
+  }
+  const nSet = new Set(layer.neighborRegionIds);
+  return doc.layers.filter(
+    (other) => other.id !== layerId && other.regionId !== undefined && nSet.has(other.regionId)
+  );
+}
+
+/**
+ * Removes all border-connected background candidate layers while preserving internal white regions.
+ */
+export function removeBackgroundRegions(doc: VectorDocument): VectorDocument {
+  return {
+    ...doc,
+    layers: doc.layers.filter((l) => l.locked || !l.isBackgroundCandidate),
+  };
+}
+
+/**
+ * Merges sourceLayerId into targetLayerId (combining area, neighbor references,
+ * and preserving compound cutout loops inside the unified region layer).
+ */
+export function mergeRegions(
+  doc: VectorDocument,
+  sourceLayerId: string,
+  targetLayerId: string
+): VectorDocument {
+  if (sourceLayerId === targetLayerId) return doc;
+  const src = doc.layers.find((l) => l.id === sourceLayerId && !l.locked);
+  const tgt = doc.layers.find((l) => l.id === targetLayerId && !l.locked);
+  if (!src || !tgt) return doc;
+
+  const mergedNeighbors = new Set<number>([
+    ...(tgt.neighborRegionIds ?? []),
+    ...(src.neighborRegionIds ?? []),
+  ]);
+  if (tgt.regionId !== undefined) mergedNeighbors.delete(tgt.regionId);
+  if (src.regionId !== undefined) mergedNeighbors.delete(src.regionId);
+
+  const mergedLayer: VectorLayer = {
+    ...tgt,
+    areaPx: tgt.areaPx + src.areaPx,
+    neighborRegionIds: Array.from(mergedNeighbors),
+    flattenParameterized: true,
+    holeSegs: [
+      ...tgt.holeSegs,
+      ...src.holeSegs.map((hl) => hl.map(cloneCurveSegment)),
+    ],
+  };
+
+  return {
+    ...doc,
+    layers: doc.layers
+      .filter((l) => l.id !== sourceLayerId)
+      .map((l) => (l.id === targetLayerId ? mergedLayer : l)),
+  };
+}
+
+/**
+ * Splits a hole loop out of a compound region layer into its own independent editable VectorLayer.
+ */
+export function splitHoleToLayer(
+  doc: VectorDocument,
+  layerId: string,
+  holeIndex = 0
+): { doc: VectorDocument; newLayerId: string | null } {
+  const parent = doc.layers.find((l) => l.id === layerId && !l.locked);
+  if (!parent || holeIndex < 0 || holeIndex >= parent.holeSegs.length) {
+    return { doc, newLayerId: null };
+  }
+
+  const extractedSegs = parent.holeSegs[holeIndex].map(cloneCurveSegment);
+  const nextShapeId =
+    doc.layers.reduce((max, l) => Math.max(max, l.shapeId), 0) + 1;
+  const newLayerId = `layer-split-${nextShapeId}`;
+
+  const childLayer: VectorLayer = {
+    id: newLayerId,
+    shapeId: nextShapeId,
+    regionId: undefined,
+    neighborRegionIds: parent.regionId !== undefined ? [parent.regionId] : [],
+    isBackgroundCandidate: false,
+    name: `Region Pecahan #${parent.colorHex.slice(1, 7)}`,
+    visible: true,
+    locked: false,
+    colorHex: parent.colorHex,
+    areaPx: Math.max(1, Math.round(parent.areaPx * 0.12)),
+    parameterized: null,
+    flattenParameterized: true,
+    outerSegs: extractedSegs,
+    holeSegs: [],
+    useCutouts: false,
+    isPureOutline: parent.isPureOutline,
+    outlineStrokeWidth: parent.outlineStrokeWidth,
+  };
+
+  const nextHoles = parent.holeSegs.filter((_, idx) => idx !== holeIndex);
+  const updatedParent: VectorLayer = {
+    ...parent,
+    holeSegs: nextHoles,
+    useCutouts: parent.useCutouts && nextHoles.length > 0,
+  };
+
+  const nextLayers: VectorLayer[] = [];
+  for (const l of doc.layers) {
+    if (l.id === layerId) {
+      nextLayers.push(updatedParent, childLayer);
+    } else {
+      nextLayers.push(l);
+    }
+  }
+
+  return {
+    doc: { ...doc, layers: nextLayers },
+    newLayerId,
   };
 }
 

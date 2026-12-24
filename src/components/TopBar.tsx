@@ -25,9 +25,14 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
         <a
           href="#studio"
-          className="text-lg font-semibold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+          className="flex flex-col leading-tight shrink-0 min-w-0"
         >
-          Vektoris Studio
+          <span className="text-sm sm:text-lg font-semibold tracking-tight text-slate-900 whitespace-nowrap">
+            Naysoft Tracing Vectori
+          </span>
+          <span className="hidden sm:block text-[10px] font-medium text-slate-500 whitespace-nowrap">
+            di buat oleh Sofyan Cititex Jember
+          </span>
         </a>
 
         <nav
@@ -60,14 +65,15 @@ export const TopBar: React.FC<TopBarProps> = ({
           </a>
         </nav>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
+            aria-label="Riwayat"
             onClick={onOpenHistory}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Riwayat</span>
+            <span className="hidden sm:inline">Riwayat</span>
             {isSignedIn && historyCount > 0 && (
               <span className="font-mono text-[11px] text-blue-700">
                 ({historyCount})
@@ -101,10 +107,11 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onTriggerUpload}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Unggah Gambar</span>
+            <span className="sm:hidden">Unggah</span>
+            <span className="hidden sm:inline">Unggah Gambar</span>
           </button>
         </div>
       </div>

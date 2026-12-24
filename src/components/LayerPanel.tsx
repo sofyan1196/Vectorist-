@@ -1,17 +1,33 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Combine,
+  CornerUpRight,
   Download,
+  Eraser,
   Eye,
   EyeOff,
   Layers,
   Lock,
   PenTool,
+  Scissors,
   Trash2,
   Unlock,
 } from 'lucide-react';
-import { VectorDocument, VectorLayer } from '../editor/VectorDocument';
+import {
+  applyCornerEditToLayer,
+  CornerStyle,
+  inspectLayerCorners,
+} from '../editor/cornerEditor';
+import {
+  getNeighborLayers,
+  mergeRegions,
+  removeBackgroundRegions,
+  splitHoleToLayer,
+  VectorDocument,
+  VectorLayer,
+} from '../editor/VectorDocument';
 import { parseHexRgba } from '../engine/exporters/geometryMath';
 import { EditorToolMode } from './EditorCanvas';
 
@@ -27,6 +43,10 @@ interface LayerPanelProps {
   onUpdateColor: (layerId: string, hex: string) => void;
   onDeleteLayer: (layerId: string) => void;
   onExportSelectedSvg: (layerId: string) => void;
+  onApplyDocTransform: (
+    updater: (doc: VectorDocument) => VectorDocument,
+    nextSelectedId?: string | null
+  ) => void;
 }
 
 export const LayerPanel: React.FC<LayerPanelProps> = ({
@@ -41,7 +61,32 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
   onUpdateColor,
   onDeleteLayer,
   onExportSelectedSvg,
+  onApplyDocTransform,
 }) => {
+  const [cornerIdx, setCornerIdx] = useState(0);
+  const [cornerStyle, setCornerStyle] = useState<CornerStyle>('rounded');
+  const [cornerRadius, setCornerRadius] = useState(4);
+
+  const selectedLayer: VectorLayer | null = useMemo(
+    () => (doc ? doc.layers.find((l) => l.id === selectedLayerId) ?? null : null),
+    [doc, selectedLayerId]
+  );
+
+  const neighborLayers = useMemo(
+    () => (doc && selectedLayer ? getNeighborLayers(doc, selectedLayer.id) : []),
+    [doc, selectedLayer]
+  );
+
+  const cornerList = useMemo(
+    () => (selectedLayer ? inspectLayerCorners(selectedLayer) : []),
+    [selectedLayer]
+  );
+
+  const bgCandidateCount = useMemo(
+    () => (doc ? doc.layers.filter((l) => l.isBackgroundCandidate && !l.locked).length : 0),
+    [doc]
+  );
+
   if (!doc || doc.layers.length === 0) {
     return (
       <div className="py-8 text-center text-xs text-slate-500 space-y-2">
@@ -51,18 +96,29 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
     );
   }
 
-  const selectedLayer: VectorLayer | null =
-    doc.layers.find((l) => l.id === selectedLayerId) ?? null;
-
   const selectedRgba = selectedLayer
     ? parseHexRgba(selectedLayer.colorHex)
     : null;
+
+  const activeCorner =
+    cornerList.length > 0 ? cornerList[Math.min(cornerIdx, cornerList.length - 1)] : null;
 
   // Show front-most (last rendered) layer at top of the list
   const orderedVisual = [...doc.layers].reverse();
 
   return (
     <div className="flex flex-col gap-3.5">
+      {bgCandidateCount > 0 && (
+        <button
+          type="button"
+          onClick={() => onApplyDocTransform((d) => removeBackgroundRegions(d), null)}
+          className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-[11px] font-medium rounded-lg transition-colors cursor-pointer"
+        >
+          <Eraser className="w-3.5 h-3.5 text-slate-600" />
+          <span>Hapus Latar Terhubung ({bgCandidateCount} region)</span>
+        </button>
+      )}
+
       {selectedLayer && selectedRgba ? (
         <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -151,6 +207,157 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
             </div>
           </div>
 
+          {/* Operasi Region Vector Graph */}
+          <div className="pt-1.5 border-t border-blue-200/70 space-y-1.5">
+            <div className="text-[11px] font-semibold text-slate-800">
+              Region Graph ({neighborLayers.length} tetangga)
+            </div>
+            {neighborLayers.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {neighborLayers.slice(0, 5).map((nb) => (
+                  <button
+                    key={nb.id}
+                    type="button"
+                    onClick={() => onSelectLayer(nb.id)}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-300 hover:border-blue-400 text-[10px] font-mono text-slate-700 cursor-pointer"
+                    title={`Pilih region tetangga: ${nb.name}`}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-xs border border-slate-300"
+                      style={{ backgroundColor: nb.colorHex.slice(0, 7) }}
+                    />
+                    <span>{nb.colorHex.slice(0, 7)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                disabled={
+                  selectedLayer.locked ||
+                  !neighborLayers.some((nb) => !nb.locked)
+                }
+                onClick={() => {
+                  const target = neighborLayers.find((nb) => !nb.locked);
+                  if (!target) return;
+                  onApplyDocTransform(
+                    (d) => mergeRegions(d, selectedLayer.id, target.id),
+                    target.id
+                  );
+                }}
+                className="inline-flex items-center justify-center gap-1 py-1 px-2 bg-white hover:bg-slate-50 disabled:opacity-40 border border-slate-300 text-slate-800 text-[11px] font-medium rounded-md cursor-pointer"
+              >
+                <Combine className="w-3 h-3" />
+                <span>Gabung</span>
+              </button>
+              <button
+                type="button"
+                disabled={
+                  selectedLayer.locked || selectedLayer.holeSegs.length === 0
+                }
+                onClick={() => {
+                  if (!doc) return;
+                  const res = splitHoleToLayer(doc, selectedLayer.id, 0);
+                  onApplyDocTransform(() => res.doc, res.newLayerId);
+                }}
+                className="inline-flex items-center justify-center gap-1 py-1 px-2 bg-white hover:bg-slate-50 disabled:opacity-40 border border-slate-300 text-slate-800 text-[11px] font-medium rounded-md cursor-pointer"
+              >
+                <Scissors className="w-3 h-3" />
+                <span>Pecah Lubang</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Kontrol Sudut (Corner Editing) */}
+          {activeCorner && (
+            <div className="pt-1.5 border-t border-blue-200/70 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-slate-800 inline-flex items-center gap-1">
+                  <CornerUpRight className="w-3 h-3 text-blue-600" />
+                  Sudut ({cornerList.length} terdeteksi)
+                </span>
+                <span className="font-mono text-slate-600">
+                  {activeCorner.turnAngleDeg}°
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="Pilih sudut region"
+                  value={Math.min(cornerIdx, cornerList.length - 1)}
+                  onChange={(e) => setCornerIdx(Number(e.target.value))}
+                  className="flex-1 min-w-0 text-[11px] bg-white border border-slate-300 rounded px-1.5 py-1 text-slate-800"
+                >
+                  {cornerList.map((c, idx) => (
+                    <option key={`${c.segIndex}-${idx}`} value={idx}>
+                      #{idx + 1} · {c.style === 'sharp' ? 'Tajam' : 'Bulat'} ({c.turnAngleDeg}°)
+                    </option>
+                  ))}
+                </select>
+                <div className="flex rounded border border-slate-300 overflow-hidden bg-white shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setCornerStyle('sharp')}
+                    className={`px-1.5 py-1 text-[10px] font-medium cursor-pointer ${
+                      cornerStyle === 'sharp'
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    Tajam
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCornerStyle('rounded')}
+                    className={`px-1.5 py-1 text-[10px] font-medium cursor-pointer ${
+                      cornerStyle === 'rounded'
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    Bulat
+                  </button>
+                </div>
+              </div>
+              {cornerStyle === 'rounded' && (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600">
+                  <label htmlFor="corner-radius-slider">Radius</label>
+                  <input
+                    id="corner-radius-slider"
+                    type="range"
+                    min={0.5}
+                    max={Math.max(1, activeCorner.maxRadiusPx)}
+                    step={0.5}
+                    value={Math.min(cornerRadius, Math.max(1, activeCorner.maxRadiusPx))}
+                    onChange={(e) => setCornerRadius(Number(e.target.value))}
+                    className="w-28 accent-blue-600 cursor-pointer"
+                  />
+                  <span className="font-mono tabular-nums w-10 text-right">
+                    {Math.min(cornerRadius, Math.max(1, activeCorner.maxRadiusPx)).toFixed(1)}px
+                  </span>
+                </div>
+              )}
+              <button
+                type="button"
+                disabled={selectedLayer.locked}
+                onClick={() =>
+                  onApplyDocTransform((d) =>
+                    applyCornerEditToLayer(
+                      d,
+                      selectedLayer.id,
+                      activeCorner.segIndex,
+                      cornerStyle,
+                      cornerRadius
+                    )
+                  )
+                }
+                className="w-full py-1 px-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-[11px] font-medium rounded-md cursor-pointer"
+              >
+                Terapkan Perubahan Sudut
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-1.5 pt-1">
             <button
               type="button"
@@ -173,7 +380,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
         </div>
       ) : (
         <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
-          Klik objek di kanvas atau daftar layer di bawah untuk memilih, ubah warna, ubah urutan, edit node Bézier, hapus, atau ekspor terpisah.
+          Klik objek di kanvas atau daftar layer di bawah untuk memilih, ubah warna, kelola region tetangga, atur sudut tajam/bulat, edit node Bézier, hapus, atau ekspor terpisah.
         </div>
       )}
 
