@@ -1,4 +1,5 @@
-import { PaletteEntry, PaletteRule } from './types';
+import { colorDistance, rgbaToOklab } from './colorSpace';
+import { ColorSpaceMetric, PaletteEntry, PaletteRule } from './types';
 
 export interface RgbaColor {
   r: number;
@@ -194,12 +195,14 @@ export function segmentImageColors(
   maxColors: number,
   paletteRules: PaletteRule[],
   tolerance: number,
-  sampleScale = 1
+  sampleScale = 1,
+  colorSpace: ColorSpaceMetric = 'redmean'
 ): {
   labelMap: Int32Array; // -1 means transparent/empty, 0..N-1 means palette index
   palette: PaletteEntry[];
   alphaMap: Float32Array;
 } {
+  const metric = (a: RgbaColor, b: RgbaColor) => colorDistance(a, b, colorSpace);
   const totalPixels = width * height;
   const alphaMap = new Float32Array(totalPixels);
   const scaleStep = Math.max(1, Math.round(sampleScale));
@@ -513,7 +516,7 @@ export function segmentImageColors(
         a: Math.round(bucket.a >= 235 ? 255 : bucket.a),
       };
       const tooClose = centroids.some(
-        (c) => perceptualColorDistance(c, candidate) < autoDistThreshold
+        (c) => metric(c, candidate) < autoDistThreshold
       );
       if (tooClose) continue;
 
@@ -560,7 +563,7 @@ export function segmentImageColors(
 
       if (isCoherentFeature) {
         const distinctFromAll = centroids.every(
-          (c) => perceptualColorDistance(c, candidate) >= autoDistThreshold
+          (c) => metric(c, candidate) >= autoDistThreshold
         );
         if (distinctFromAll) {
           if (
@@ -576,7 +579,7 @@ export function segmentImageColors(
         }
       } else if (bucket.count >= 12) {
         const farFromAll = centroids.every(
-          (c) => perceptualColorDistance(c, candidate) >= aaHaloThreshold
+          (c) => metric(c, candidate) >= aaHaloThreshold
         );
         if (farFromAll && !isBlendBetweenCentroids(candidate, centroids, 54, true)) {
           centroids.push(candidate);
@@ -604,7 +607,7 @@ export function segmentImageColors(
         const aaRatio = b.aaTransitionCount / Math.max(1, b.rawPixels);
         if (aaRatio <= 0.45 && b.coherentCount >= 4) {
           const farFromCore = quantBuckets.every(
-            (cb) => perceptualColorDistance(cb, b) >= 18
+            (cb) => metric(cb, b) >= 18
           );
           if (farFromCore) {
             quantBuckets.push({
@@ -627,7 +630,10 @@ export function segmentImageColors(
         let bestIdx = 0;
         let bestDist = Infinity;
         for (let c = 0; c < centroids.length; c++) {
-          const d = argbDistance(bucket, centroids[c]);
+          const d =
+            colorSpace === 'oklab'
+              ? metric(bucket, centroids[c])
+              : argbDistance(bucket, centroids[c]);
           if (d < bestDist) {
             bestDist = d;
             bestIdx = c;
@@ -702,6 +708,9 @@ export function segmentImageColors(
   const labelMap = new Int32Array(totalPixels).fill(-1);
   const counts = new Int32Array(finalHexes.length);
 
+  const centroidOklab =
+    colorSpace === 'oklab' ? centroids.map((c) => rgbaToOklab(c)) : null;
+
   for (let i = 0; i < totalPixels; i++) {
     const idx = i * 4;
     const a = data[idx + 3];
@@ -717,16 +726,32 @@ export function segmentImageColors(
 
     let bestC = 0;
     let bestDist = Infinity;
-    for (let c = 0; c < centroids.length; c++) {
-      const cen = centroids[c];
-      const dr = r - cen.r;
-      const dg = g - cen.g;
-      const db = b - cen.b;
-      const da = a >= 220 ? a - cen.a : 0;
-      const d = dr * dr + dg * dg + db * db + da * da;
-      if (d < bestDist) {
-        bestDist = d;
-        bestC = c;
+    if (centroidOklab) {
+      const po = rgbaToOklab({ r, g, b });
+      for (let c = 0; c < centroids.length; c++) {
+        const co = centroidOklab[c];
+        const dL = po.L - co.L;
+        const dA = po.a - co.a;
+        const dB = po.b - co.b;
+        const da = a >= 220 ? (a - centroids[c].a) / 255 : 0;
+        const d = dL * dL + 1.35 * dA * dA + 1.35 * dB * dB + da * da;
+        if (d < bestDist) {
+          bestDist = d;
+          bestC = c;
+        }
+      }
+    } else {
+      for (let c = 0; c < centroids.length; c++) {
+        const cen = centroids[c];
+        const dr = r - cen.r;
+        const dg = g - cen.g;
+        const db = b - cen.b;
+        const da = a >= 220 ? a - cen.a : 0;
+        const d = dr * dr + dg * dg + db * db + da * da;
+        if (d < bestDist) {
+          bestDist = d;
+          bestC = c;
+        }
       }
     }
 

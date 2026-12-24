@@ -127,7 +127,27 @@ export function generateEpsVector(
     }
   }
 
-  if (config.output.draw_style === 'stroke_edges') {
+  if (config.output.draw_style === 'centerline' && result.centerlineStrokes?.length) {
+    for (const stroke of result.centerlineStrokes) {
+      if (stroke.points.length < 2) continue;
+      const rgb = blendRgbaOverHex(stroke.colorHex, compositeBg);
+      lines.push(
+        `${formatCoord(rgb.r, 4)} ${formatCoord(rgb.g, 4)} ${formatCoord(rgb.b, 4)} rgb`
+      );
+      lines.push(`${formatCoord(stroke.strokeWidth, 2)} w`);
+      lines.push('np');
+      lines.push(
+        `${formatCoord(stroke.points[0].x, 2)} ${formatCoord(height - stroke.points[0].y, 2)} m`
+      );
+      for (let i = 1; i < stroke.points.length; i++) {
+        lines.push(
+          `${formatCoord(stroke.points[i].x, 2)} ${formatCoord(height - stroke.points[i].y, 2)} l`
+        );
+      }
+      if (stroke.isClosed) lines.push('cp');
+      lines.push('S');
+    }
+  } else if (config.output.draw_style === 'stroke_edges') {
     lines.push('0.0588 0.0902 0.1647 rgb');
     lines.push('1.25 w');
     for (const edge of result.edges) {

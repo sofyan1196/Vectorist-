@@ -1,3 +1,4 @@
+import { traceCenterlineStrokes } from './centerline';
 import { classifyRasterImage } from './imageClassifier';
 import { extractPlanarTopology, fitPlanarCurves } from './planarGraph';
 import { preprocessRaster, scalePlanarGraph } from './preprocess';
@@ -114,11 +115,12 @@ export function vectorizeWithPipeline(
       : colorMode === 'limited_color' && config.processing.max_colors === 0
         ? 8
         : config.processing.max_colors;
+  const colorSpace = config.processing.color_space ?? 'redmean';
   const autoRemoveBg = Boolean(config.processing.auto_remove_background);
   const rulesSig = JSON.stringify(
     config.processing.palette.map((r) => [r.sourceHex, r.targetHex, r.locked, r.action])
   );
-  const s2Key = `${s1Key}|mc:${effectiveMaxColors}|pt:${config.processing.palette_tolerance}|bg:${autoRemoveBg}|rules:${rulesSig}`;
+  const s2Key = `${s1Key}|cs:${colorSpace}|mc:${effectiveMaxColors}|pt:${config.processing.palette_tolerance}|bg:${autoRemoveBg}|rules:${rulesSig}`;
 
   let s2 = cache.stage2?.key === s2Key ? cache.stage2 : null;
   if (s2) {
@@ -161,7 +163,8 @@ export function vectorizeWithPipeline(
       effectiveMaxColors,
       effectiveRules,
       config.processing.palette_tolerance,
-      prep.scale
+      prep.scale,
+      colorSpace
     );
 
     s2 = {
@@ -271,24 +274,43 @@ export function vectorizeWithPipeline(
     config,
     startMs
   );
+  const isCenterline = config.output.draw_style === 'centerline';
+  const centerlineResult = isCenterline
+    ? traceCenterlineStrokes(data, width, height, {
+        simplifyTolerance: Math.max(0.35, config.curve_error_tolerance * 1.25),
+        decimals: pathOpt === 'minimal' ? 3 : pathOpt === 'aggressive' ? 1 : 2,
+      })
+    : null;
+
+  const finalSvg = centerlineResult ? centerlineResult.svg : assembled.svg;
+  const finalDxf = centerlineResult ? centerlineResult.dxf : assembled.dxf;
+  const finalStats = centerlineResult
+    ? {
+        ...assembled.stats,
+        svgByteSize: new Blob([finalSvg]).size,
+        centerlineStrokeCount: centerlineResult.strokes.length,
+      }
+    : assembled.stats;
+
   report.stageDurationsMs.export = Math.max(0, Math.round(nowMs() - s5Start));
   emitProgress('export', 100, 'Selesai', false);
 
   const imageClassification = classifyRasterImage(data, width, height);
 
   return {
-    svg: assembled.svg,
-    dxf: assembled.dxf,
+    svg: finalSvg,
+    dxf: finalDxf,
     shapes: assembled.shapes,
     edges: graph.edges,
     palette: paletteOut,
-    gapFillerColors: assembled.gapFillerColors,
+    gapFillerColors: centerlineResult ? [] : assembled.gapFillerColors,
     detectedBackgroundHex: s2.detectedBackgroundHex,
     stageReport: report,
     topologyReport: assembled.topologyReport,
     symmetryReport: assembled.symmetryReport,
     imageClassification,
-    stats: assembled.stats,
+    centerlineStrokes: centerlineResult?.strokes,
+    stats: finalStats,
   };
 }
 

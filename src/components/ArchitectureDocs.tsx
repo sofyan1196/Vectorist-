@@ -214,8 +214,12 @@ export const ArchitectureDocs: React.FC = () => {
                 output.draw_style=stroke_edges
               </span>{' '}
               menggores setiap batas antarbentuk tepat satu kali untuk
-              pemotongan laser/cutting (catatan: centerline tracing tidak
-              digunakan; garis tipis direpresentasikan sebagai bentuk fill sempit).
+              pemotongan laser/cutting, sedangkan{' '}
+              <span className="font-mono text-xs text-slate-900">
+                output.draw_style=centerline
+              </span>{' '}
+              mengekstrak garis tengah tunggal (penipisan Zhang-Suen) untuk
+              tanda tangan, sketsa tinta, dan plotter pena.
             </p>
           </div>
 

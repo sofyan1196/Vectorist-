@@ -813,6 +813,62 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   />
                 </label>
 
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-slate-800">
+                    Ruang Warna Kuantisasi
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                    {(
+                      [
+                        ['redmean', 'Redmean RGB'],
+                        ['oklab', 'Oklab Perseptual'],
+                      ] as const
+                    ).map(([space, label]) => {
+                      const activeSpace = config.processing.color_space ?? 'redmean';
+                      return (
+                        <button
+                          key={space}
+                          type="button"
+                          onClick={() =>
+                            onChangeConfig({
+                              ...config,
+                              processing: {
+                                ...config.processing,
+                                color_space: space,
+                              },
+                            })
+                          }
+                          className={`py-1 px-2 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                            activeSpace === space
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <label className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer">
+                  <span>Koreksi Simetri Primitif (Snap)</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(config.processing.symmetry_snap)}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        processing: {
+                          ...config.processing,
+                          symmetry_snap: e.target.checked,
+                        },
+                      })
+                    }
+                    className="rounded accent-blue-600 w-4 h-4 cursor-pointer"
+                  />
+                </label>
+
                 <div className="pt-1 border-t border-slate-100 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-medium text-slate-800">
@@ -1048,7 +1104,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <div className="font-mono text-[11px] text-slate-700 mb-1">
                   output.draw_style
                 </div>
-                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
                   <button
                     type="button"
                     onClick={() =>
@@ -1057,7 +1113,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         output: { ...config.output, draw_style: 'fill_shapes' },
                       })
                     }
-                    className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                    className={`py-1.5 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
                       config.output.draw_style === 'fill_shapes'
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1076,13 +1132,32 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         },
                       })
                     }
-                    className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                    className={`py-1.5 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
                       config.output.draw_style === 'stroke_edges'
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     stroke_edges
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeConfig({
+                        ...config,
+                        output: {
+                          ...config.output,
+                          draw_style: 'centerline',
+                        },
+                      })
+                    }
+                    className={`py-1.5 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                      config.output.draw_style === 'centerline'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    centerline
                   </button>
                 </div>
               </div>

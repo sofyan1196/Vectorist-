@@ -1,3 +1,5 @@
+import type { CenterlineStroke } from './centerline';
+
 export type CurvePrimitiveType =
   | 'line'
   | 'cubic'
@@ -7,7 +9,8 @@ export type CurvePrimitiveType =
 
 export type CurvePreset = 'full' | 'illustrator' | 'cad';
 
-export type DrawStyle = 'fill_shapes' | 'stroke_edges';
+export type DrawStyle = 'fill_shapes' | 'stroke_edges' | 'centerline';
+export type ColorSpaceMetric = 'redmean' | 'oklab';
 export type ShapeStacking = 'cutouts' | 'stacked';
 export type DxfCompatibilityLevel = 'R12' | 'R2000' | 'R2018';
 
@@ -121,6 +124,8 @@ export interface VectorizerConfig {
     palette_tolerance: number; // ARGB Euclidean distance tolerance (0..120)
     restoration_mode: RasterRestorationMode;
     color_mode?: ColorMode;
+    color_space?: ColorSpaceMetric;
+    symmetry_snap?: boolean;
     detail_level?: DetailLevel;
     quality_preset?: QualityPreset;
     auto_remove_background?: boolean;
@@ -268,6 +273,7 @@ export interface VectorizeStats {
   symmetrySummary: string;
   processingTimeMs: number;
   svgByteSize: number;
+  centerlineStrokeCount?: number;
 }
 
 export interface VectorizeResult {
@@ -282,6 +288,7 @@ export interface VectorizeResult {
   topologyReport?: VectorGraphTopologyReport;
   symmetryReport?: SymmetryReport;
   imageClassification?: ImageClassificationReport;
+  centerlineStrokes?: CenterlineStroke[];
   stats: VectorizeStats;
 }
 

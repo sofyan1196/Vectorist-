@@ -1,3 +1,4 @@
+import type { CenterlineStroke } from '../engine/centerline';
 import { formatCoord, parseHexRgba } from '../engine/exporters/geometryMath';
 import { generateDxf } from '../engine/shapesAndExport';
 import {
@@ -48,6 +49,7 @@ export interface VectorDocument {
   layers: VectorLayer[];
   gapFillers: VectorGapFiller[];
   strokeEdges: PlanarEdge[];
+  centerlineStrokes?: CenterlineStroke[];
   decimals: number;
 }
 
@@ -240,6 +242,13 @@ export function createVectorDocumentFromResult(
             segments: e.segments.map(cloneCurveSegment),
           }))
         : [],
+    centerlineStrokes:
+      config.output.draw_style === 'centerline' && result.centerlineStrokes
+        ? result.centerlineStrokes.map((s) => ({
+            ...s,
+            points: s.points.map((p) => ({ ...p })),
+          }))
+        : undefined,
     decimals,
   };
 }
@@ -692,7 +701,24 @@ export function serializeDocumentToSvg(
     }
   }
 
-  if (doc.drawStyle === 'stroke_edges' && !selectedSet) {
+  if (doc.drawStyle === 'centerline' && doc.centerlineStrokes?.length && !selectedSet) {
+    const strokeHex = doc.centerlineStrokes[0].colorHex || '#0F172A';
+    lines.push(
+      `  <g id="centerline-strokes" fill="none" stroke="${strokeHex}" stroke-linecap="round" stroke-linejoin="round" data-mode="centerline">`
+    );
+    for (const s of doc.centerlineStrokes) {
+      if (s.points.length < 2) continue;
+      const parts = [`M ${formatCoord(s.points[0].x, decimals)} ${formatCoord(s.points[0].y, decimals)}`];
+      for (let i = 1; i < s.points.length; i++) {
+        parts.push(`L ${formatCoord(s.points[i].x, decimals)} ${formatCoord(s.points[i].y, decimals)}`);
+      }
+      if (s.isClosed) parts.push('Z');
+      lines.push(
+        `    <path d="${parts.join(' ')}" stroke-width="${formatCoord(s.strokeWidth, 2)}" data-stroke-id="${s.id}" />`
+      );
+    }
+    lines.push(`  </g>`);
+  } else if (doc.drawStyle === 'stroke_edges' && !selectedSet) {
     lines.push(
       `  <g id="planar-stroke-edges" fill="none" stroke="#0F172A" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">`
     );
@@ -749,8 +775,12 @@ export function serializeDocumentToSvg(
           continue;
         }
         if (p.kind === 'ellipse') {
+          const rotAttr =
+            Math.abs(p.rotationDeg) >= 0.25
+              ? ` transform="rotate(${formatCoord(p.rotationDeg, 2)} ${formatCoord(p.cx, decimals)} ${formatCoord(p.cy, decimals)})"`
+              : '';
           lines.push(
-            `    <ellipse cx="${formatCoord(p.cx, decimals)}" cy="${formatCoord(p.cy, decimals)}" rx="${formatCoord(p.rx, decimals)}" ry="${formatCoord(p.ry, decimals)}" ${paintAttr} data-shape="${p.kind}" />`
+            `    <ellipse cx="${formatCoord(p.cx, decimals)}" cy="${formatCoord(p.cy, decimals)}" rx="${formatCoord(p.rx, decimals)}" ry="${formatCoord(p.ry, decimals)}"${rotAttr} ${paintAttr} data-shape="${p.kind}" />`
           );
           continue;
         }
@@ -761,8 +791,12 @@ export function serializeDocumentToSvg(
             p.cornerRadius && p.cornerRadius > 0.5
               ? ` rx="${formatCoord(p.cornerRadius, decimals)}" ry="${formatCoord(p.cornerRadius, decimals)}"`
               : '';
+          const rotAttr =
+            Math.abs(p.rotationDeg) >= 0.25
+              ? ` transform="rotate(${formatCoord(p.rotationDeg, 2)} ${formatCoord(p.cx, decimals)} ${formatCoord(p.cy, decimals)})"`
+              : '';
           lines.push(
-            `    <rect x="${formatCoord(x, decimals)}" y="${formatCoord(y, decimals)}" width="${formatCoord(p.width, decimals)}" height="${formatCoord(p.height, decimals)}"${rAttr} ${paintAttr} data-shape="${p.kind}" />`
+            `    <rect x="${formatCoord(x, decimals)}" y="${formatCoord(y, decimals)}" width="${formatCoord(p.width, decimals)}" height="${formatCoord(p.height, decimals)}"${rAttr}${rotAttr} ${paintAttr} data-shape="${p.kind}" />`
           );
           continue;
         }

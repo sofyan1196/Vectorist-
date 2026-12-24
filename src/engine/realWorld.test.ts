@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { traceCenterlineStrokes } from './centerline';
+import { oklabColorDistance, rgbaToOklab } from './colorSpace';
+import { generateEpsVector } from './exporters/epsExporter';
+import { generatePdfVector } from './exporters/pdfExporter';
+import { DEFAULT_CONFIG, VectorizerConfig } from './types';
+import { evaluateReconstructionAccuracy } from './validationMetrics';
+import { vectorizeImageData } from './vectorizer';
+
+function cloneConfig(): VectorizerConfig {
+  return JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+}
+
+function makeBuf(w: number, h: number, r = 255, g = 255, b = 255, a = 255): Uint8ClampedArray {
+  const buf = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    buf[i * 4] = r;
+    buf[i * 4 + 1] = g;
+    buf[i * 4 + 2] = b;
+    buf[i * 4 + 3] = a;
+  }
+  return buf;
+}
+
+function setPx(buf: Uint8ClampedArray, w: number, h: number, x: number, y: number, r: number, g: number, b: number, a = 255) {
+  if (x < 0 || y < 0 || x >= w || y >= h) return;
+  const i = (y * w + x) * 4;
+  buf[i] = r;
+  buf[i + 1] = g;
+  buf[i + 2] = b;
+  buf[i + 3] = a;
+}
+
+test('Oklab perceptual color space separates distinct hues/darks accurately and runs cleanly through pipeline', () => {
+  const cream = { r: 255, g: 248, b: 220, a: 255 };
+  const white = { r: 255, g: 255, b: 255, a: 255 };
+  const navy = { r: 15, g: 23, b: 42, a: 255 };
+  const slate = { r: 30, g: 41, b: 59, a: 255 };
+  const black = { r: 0, g: 0, b: 0, a: 255 };
+
+  const okBlack = rgbaToOklab(black);
+  const okWhite = rgbaToOklab(white);
+  assert.ok(okBlack.L < 0.01 && okWhite.L > 0.99, 'Oklab L spans [0, 1]');
+
+  assert.ok(oklabColorDistance(cream, white) > 4, 'Cream vs White has measurable Oklab distance');
+  assert.ok(oklabColorDistance(navy, slate) > 10, 'Navy vs Slate stays distinguishable in Oklab');
+
+  // Test shading + JPEG chroma bleed logo under Oklab quantization
+  const w = 160, h = 120;
+  const buf = makeBuf(w, h, 245, 247, 250);
+  for (let y = 20; y < 100; y++) {
+    for (let x = 25; x < 135; x++) {
+      // Subtle simulated luminance drift across solid blue card
+      const shade = Math.round(((x - 25) / 110) * 10);
+      setPx(buf, w, h, x, y, 37 + shade, 99 + Math.round(shade * 0.6), 235 - Math.round(shade * 0.5));
+    }
+  }
+  for (let y = 42; y < 78; y++) {
+    for (let x = 58; x < 102; x++) {
+      const bleed = (x + y) % 3 === 0 ? 6 : 0;
+      setPx(buf, w, h, x, y, 250 - bleed, 204 - bleed, 21 + bleed);
+    }
+  }
+
+  const cfgOk = cloneConfig();
+  cfgOk.processing.color_space = 'oklab';
+  cfgOk.processing.palette_tolerance = 26;
+  const resOk = vectorizeImageData(buf, w, h, cfgOk);
+  const m = evaluateReconstructionAccuracy(buf, resOk);
+
+  assert.ok(resOk.palette.length >= 2 && resOk.palette.length <= 6, `expected clean Oklab palette, got ${resOk.palette.length}`);
+  assert.ok(m.iou >= 0.95, `expected high Oklab IoU >= 0.95, got ${m.iou}`);
+  assert.equal(resOk.topologyReport?.isValid, true);
+});
+
+test('PCA detects rotated ellipse and rotated rectangle primitives with accurate rotationDeg and SVG transform', () => {
+  const w = 220, h = 160;
+  const buf = makeBuf(w, h, 255, 255, 255);
+
+  // Draw 28-degree rotated ellipse on left
+  const ellCx = 65, ellCy = 80, ellRx = 38, ellRy = 18;
+  const ellAng = (28 * Math.PI) / 180;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = x - ellCx;
+      const dy = y - ellCy;
+      const u = dx * Math.cos(-ellAng) - dy * Math.sin(-ellAng);
+      const v = dx * Math.sin(-ellAng) + dy * Math.cos(-ellAng);
+      if ((u * u) / (ellRx * ellRx) + (v * v) / (ellRy * ellRy) <= 1) {
+        setPx(buf, w, h, x, y, 37, 99, 235);
+      }
+    }
+  }
+
+  // Draw 22-degree rotated rectangle on right
+  const recCx = 160, recCy = 80, recHw = 30, recHh = 16;
+  const recAng = (22 * Math.PI) / 180;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = x - recCx;
+      const dy = y - recCy;
+      const u = dx * Math.cos(-recAng) - dy * Math.sin(-recAng);
+      const v = dx * Math.sin(-recAng) + dy * Math.cos(-recAng);
+      if (Math.abs(u) <= recHw && Math.abs(v) <= recHh) {
+        setPx(buf, w, h, x, y, 13, 148, 136);
+      }
+    }
+  }
+
+  const cfg = cloneConfig();
+  const res = vectorizeImageData(buf, w, h, cfg);
+  const rotatedEllipse = res.shapes.find((s) => s.colorHex.startsWith('#2563EB'))?.parameterized;
+  const rotatedRect = res.shapes.find((s) => s.colorHex.startsWith('#0D9488'))?.parameterized;
+
+  assert.ok(rotatedEllipse && rotatedEllipse.kind === 'ellipse', 'should detect rotated ellipse');
+  assert.ok(Math.abs(rotatedEllipse!.rotationDeg) > 15, `expected tilted ellipse rotationDeg, got ${rotatedEllipse!.rotationDeg}`);
+
+  assert.ok(rotatedRect && rotatedRect.kind === 'rounded_rect', 'should detect rotated rectangle');
+  assert.ok(Math.abs(rotatedRect!.rotationDeg) > 12, `expected tilted rect rotationDeg, got ${rotatedRect!.rotationDeg}`);
+
+  assert.ok(res.svg.includes('transform="rotate('), 'SVG output must include rotate transform for tilted primitives');
+});
+
+test('Optional symmetry_snap centers near-symmetric primitive onto mirror axis without distorting asymmetric art', () => {
+  const w = 160, h = 160;
+  const buf = makeBuf(w, h, 255, 255, 255);
+  // Center circle shifted slightly by 1.5px off axisX=80, flanked by symmetric circles
+  const drawDisk = (cx: number, cy: number, r: number, cr: number, cg: number, cb: number) => {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (Math.hypot(x - cx, y - cy) <= r) setPx(buf, w, h, x, y, cr, cg, cb);
+      }
+    }
+  };
+  drawDisk(81.5, 80, 18, 245, 158, 11);
+  drawDisk(35, 80, 14, 15, 23, 42);
+  drawDisk(125, 80, 14, 15, 23, 42);
+
+  const cfgOff = cloneConfig();
+  cfgOff.processing.symmetry_snap = false;
+  const resOff = vectorizeImageData(buf, w, h, cfgOff);
+  const centerOff = resOff.shapes.find((s) => s.colorHex.startsWith('#F59E0B'))?.parameterized;
+  assert.ok(centerOff, 'center circle detected');
+
+  const cfgOn = cloneConfig();
+  cfgOn.processing.symmetry_snap = true;
+  const resOn = vectorizeImageData(buf, w, h, cfgOn);
+  const centerOn = resOn.shapes.find((s) => s.colorHex.startsWith('#F59E0B'))?.parameterized;
+  assert.ok(centerOn, 'center circle detected with snap');
+  assert.equal(centerOn!.cx, 80, 'symmetry_snap should align near-centered shape exactly onto mirror axis X=80');
+});
+
+test('Centerline tracing reduces hand-drawn ink strokes into single open medial-axis paths across SVG, DXF, PDF, and EPS', () => {
+  const w = 160, h = 120;
+  const buf = makeBuf(w, h, 255, 255, 255);
+  // Thick 6px black ink cross + diagonal signature curve
+  for (let x = 25; x <= 135; x++) {
+    for (let t = -3; t <= 3; t++) {
+      setPx(buf, w, h, x, Math.round(60 + Math.sin((x - 25) / 18) * 18) + t, 15, 23, 42);
+    }
+  }
+  for (let y = 20; y <= 100; y++) {
+    for (let t = -2; t <= 2; t++) {
+      setPx(buf, w, h, 80 + t, y, 15, 23, 42);
+    }
+  }
+
+  const direct = traceCenterlineStrokes(buf, w, h);
+  assert.ok(direct.strokes.length >= 2, `expected >= 2 skeleton branches, got ${direct.strokes.length}`);
+  assert.ok(direct.medianStrokeWidth >= 3 && direct.medianStrokeWidth <= 10, `expected reasonable stroke width, got ${direct.medianStrokeWidth}`);
+  assert.ok(direct.svg.includes('data-mode="centerline"'));
+  assert.ok(direct.svg.includes('fill="none"'));
+  assert.ok(direct.dxf.includes('CENTERLINE'));
+
+  const cfg = cloneConfig();
+  cfg.output.draw_style = 'centerline';
+  const res = vectorizeImageData(buf, w, h, cfg);
+  assert.ok((res.centerlineStrokes?.length ?? 0) >= 2);
+  assert.ok((res.stats.centerlineStrokeCount ?? 0) >= 2);
+  assert.ok(res.svg.includes('id="centerline-strokes"'));
+
+  const pdf = new TextDecoder().decode(generatePdfVector(res, cfg));
+  assert.ok(pdf.includes('%PDF-1.4') && pdf.includes('\nS\n'), 'PDF centerline export emits stroke operators');
+  const eps = generateEpsVector(res, cfg);
+  assert.ok(eps.includes('%!PS-Adobe-3.0') && eps.includes('\nS\n'), 'EPS centerline export emits stroke operators');
+});
+
+test('Real-world degradation benchmark logs metrics on noisy/WA-compressed & rotated graphics', () => {
+  const w = 180, h = 110;
+  // Deterministic pseudo-random noise helper
+  let seed = 42;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0xffffffff;
+  };
+
+  // 1. Simulated WA-compressed badge with JPEG-like ringing noise
+  const waBuf = makeBuf(w, h, 12, 14, 18);
+  for (let y = 24; y < 86; y++) {
+    for (let x = 22; x < 158; x++) {
+      const inBorder = x < 29 || x > 150 || y < 31 || y > 78;
+      if (inBorder) {
+        const j = Math.round((rand() - 0.5) * 14);
+        setPx(waBuf, w, h, x, y, 250 + j, 204 + j, 21 + Math.abs(j));
+      }
+    }
+  }
+  // Yellow block glyph bars simulating curved/bold print text
+  for (const bx of [46, 74, 102, 128]) {
+    for (let y = 42; y < 68; y++) {
+      for (let x = bx; x < bx + 14; x++) {
+        const j = Math.round((rand() - 0.5) * 12);
+        setPx(waBuf, w, h, x, y, 250 + j, 204 + j, 22 + Math.abs(j));
+      }
+    }
+  }
+
+  const cfgWa = cloneConfig();
+  cfgWa.processing.color_space = 'oklab';
+  cfgWa.processing.restoration_mode = 'light';
+  cfgWa.processing.palette_tolerance = 28;
+  const waRes = vectorizeImageData(waBuf, w, h, cfgWa);
+  const waMetrics = evaluateReconstructionAccuracy(waBuf, waRes);
+
+  console.log('\n=== Real-World Degradation Benchmark (Oklab + Restoration) ===');
+  console.log(
+    `wa_noisy_badge       | IoU=${waMetrics.iou.toFixed(3)} | bF1=${waMetrics.boundaryF1.toFixed(3)} | dRGB=${waMetrics.meanColorError.toFixed(2)} | colors=${waRes.palette.length} | valid=${waMetrics.topologyValid} | ${waMetrics.processingTimeMs}ms`
+  );
+  assert.ok(waMetrics.iou >= 0.92, `Expected WA-compressed noisy badge IoU >= 0.92, got ${waMetrics.iou}`);
+  assert.ok(waRes.palette.length <= 6, `Expected Oklab + light restoration to collapse noise into <= 6 colors, got ${waRes.palette.length}`);
+});

@@ -92,7 +92,7 @@ class ModelRuntime:
         ckpt_path = self._resolve_checkpoint_path()
         if ckpt_path is None:
             return
-        ckpt = torch.load(ckpt_path, map_location=self.device)
+        ckpt = torch.load(ckpt_path, map_location=self.device, weights_only=False)
         arch = str(ckpt.get("arch", "unet"))
         base_channels = int(ckpt.get("base_channels", 32))
         in_channels = int(ckpt.get("in_channels", 4))

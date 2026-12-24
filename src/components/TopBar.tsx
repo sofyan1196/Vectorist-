@@ -1,9 +1,10 @@
 import React from 'react';
-import { Clock, LogIn, LogOut, Upload } from 'lucide-react';
+import { Clock, Info, LogIn, LogOut, Upload } from 'lucide-react';
 
 interface TopBarProps {
   onTriggerUpload: () => void;
   onOpenHistory: () => void;
+  onOpenAbout: () => void;
   historyCount: number;
   userDisplayName: string | null;
   isSignedIn: boolean;
@@ -14,6 +15,7 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   onTriggerUpload,
   onOpenHistory,
+  onOpenAbout,
   historyCount,
   userDisplayName,
   isSignedIn,
@@ -22,17 +24,12 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-4">
         <a
           href="#studio"
-          className="flex flex-col leading-tight shrink-0 min-w-0"
+          className="text-sm sm:text-lg font-semibold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
         >
-          <span className="text-sm sm:text-lg font-semibold tracking-tight text-slate-900 whitespace-nowrap">
-            Naysoft Tracing Vectori
-          </span>
-          <span className="hidden sm:block text-[10px] font-medium text-slate-500 whitespace-nowrap">
-            di buat oleh Sofyan Cititex Jember
-          </span>
+          Naysoft Tracing Vectori
         </a>
 
         <nav
@@ -63,9 +60,26 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             Spesifikasi Parameter
           </a>
+          <button
+            type="button"
+            onClick={onOpenAbout}
+            className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            About
+          </button>
         </nav>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            aria-label="About"
+            title="About"
+            onClick={onOpenAbout}
+            className="lg:hidden inline-flex items-center justify-center p-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors shrink-0 cursor-pointer"
+          >
+            <Info className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+
           <button
             type="button"
             aria-label="Riwayat"

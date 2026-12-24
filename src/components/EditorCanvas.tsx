@@ -429,7 +429,30 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         />
       )}
 
-      {doc.drawStyle === 'stroke_edges' ? (
+      {doc.drawStyle === 'centerline' && doc.centerlineStrokes?.length ? (
+        <g
+          fill="none"
+          stroke={doc.centerlineStrokes[0].colorHex || '#0F172A'}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          {doc.centerlineStrokes.map((s) => {
+            if (s.points.length < 2) return null;
+            const dParts = [`M ${s.points[0].x.toFixed(2)} ${s.points[0].y.toFixed(2)}`];
+            for (let i = 1; i < s.points.length; i++) {
+              dParts.push(`L ${s.points[i].x.toFixed(2)} ${s.points[i].y.toFixed(2)}`);
+            }
+            if (s.isClosed) dParts.push('Z');
+            return (
+              <path
+                key={s.id}
+                d={dParts.join(' ')}
+                strokeWidth={s.strokeWidth}
+              />
+            );
+          })}
+        </g>
+      ) : doc.drawStyle === 'stroke_edges' ? (
         <g
           fill="none"
           stroke="#0F172A"

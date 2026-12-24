@@ -8,4 +8,5 @@ uvicorn[standard]>=0.30.0
 pydantic>=2.7.0
 onnx>=1.16.0
 onnxruntime>=1.18.0
+onnxscript>=0.2.0
 pytest>=8.2.0

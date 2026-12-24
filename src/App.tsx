@@ -6,6 +6,7 @@ import {
 } from 'firebase/auth';
 import { Upload } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AboutModal } from './components/AboutModal';
 import { ArchitectureDocs } from './components/ArchitectureDocs';
 import { EditorToolMode } from './components/EditorCanvas';
 import { HistoryDrawer } from './components/HistoryDrawer';
@@ -158,6 +159,7 @@ export default function App() {
   );
 
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [toolMode, setToolMode] = useState<EditorToolMode>('select');
   const [source, setSource] = useState<RasterSource | null>(null);
   const [resolutionMode, setResolutionMode] =
@@ -1096,6 +1098,7 @@ export default function App() {
       <TopBar
         onTriggerUpload={() => fileInputRef.current?.click()}
         onOpenHistory={() => setHistoryOpen(true)}
+        onOpenAbout={() => setIsAboutOpen(true)}
         historyCount={historyItems.length}
         userDisplayName={user?.displayName ?? user?.email ?? null}
         isSignedIn={Boolean(user)}
@@ -1115,9 +1118,8 @@ export default function App() {
                 Naysoft Tracing Vectori
               </h1>
               <p className="text-sm text-slate-600 mt-1">
-                di buat oleh Sofyan Cititex Jember · Konversi raster 32-bit ke
-                vektor SVG &amp; DXF presisi sub-piksel melalui Web Worker latar
-                belakang dan analisis struktur AI.
+                Konversi raster 32-bit ke vektor SVG &amp; DXF presisi sub-piksel
+                melalui Web Worker latar belakang dan analisis struktur AI.
               </p>
             </div>
             {result && (
@@ -1353,11 +1355,14 @@ export default function App() {
         </div>
       </main>
 
+      <AboutModal
+        isOpen={isAboutOpen}
+        onClose={() => setIsAboutOpen(false)}
+      />
+
       <footer className="border-t border-slate-200 bg-slate-50 py-6">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-          <span>
-            Naysoft Tracing Vectori · di buat oleh Sofyan Cititex Jember
-          </span>
+          <span>Naysoft Tracing Vectori</span>
           <div className="flex items-center gap-5">
             <a href="#studio" className="hover:text-slate-900">
               Studio
@@ -1368,6 +1373,13 @@ export default function App() {
             <a href="#spesifikasi" className="hover:text-slate-900">
               Spesifikasi
             </a>
+            <button
+              type="button"
+              onClick={() => setIsAboutOpen(true)}
+              className="hover:text-slate-900 cursor-pointer"
+            >
+              About
+            </button>
           </div>
         </div>
       </footer>

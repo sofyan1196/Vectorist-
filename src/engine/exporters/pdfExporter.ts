@@ -122,7 +122,27 @@ export function generatePdfVectorString(
     }
   }
 
-  if (config.output.draw_style === 'stroke_edges') {
+  if (config.output.draw_style === 'centerline' && result.centerlineStrokes?.length) {
+    for (const stroke of result.centerlineStrokes) {
+      if (stroke.points.length < 2) continue;
+      const rgba = parseHexRgba(stroke.colorHex);
+      streamCmds.push('q');
+      streamCmds.push(
+        `${formatCoord(rgba.r / 255, 4)} ${formatCoord(rgba.g / 255, 4)} ${formatCoord(rgba.b / 255, 4)} RG ${formatCoord(stroke.strokeWidth, 2)} w 1 J 1 j`
+      );
+      streamCmds.push(
+        `${formatCoord(stroke.points[0].x, 2)} ${formatCoord(height - stroke.points[0].y, 2)} m`
+      );
+      for (let i = 1; i < stroke.points.length; i++) {
+        streamCmds.push(
+          `${formatCoord(stroke.points[i].x, 2)} ${formatCoord(height - stroke.points[i].y, 2)} l`
+        );
+      }
+      if (stroke.isClosed) streamCmds.push('h');
+      streamCmds.push('S');
+      streamCmds.push('Q');
+    }
+  } else if (config.output.draw_style === 'stroke_edges') {
     streamCmds.push('q');
     streamCmds.push('0.0588 0.0902 0.1647 RG 1.25 w 1 J 1 j');
     for (const edge of result.edges) {

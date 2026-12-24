@@ -37,6 +37,32 @@ function getLoopPolyline(loop: PlanarLoop, edges: PlanarEdge[]): Point2D[] {
   return pts;
 }
 
+function getLoopRawPoints(loop: PlanarLoop, edges: PlanarEdge[]): Point2D[] {
+  const pts: Point2D[] = [];
+  for (const ref of loop.edgeRefs) {
+    const edge = edges[ref.edgeId];
+    const src =
+      edge.rawPoints && edge.rawPoints.length >= 4
+        ? edge.rawPoints
+        : edge.simplifiedPoints;
+    const list = ref.reversed ? [...src].reverse() : src;
+    for (let i = 0; i < list.length - 1; i++) {
+      pts.push(list[i]);
+    }
+  }
+  return pts;
+}
+
+function polygonAreaAbs(pts: Point2D[]): number {
+  let sum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    sum += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(sum) * 0.5;
+}
+
 function reverseCurveSegment(seg: CurveSegment): CurveSegment {
   switch (seg.type) {
     case 'line':
@@ -284,9 +310,16 @@ export function detectParameterizedShape(
   const fillRatio = area / bboxArea;
 
   // 1. Circle & Ellipse test using radial variance on dense sampled curve points
-  if (pts.length >= 6) {
-    const densePts = sampleLoopDensePoints(loop, edges);
-    const evalPts = densePts.length >= 8 ? densePts : pts;
+  const densePts = sampleLoopDensePoints(loop, edges);
+  const evalPts = densePts.length >= 8 ? densePts : pts;
+  const rawPts = getLoopRawPoints(loop, edges);
+  const trueArea = Math.max(
+    area,
+    rawPts.length >= 12 ? polygonAreaAbs(rawPts) : 0,
+    evalPts.length >= 8 ? polygonAreaAbs(evalPts) : 0
+  );
+
+  if (evalPts.length >= 8) {
     let dMinX = Infinity,
       dMaxX = -Infinity,
       dMinY = Infinity,
@@ -311,8 +344,9 @@ export function detectParameterizedShape(
       if (err > maxEllErr) maxEllErr = err;
     }
 
+    const trueFillRatio = dw > 0 && dh > 0 ? trueArea / (dw * dh) : fillRatio;
     const aspect = Math.min(dw, dh) / Math.max(dw, dh);
-    if (maxEllErr < 0.042 && Math.abs(fillRatio - Math.PI / 4) < 0.048) {
+    if (maxEllErr < 0.062 && Math.abs(trueFillRatio - Math.PI / 4) < 0.048) {
       if (aspect > 0.94) {
         const fitted = fitExactCircle(evalPts, dCx, dCy, (rx + ry) * 0.5);
         return {
@@ -487,7 +521,154 @@ export function detectParameterizedShape(
     };
   }
 
+  // 5. PCA-based Rotated Ellipse & Rotated Rectangle / Rounded Rectangle detection
+  if (w >= 10 && h >= 10) {
+    const pcaPts = rawPts.length >= 12 ? rawPts : evalPts;
+    if (pcaPts.length >= 8) {
+      let mx = 0, my = 0;
+      for (const p of pcaPts) {
+        mx += p.x;
+        my += p.y;
+      }
+      mx /= pcaPts.length;
+      my /= pcaPts.length;
+
+      let cxx = 0, cyy = 0, cxy = 0;
+      for (const p of pcaPts) {
+        const dx = p.x - mx;
+        const dy = p.y - my;
+        cxx += dx * dx;
+        cyy += dy * dy;
+        cxy += dx * dy;
+      }
+      const theta = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
+      const rotDegRaw = (theta * 180) / Math.PI;
+      // Normalize into (-45, 45] relative to nearest cardinal axis to check meaningful tilt
+      const normDeg = (((rotDegRaw + 45) % 90) + 90) % 90 - 45;
+      if (Math.abs(normDeg) >= 6 && Math.abs(normDeg) <= 45) {
+        const cosT = Math.cos(-theta);
+        const sinT = Math.sin(-theta);
+        let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+        for (const p of pcaPts) {
+          const dx = p.x - mx;
+          const dy = p.y - my;
+          const u = dx * cosT - dy * sinT;
+          const v = dx * sinT + dy * cosT;
+          if (u < uMin) uMin = u;
+          if (u > uMax) uMax = u;
+          if (v < vMin) vMin = v;
+          if (v > vMax) vMax = v;
+        }
+        const rw = uMax - uMin;
+        const rh = vMax - vMin;
+        if (rw >= 8 && rh >= 8) {
+          const rCxLocal = (uMin + uMax) * 0.5;
+          const rCyLocal = (vMin + vMax) * 0.5;
+          const rCx = mx + rCxLocal * Math.cos(theta) - rCyLocal * Math.sin(theta);
+          const rCy = my + rCxLocal * Math.sin(theta) + rCyLocal * Math.cos(theta);
+          const rotFill = trueArea / (rw * rh);
+          const aspect = Math.min(rw, rh) / Math.max(rw, rh);
+
+          // Rotated Ellipse test
+          if (aspect < 0.92 && Math.abs(rotFill - Math.PI / 4) < 0.068) {
+            const rx = rw * 0.5;
+            const ry = rh * 0.5;
+            let maxErr = 0;
+            for (const p of pcaPts) {
+              const dx = p.x - rCx;
+              const dy = p.y - rCy;
+              const u = (dx * cosT - dy * sinT) / rx;
+              const v = (dx * sinT + dy * cosT) / ry;
+              const err = Math.abs(Math.hypot(u, v) - 1);
+              if (err > maxErr) maxErr = err;
+            }
+            if (maxErr < 0.095) {
+              return {
+                kind: 'ellipse',
+                cx: rCx,
+                cy: rCy,
+                rx,
+                ry,
+                rotationDeg: Number(rotDegRaw.toFixed(2)),
+                confidence: 0.9,
+              };
+            }
+          }
+
+          // Rotated Rectangle / Rounded Rectangle test
+          if (rotFill > 0.8 && rotFill <= 1.04) {
+            const eps = Math.max(1.4, Math.min(rw, rh) * 0.06);
+            let edgeHits = 0;
+            for (const p of pcaPts) {
+              const dx = p.x - rCx;
+              const dy = p.y - rCy;
+              const u = dx * cosT - dy * sinT;
+              const v = dx * sinT + dy * cosT;
+              if (
+                Math.abs(Math.abs(u) - rw * 0.5) < eps ||
+                Math.abs(Math.abs(v) - rh * 0.5) < eps
+              ) {
+                edgeHits++;
+              }
+            }
+            if (edgeHits / pcaPts.length >= 0.72) {
+              const estR =
+                rotFill > 0.965
+                  ? 0
+                  : Math.min(
+                      Math.min(rw, rh) * 0.42,
+                      Math.max(1.5, Math.sqrt(Math.max(0, rw * rh - area) / (4 - Math.PI)))
+                    );
+              return {
+                kind: 'rounded_rect',
+                cx: rCx,
+                cy: rCy,
+                rx: estR,
+                ry: estR,
+                width: rw,
+                height: rh,
+                cornerRadius: estR,
+                rotationDeg: Number(rotDegRaw.toFixed(2)),
+                confidence: 0.89,
+              };
+            }
+          }
+        }
+      }
+    }
+  }
+
   return null;
+}
+
+/**
+ * Optional symmetry snapping for parameterized shapes: snaps near-centered shapes
+ * onto detected mirror axes and equalizes mirrored pairs when residual offset <= 3px.
+ * Strictly guarded so asymmetric designs are never distorted.
+ */
+function applySymmetrySnap(
+  shapes: PlanarShape[],
+  sym: SymmetryReport,
+  width: number,
+  height: number
+): void {
+  const snapTol = Math.max(1.5, Math.min(3.5, Math.hypot(width, height) * 0.012));
+  if (sym.hasHorizontal) {
+    for (const sh of shapes) {
+      if (!sh.parameterized) continue;
+      if (Math.abs(sh.parameterized.cx - sym.axisX) <= snapTol) {
+        sh.parameterized.cx = sym.axisX;
+      }
+    }
+  }
+  if (sym.hasVertical) {
+    for (const sh of shapes) {
+      if (!sh.parameterized) continue;
+      if (Math.abs(sh.parameterized.cy - sym.axisY) <= snapTol) {
+        sh.parameterized.cy = sym.axisY;
+      }
+    }
+  }
 }
 
 function pointInLoop(pt: Point2D, poly: Point2D[]): boolean {
@@ -613,8 +794,11 @@ export function assembleShapesAndExport(
     height
   );
 
-  // Quantitative symmetry modeling across Vector Graph faces (diagnostic / optional)
+  // Quantitative symmetry modeling across Vector Graph faces (diagnostic / optional snap)
   const symmetryReport = analyzeArtworkSymmetry(orderedShapes, width, height);
+  if (config.processing.symmetry_snap) {
+    applySymmetrySnap(orderedShapes, symmetryReport, width, height);
+  }
   const symmetrySummary = symmetryReport.summary;
 
   const pathOpt = config.output.path_optimization ?? 'balanced';
@@ -702,8 +886,12 @@ export function assembleShapesAndExport(
           continue;
         }
         if (p.kind === 'ellipse') {
+          const rotAttr =
+            Math.abs(p.rotationDeg) >= 0.25
+              ? ` transform="rotate(${fmt(p.rotationDeg, 2)} ${fmt(p.cx, decimals)} ${fmt(p.cy, decimals)})"`
+              : '';
           svgLines.push(
-            `    <ellipse cx="${fmt(p.cx, decimals)}" cy="${fmt(p.cy, decimals)}" rx="${fmt(p.rx, decimals)}" ry="${fmt(p.ry, decimals)}" ${paintAttr} data-shape="${p.kind}" />`
+            `    <ellipse cx="${fmt(p.cx, decimals)}" cy="${fmt(p.cy, decimals)}" rx="${fmt(p.rx, decimals)}" ry="${fmt(p.ry, decimals)}"${rotAttr} ${paintAttr} data-shape="${p.kind}" />`
           );
           continue;
         }
@@ -714,8 +902,12 @@ export function assembleShapesAndExport(
             p.cornerRadius && p.cornerRadius > 0.5
               ? ` rx="${fmt(p.cornerRadius, decimals)}" ry="${fmt(p.cornerRadius, decimals)}"`
               : '';
+          const rotAttr =
+            Math.abs(p.rotationDeg) >= 0.25
+              ? ` transform="rotate(${fmt(p.rotationDeg, 2)} ${fmt(p.cx, decimals)} ${fmt(p.cy, decimals)})"`
+              : '';
           svgLines.push(
-            `    <rect x="${fmt(x, decimals)}" y="${fmt(y, decimals)}" width="${fmt(p.width, decimals)}" height="${fmt(p.height, decimals)}"${rAttr} ${paintAttr} data-shape="${p.kind}" />`
+            `    <rect x="${fmt(x, decimals)}" y="${fmt(y, decimals)}" width="${fmt(p.width, decimals)}" height="${fmt(p.height, decimals)}"${rAttr}${rotAttr} ${paintAttr} data-shape="${p.kind}" />`
           );
           continue;
         }

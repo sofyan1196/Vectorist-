@@ -2,6 +2,7 @@ import {
   ColorMode,
   CurvePrimitiveType,
   DEFAULT_CONFIG,
+  DrawStyle,
   DxfCompatibilityLevel,
   PathOptimizationLevel,
   RasterRestorationMode,
@@ -22,7 +23,7 @@ export interface ConversionConfigSnapshot {
   corner_threshold_deg: number;
   path_optimization: PathOptimizationLevel;
   shape_stacking: 'cutouts' | 'stacked';
-  draw_style: 'fill_shapes' | 'stroke_edges';
+  draw_style: DrawStyle;
   flatten_parameterized: boolean;
   auto_remove_background: boolean;
   subpixel_precision: boolean;
