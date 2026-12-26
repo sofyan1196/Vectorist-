@@ -72,3 +72,35 @@ export async function fetchMlServiceStatus(): Promise<MlServiceStatus> {
     );
   }
 }
+
+export async function runMlSegmentAnalysis(
+  imageBase64: string
+): Promise<MlInferenceGuidance> {
+  try {
+    const res = await fetch('/api/ml/segment', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ imageBase64 }),
+    });
+    const raw = (await res.json()) as MlInferenceGuidance & { error?: string };
+    if (!res.ok) {
+      return {
+        active: false,
+        fallbackEngine: 'typescript_planar_worker',
+        reason: raw.error ?? `HTTP ${res.status}`,
+      };
+    }
+    return raw;
+  } catch {
+    return {
+      active: false,
+      fallbackEngine: 'typescript_planar_worker',
+      reason: 'Gagal menghubungi endpoint /api/ml/segment.',
+    };
+  }
+}
+

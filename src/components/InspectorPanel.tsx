@@ -41,6 +41,10 @@ import {
   VectorizerConfig,
   VectorizeResult,
 } from '../engine/types';
+import {
+  MlInferenceGuidance,
+  MlServiceStatus,
+} from '../services/mlInferenceClient';
 import { EditorToolMode } from './EditorCanvas';
 import { LayerPanel } from './LayerPanel';
 
@@ -70,6 +74,11 @@ interface InspectorPanelProps {
   onRunAIAnalysis: () => void;
   onApplyAIRecommendation: (rec: AIAnalysisResult, alsoRemoveBg?: boolean) => void;
   onRemoveRecommendedBg: (hex: string) => void;
+  mlStatus: MlServiceStatus | null;
+  mlGuidance: MlInferenceGuidance | null;
+  mlLoading: boolean;
+  onRunMlInference: () => void;
+  onApplyMlRestoration: (mode: RasterRestorationMode) => void;
   onSaveToHistory: () => void;
   savingHistory: boolean;
   historySavedFeedback: string | null;
@@ -104,6 +113,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onRunAIAnalysis,
   onApplyAIRecommendation,
   onRemoveRecommendedBg,
+  mlStatus,
+  mlGuidance,
+  mlLoading,
+  onRunMlInference,
+  onApplyMlRestoration,
   onSaveToHistory,
   savingHistory,
   historySavedFeedback,
@@ -1314,6 +1328,89 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 ? 'Menganalisis Struktur Gambar...'
                 : 'Analisis Struktur dengan AI'}
             </button>
+
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-semibold text-slate-900">
+                  Model PyTorch (ZeroGPU)
+                </div>
+                <span
+                  className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                    mlStatus?.available && mlStatus?.checkpointLoaded
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : 'bg-slate-100 text-slate-600 border border-slate-200'
+                  }`}
+                >
+                  {mlStatus?.available && mlStatus?.checkpointLoaded
+                    ? `v${mlStatus.version ?? '0.1.0'} · ${mlStatus.device ?? 'cpu'}`
+                    : mlStatus?.configured
+                    ? 'Offline / tidur'
+                    : 'Lokal TS'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                {mlStatus?.message ??
+                  'Memeriksa status layanan ML_INFERENCE_URL...'}
+              </p>
+              <button
+                type="button"
+                disabled={mlLoading || !result || !mlStatus?.configured}
+                onClick={onRunMlInference}
+                className="w-full py-2 px-3 bg-white hover:bg-slate-100 disabled:bg-slate-100 disabled:text-slate-400 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                {mlLoading
+                  ? 'Meminta Analisis PyTorch...'
+                  : 'Analisis dengan Model PyTorch'}
+              </button>
+              {mlGuidance && !mlLoading && (
+                <div className="pt-2 border-t border-slate-200 space-y-1.5 text-[11px]">
+                  {mlGuidance.active ? (
+                    <>
+                      <div className="text-slate-700">
+                        Objek{' '}
+                        <span className="font-mono font-semibold">
+                          {((mlGuidance.foregroundRatio ?? 0) * 100).toFixed(1)}%
+                        </span>{' '}
+                        · Tepi{' '}
+                        <span className="font-mono font-semibold">
+                          {((mlGuidance.edgeDensity ?? 0) * 100).toFixed(1)}%
+                        </span>{' '}
+                        · Sudut{' '}
+                        <span className="font-mono font-semibold">
+                          {mlGuidance.cornerCountEstimate ?? 0}
+                        </span>
+                      </div>
+                      <div className="text-slate-700">
+                        Bentuk: <span className="font-semibold">{mlGuidance.primitiveHint ?? '-'}</span> · Saran restorasi:{' '}
+                        <span className="font-mono font-semibold">
+                          {mlGuidance.recommendedRestoration ?? 'off'}
+                        </span>
+                      </div>
+                      {mlGuidance.recommendedRestoration && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onApplyMlRestoration(
+                              mlGuidance.recommendedRestoration!
+                            )
+                          }
+                          className="w-full mt-1 py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-md transition-colors cursor-pointer"
+                        >
+                          Terapkan Saran Restorasi ({mlGuidance.recommendedRestoration})
+                        </button>
+                      )}
+                      <p className="text-[10px] text-slate-500 leading-relaxed pt-1">
+                        Catatan: model v{mlGuidance.modelVersion ?? '0.1.0'} memberi saran restorasi &amp; segmentasi awal (bukan menggambar kurva SVG secara langsung).
+                      </p>
+                    </>
+                  ) : (
+                    <div className="text-rose-700">
+                      {mlGuidance.reason ?? 'Inferensi PyTorch tidak tersedia.'}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             {aiLoading && (
               <div className="space-y-2.5 animate-pulse">

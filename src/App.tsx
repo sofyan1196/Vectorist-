@@ -64,6 +64,12 @@ import {
   saveConversionHistory,
   SavedConversionRecord,
 } from './services/historyService';
+import {
+  fetchMlServiceStatus,
+  MlInferenceGuidance,
+  MlServiceStatus,
+  runMlSegmentAnalysis,
+} from './services/mlInferenceClient';
 import { VectorJobClient } from './services/vectorJobClient';
 
 interface EditorSnapshot {
@@ -172,6 +178,9 @@ export default function App() {
   const [aiAnalysis, setAiAnalysis] = useState<AIAnalysisResult | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [mlStatus, setMlStatus] = useState<MlServiceStatus | null>(null);
+  const [mlGuidance, setMlGuidance] = useState<MlInferenceGuidance | null>(null);
+  const [mlLoading, setMlLoading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [degradedReport, setDegradedReport] =
     useState<RasterDegradationReport | null>(null);
@@ -196,6 +205,17 @@ export default function App() {
     return () => {
       client.dispose();
       jobClientRef.current = null;
+    };
+  }, []);
+
+  // Check optional external PyTorch ML_INFERENCE_URL status once on mount
+  useEffect(() => {
+    let cancelled = false;
+    fetchMlServiceStatus().then((status) => {
+      if (!cancelled) setMlStatus(status);
+    });
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -444,23 +464,24 @@ export default function App() {
             ...config,
             curve_error_tolerance: autoRestore
               ? recMode === 'strong'
-                ? 0.7
-                : 0.55
+                ? 0.6
+                : 0.5
               : DEFAULT_CONFIG.curve_error_tolerance,
             processing: {
               ...DEFAULT_CONFIG.processing,
+              color_space: 'oklab',
               palette: [],
               restoration_mode: autoRestore ? recMode : 'off',
               palette_tolerance: autoRestore
                 ? recMode === 'strong'
-                  ? 32
-                  : 28
+                  ? 30
+                  : 26
                 : DEFAULT_CONFIG.processing.palette_tolerance,
               shapes: {
                 min_area_px: autoRestore
                   ? recMode === 'strong'
-                    ? 1.5
-                    : 0.75
+                    ? 5
+                    : 2.5
                   : DEFAULT_CONFIG.processing.shapes.min_area_px,
               },
             },
@@ -516,6 +537,29 @@ export default function App() {
       processing: {
         ...prev.processing,
         palette: prev.processing.palette.filter((r) => r.id !== id),
+      },
+    }));
+  };
+
+  const handleRunMlInference = async () => {
+    if (!source?.aiThumbnailDataUrl) return;
+    setMlLoading(true);
+    try {
+      const guidance = await runMlSegmentAnalysis(source.aiThumbnailDataUrl);
+      setMlGuidance(guidance);
+    } finally {
+      setMlLoading(false);
+    }
+  };
+
+  const handleApplyMlRestoration = (
+    mode: VectorizerConfig['processing']['restoration_mode']
+  ) => {
+    setConfig((prev) => ({
+      ...prev,
+      processing: {
+        ...prev.processing,
+        restoration_mode: mode,
       },
     }));
   };
@@ -1323,6 +1367,11 @@ export default function App() {
               onRunAIAnalysis={handleRunAIAnalysis}
               onApplyAIRecommendation={handleApplyAIRecommendation}
               onRemoveRecommendedBg={handleRemoveRecommendedBg}
+              mlStatus={mlStatus}
+              mlGuidance={mlGuidance}
+              mlLoading={mlLoading}
+              onRunMlInference={handleRunMlInference}
+              onApplyMlRestoration={handleApplyMlRestoration}
               onSaveToHistory={() => void handleSaveToHistory()}
               savingHistory={historySaving}
               historySavedFeedback={historySavedFeedback}

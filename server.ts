@@ -60,7 +60,7 @@ async function startServer() {
       const target = new URL('/health', baseUrl);
       const upstream = await fetch(target.toString(), {
         method: 'GET',
-        signal: AbortSignal.timeout(2500),
+        signal: AbortSignal.timeout(8000),
         headers: { Accept: 'application/json' },
       });
       if (!upstream.ok) {
@@ -127,7 +127,7 @@ async function startServer() {
       const target = new URL('/v1/infer/restore-segment', baseUrl);
       const upstream = await fetch(target.toString(), {
         method: 'POST',
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(25000),
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
