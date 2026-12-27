@@ -709,10 +709,11 @@ export function fitPlanarCurves(
     const edge = edges[idx];
     const subpixelPts = edgeSubpixelPts[idx];
 
-    const corners = detectCorners(
+    const corners = addStraightRunCorners(
+      topology.edgeAaRings[idx],
       subpixelPts,
+      detectCorners(subpixelPts, edge.isClosedLoop, options.cornerThresholdDeg, sampleScale),
       edge.isClosedLoop,
-      options.cornerThresholdDeg,
       sampleScale
     );
 
@@ -1641,6 +1642,61 @@ function taubinSmoothRing(
     return [...current, { ...current[0] }];
   }
   return current;
+}
+
+/**
+ * Sudut di antara dua ruas lurus pendek (ujung palang huruf, serif) yang lolos dari detectCorners.
+ * Lengkungan tidak ikut terpilih karena ruasnya tidak lurus.
+ */
+function addStraightRunCorners(
+  raw: Point2D[],
+  pts: Point2D[],
+  corners: number[],
+  isClosed: boolean,
+  sampleScale = 1
+): number[] {
+  const n = raw.length;
+  const len = isClosed ? n - 1 : n;
+  const sc = Math.max(1, sampleScale);
+  const K = 3 * Math.round(sc);
+  if (len < 2 * K + 2) return corners;
+  const at = (i: number) => ((i % len) + len) % len;
+  const run = (i: number, dir: 1 | -1): Point2D | null => {
+    const a = raw[i];
+    const b = raw[at(i + dir * K)];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const d = Math.hypot(dx, dy);
+    if (d < K * 0.7) return null;
+    for (let s = 1; s < K; s++) {
+      const p = raw[at(i + dir * s)];
+      if (Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / d > 0.12 * sc) return null;
+    }
+    return { x: dx / d, y: dy / d };
+  };
+  const found: number[] = [];
+  for (let i = isClosed ? 0 : K; i < (isClosed ? len : len - K); i++) {
+    const back = run(i, -1);
+    const fwd = run(i, 1);
+    // cos sudut belok; di bawah 0.57 berarti belok lebih dari 55 derajat
+    if (back && fwd && -(back.x * fwd.x + back.y * fwd.y) < 0.57) found.push(i);
+  }
+  if (!found.length) return corners;
+
+  const near = (a: number, b: number) =>
+    (isClosed ? Math.min(Math.abs(a - b), len - Math.abs(a - b)) : Math.abs(a - b)) <= 2;
+  const kept = corners.filter(
+    (c) => (!isClosed && (c === 0 || c === n - 1)) || !found.some((f) => near(c, f))
+  );
+  for (const i of found) {
+    for (let s = -K; s <= K; s++) {
+      const j = at(i + s);
+      if (!isClosed && (j === 0 || j === n - 1)) continue;
+      pts[j] = { ...raw[j] };
+    }
+  }
+  if (isClosed) pts[n - 1] = { ...pts[0] };
+  return [...new Set([...kept, ...found])].sort((a, b) => a - b);
 }
 
 function detectCorners(
