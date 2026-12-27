@@ -864,7 +864,7 @@ export function segmentImageColors(
 
         // Fitur tipis (hanya satu warna inti di sekitarnya): piksel tepinya adalah campuran
         // warna garis + latar. Jarak RGB terdekat bisa salah (abu-abu dikira merah).
-        if (localCoreLabels.length === 1 && dSelf > 40) {
+        if (localCoreLabels.length === 1 && dSelf > 18) {
           const bg = localCoreLabels[0];
           const cb = finalCentroids[bg];
           let best = -1;
@@ -883,7 +883,7 @@ export function segmentImageColors(
               const eSq = ex * ex + ey * ey + ez * ez;
               if (k === c || k === bg || eSq <= lenSq) return false;
               const u = (vx * ex + vy * ey + vz * ez) / eSq;
-              return u > 0 && Math.hypot(vx - u * ex, vy - u * ey, vz - u * ez) < 30;
+              return u > 0 && u < 1 && Math.hypot(vx - u * ex, vy - u * ey, vz - u * ez) < 12;
             });
             if (isMix) continue;
             const t = Math.max(0, Math.min(1, ((r - cb.r) * vx + (g - cb.g) * vy + (b - cb.b) * vz) / lenSq));
@@ -894,7 +894,7 @@ export function segmentImageColors(
               bestT = t;
             }
           }
-          if (best >= 0) {
+          if (best >= 0 && (best === currL || bestD + 8 < dSelf)) {
             updatedLabels[i] = bestT >= 0.35 ? best : bg;
             continue;
           }
@@ -1123,6 +1123,7 @@ export function segmentImageColors(
 
     const rDeep = 2 * scaleStep;
     const isDeep5x5Core = new Uint8Array(totalPixels);
+    const colorDeepCoreCount = new Int32Array(finalHexes.length);
     for (let y = rDeep; y < height - rDeep; y++) {
       for (let x = rDeep; x < width - rDeep; x++) {
         const i = y * width + x;
@@ -1149,11 +1150,13 @@ export function segmentImageColors(
             labelMap[(y + diagD) * width + (x + diagD)] === lid
           ) {
             isDeep5x5Core[i] = 1;
+            colorDeepCoreCount[lid]++;
           }
         }
       }
     }
 
+    const initialCounts = new Int32Array(counts);
     const haloCompVisited = new Uint8Array(totalPixels);
     const haloQueue = new Int32Array(totalPixels);
     for (let pass = 0; pass < 2; pass++) {
@@ -1164,6 +1167,7 @@ export function segmentImageColors(
         const currL = labelMap[i];
         if (currL < 0 || haloCompVisited[i] || lockedLabelSet.has(currL)) continue;
         if (counts[currL] > nonEmptyPixels * 0.08) continue;
+        if (colorDeepCoreCount[currL] > initialCounts[currL] * 0.2) continue;
 
         let head = 0;
         let tail = 0;

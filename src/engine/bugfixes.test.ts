@@ -259,3 +259,146 @@ test('computeRasterSignature detects a 10x10 px difference in a 4000x4000 image'
   const sigB = computeRasterSignature(imgA, width, height);
   assert.notEqual(sigB, sigA);
 });
+
+import { hexToRgba, segmentImageColors } from './quantize';
+
+function drawAntiAliasedStroke(
+  data: Uint8ClampedArray,
+  w: number,
+  h: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  widthPx: number,
+  rgb: [number, number, number]
+) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const lenSq = dx * dx + dy * dy;
+  const half = widthPx / 2;
+  const minX = Math.max(0, Math.floor(Math.min(x0, x1) - half - 2));
+  const maxX = Math.min(w - 1, Math.ceil(Math.max(x0, x1) + half + 2));
+  const minY = Math.max(0, Math.floor(Math.min(y0, y1) - half - 2));
+  const maxY = Math.min(h - 1, Math.ceil(Math.max(y0, y1) + half + 2));
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const px = x + 0.5;
+      const py = y + 0.5;
+      const t = lenSq > 0 ? Math.max(0, Math.min(1, ((px - x0) * dx + (py - y0) * dy) / lenSq)) : 0;
+      const dist = Math.hypot(px - (x0 + t * dx), py - (y0 + t * dy));
+      // Smooth 1px anti-aliased edge coverage
+      const cov = Math.max(0, Math.min(1, half + 0.5 - dist));
+      if (cov <= 0) continue;
+      const o = (y * w + x) * 4;
+      data[o] = Math.round(rgb[0] * cov + data[o] * (1 - cov));
+      data[o + 1] = Math.round(rgb[1] * cov + data[o + 1] * (1 - cov));
+      data[o + 2] = Math.round(rgb[2] * cov + data[o + 2] * (1 - cov));
+      data[o + 3] = 255;
+    }
+  }
+}
+
+test('quantize oklab keeps thin anti-aliased #143C2D strokes uniformly green near a #1E1E1E line', () => {
+  const w = 240;
+  const h = 160;
+  const data = new Uint8ClampedArray(w * h * 4);
+  data.fill(255);
+
+  const green: [number, number, number] = [0x14, 0x3c, 0x2d]; // #143C2D
+  const dark: [number, number, number] = [0x1e, 0x1e, 0x1e]; // #1E1E1E
+
+  // Solid anchors so both #143C2D and #1E1E1E exist as core colors in the palette
+  // (mirrors "KOPI" + dark lines in the reported image)
+  for (let y = 16; y < 56; y++) {
+    for (let x = 20; x < 90; x++) {
+      const o = (y * w + x) * 4;
+      data[o] = green[0];
+      data[o + 1] = green[1];
+      data[o + 2] = green[2];
+      data[o + 3] = 255;
+    }
+  }
+  for (let y = 122; y < 140; y++) {
+    for (let x = 20; x < 210; x++) {
+      const o = (y * w + x) * 4;
+      data[o] = dark[0];
+      data[o + 1] = dark[1];
+      data[o + 2] = dark[2];
+      data[o + 3] = 255;
+    }
+  }
+
+  // Thin 1.5 - 3 px anti-aliased #143C2D letter-like strokes on white background
+  const strokeY0 = 72;
+  const strokeY1 = 96;
+  drawAntiAliasedStroke(data, w, h, 26, strokeY0, 26, strokeY1, 1.5, green);
+  drawAntiAliasedStroke(data, w, h, 46, strokeY0, 46, strokeY1, 2.0, green);
+  drawAntiAliasedStroke(data, w, h, 66, strokeY0, 74, strokeY1, 1.8, green);
+  drawAntiAliasedStroke(data, w, h, 96, strokeY0, 96, strokeY1, 3.0, green);
+  drawAntiAliasedStroke(data, w, h, 118, strokeY0, 146, strokeY0, 1.8, green);
+  drawAntiAliasedStroke(data, w, h, 118, strokeY1, 146, strokeY1, 1.8, green);
+
+  // Thin anti-aliased #1E1E1E line close to the green strokes
+  drawAntiAliasedStroke(data, w, h, 20, 110, 210, 114, 1.8, dark);
+
+  const res = segmentImageColors(data, w, h, 0, [], 22, 1, 'oklab');
+  const palRgb = res.palette.map((p) => ({ hex: p.hex, ...hexToRgba(p.hex) }));
+
+  const greenIdx = palRgb.findIndex(
+    (c) => Math.hypot(c.r - green[0], c.g - green[1], c.b - green[2]) <= 12
+  );
+  const darkIdx = palRgb.findIndex(
+    (c) => Math.hypot(c.r - dark[0], c.g - dark[1], c.b - dark[2]) <= 12
+  );
+  const whiteIdx = palRgb.findIndex((c) => c.r > 240 && c.g > 240 && c.b > 240);
+
+  assert.ok(greenIdx >= 0, `Expected #143C2D in palette, got ${res.palette.map((p) => p.hex).join(', ')}`);
+  assert.ok(darkIdx >= 0, `Expected #1E1E1E in palette, got ${res.palette.map((p) => p.hex).join(', ')}`);
+  assert.ok(whiteIdx >= 0, `Expected white background in palette`);
+
+  // Check every non-white pixel in the thin green strokes region uses the single green color
+  const greenStrokeLabels = new Map<string, number>();
+  for (let y = strokeY0 - 2; y <= strokeY1 + 2; y++) {
+    for (let x = 20; x <= 152; x++) {
+      const lid = res.labelMap[y * w + x];
+      if (lid >= 0 && lid !== whiteIdx) {
+        const hex = res.palette[lid].hex;
+        greenStrokeLabels.set(hex, (greenStrokeLabels.get(hex) ?? 0) + 1);
+      }
+    }
+  }
+  assert.equal(
+    greenStrokeLabels.size,
+    1,
+    `Expected all thin green strokes to share 1 green color, got ${JSON.stringify(Object.fromEntries(greenStrokeLabels))}`
+  );
+  assert.equal(
+    [...greenStrokeLabels.keys()][0],
+    res.palette[greenIdx].hex,
+    `Expected thin green strokes to be ${res.palette[greenIdx].hex}, got ${JSON.stringify(Object.fromEntries(greenStrokeLabels))}`
+  );
+
+  // Check the nearby thin #1E1E1E line stays dark
+  const darkLineLabels = new Map<string, number>();
+  for (let y = 106; y <= 118; y++) {
+    for (let x = 20; x <= 210; x++) {
+      const lid = res.labelMap[y * w + x];
+      if (lid >= 0 && lid !== whiteIdx) {
+        const hex = res.palette[lid].hex;
+        darkLineLabels.set(hex, (darkLineLabels.get(hex) ?? 0) + 1);
+      }
+    }
+  }
+  assert.equal(
+    darkLineLabels.size,
+    1,
+    `Expected thin dark line to stay uniformly dark, got ${JSON.stringify(Object.fromEntries(darkLineLabels))}`
+  );
+  assert.equal(
+    [...darkLineLabels.keys()][0],
+    res.palette[darkIdx].hex,
+    `Expected thin dark line to be ${res.palette[darkIdx].hex}, got ${JSON.stringify(Object.fromEntries(darkLineLabels))}`
+  );
+});
