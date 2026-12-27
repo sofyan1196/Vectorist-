@@ -10,7 +10,7 @@ import { AboutModal } from './components/AboutModal';
 import { ArchitectureDocs } from './components/ArchitectureDocs';
 import { EditorToolMode } from './components/EditorCanvas';
 import { HistoryDrawer } from './components/HistoryDrawer';
-import { InspectorPanel } from './components/InspectorPanel';
+import { InspectorPanel, InspectorTab } from './components/InspectorPanel';
 import { PalettePanel } from './components/PalettePanel';
 import { TopBar } from './components/TopBar';
 import { VectorViewport, ViewportMode } from './components/VectorViewport';
@@ -30,6 +30,11 @@ import {
   VectorDocument,
 } from './editor/VectorDocument';
 import { auth, googleProvider } from './firebase';
+import {
+  CornerMarker,
+  DEFAULT_CORNER_EDIT,
+  listCornerMarkersFromEdges,
+} from './engine/cornerModel';
 import { getAllowedCurvesForPreset, normalizeArgbHex } from './engine/presets';
 import {
   detectRasterDegradation,
@@ -48,6 +53,7 @@ import {
 import { computeRasterSignature } from './engine/stageCache';
 import {
   AIAnalysisResult,
+  CornerEditSettings,
   DEFAULT_CONFIG,
   InputResolutionMode,
   PaletteRule,
@@ -77,6 +83,7 @@ interface EditorSnapshot {
   doc: VectorDocument | null;
   configRev: number;
   docSyncedRev: number;
+  hasManualDocEdits?: boolean;
 }
 
 interface RasterVariant {
@@ -167,6 +174,10 @@ export default function App() {
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [toolMode, setToolMode] = useState<EditorToolMode>('select');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('parameters');
+  const [cornerConfirmOpen, setCornerConfirmOpen] = useState(false);
+  const pendingCornerEditRef = useRef<CornerEditSettings | undefined | null>(null);
+  const cornerDragBaselineRef = useRef<EditorSnapshot | null>(null);
   const [source, setSource] = useState<RasterSource | null>(null);
   const [resolutionMode, setResolutionMode] =
     useState<InputResolutionMode>('high_quality');
@@ -379,6 +390,7 @@ export default function App() {
                 curr.doc?.canvasBackground ?? null
               ),
               docSyncedRev: dispatchedRev,
+              hasManualDocEdits: false,
             };
           });
         },
@@ -934,7 +946,9 @@ export default function App() {
   const updateDoc = useCallback(
     (mutator: (d: VectorDocument) => VectorDocument) => {
       commit((prev) =>
-        prev.doc ? { ...prev, doc: mutator(prev.doc) } : prev
+        prev.doc
+          ? { ...prev, doc: mutator(prev.doc), hasManualDocEdits: true }
+          : prev
       );
     },
     [commit]
@@ -1009,6 +1023,7 @@ export default function App() {
         prev.doc
           ? {
               ...prev,
+              hasManualDocEdits: true,
               doc: moveLayerNode(
                 prev.doc,
                 layerId,
@@ -1030,6 +1045,146 @@ export default function App() {
       dragBaselineRef.current = null;
     }
   }, [commitFromBaseline]);
+
+  // Global corner editing helpers (reusing stage4 cache & protecting manual doc edits)
+  const cornerMarkers = useMemo<CornerMarker[]>(() => {
+    if (inspectorTab !== 'sudut' || !result) return [];
+    const baseEdges = result.baseEdges ?? result.edges;
+    return listCornerMarkersFromEdges(baseEdges, config.corner_edit);
+  }, [inspectorTab, result, config.corner_edit]);
+
+  const applyCornerEditCommitted = useCallback(
+    (next: CornerEditSettings | undefined) => {
+      commit((prev) => {
+        const nextRev = ++nextConfigRevRef.current;
+        return {
+          ...prev,
+          config: { ...prev.config, corner_edit: next },
+          configRev: nextRev,
+          hasManualDocEdits: false,
+        };
+      });
+    },
+    [commit]
+  );
+
+  const requestCornerEdit = useCallback(
+    (next: CornerEditSettings | undefined) => {
+      if (present.hasManualDocEdits) {
+        pendingCornerEditRef.current = next;
+        setCornerConfirmOpen(true);
+        return;
+      }
+      applyCornerEditCommitted(next);
+    },
+    [present.hasManualDocEdits, applyCornerEditCommitted]
+  );
+
+  const handleBeginCornerDrag = useCallback(() => {
+    if (present.hasManualDocEdits) return;
+    cornerDragBaselineRef.current = present;
+  }, [present]);
+
+  const handlePreviewCornerEdit = useCallback(
+    (next: CornerEditSettings) => {
+      if (present.hasManualDocEdits) {
+        pendingCornerEditRef.current = next;
+        setCornerConfirmOpen(true);
+        return;
+      }
+      replacePresent((prev) => {
+        const nextRev = ++nextConfigRevRef.current;
+        return {
+          ...prev,
+          config: { ...prev.config, corner_edit: next },
+          configRev: nextRev,
+        };
+      });
+    },
+    [present.hasManualDocEdits, replacePresent]
+  );
+
+  const handleEndCornerDrag = useCallback(() => {
+    if (cornerDragBaselineRef.current) {
+      commitFromBaseline(cornerDragBaselineRef.current);
+      cornerDragBaselineRef.current = null;
+    }
+  }, [commitFromBaseline]);
+
+  const getBaseCornerSettings = useCallback((): CornerEditSettings => {
+    const c = config.corner_edit;
+    return c
+      ? {
+          mode: c.mode ?? 'auto',
+          sharpCount: c.sharpCount ?? null,
+          radiusMode: c.radiusMode ?? 'default',
+          relative: c.relative ?? 0,
+          manual: [...(c.manual ?? [])],
+        }
+      : { ...DEFAULT_CORNER_EDIT, manual: [] };
+  }, [config.corner_edit]);
+
+  const handleToggleCornerType = useCallback(
+    (marker: CornerMarker) => {
+      const curr = getBaseCornerSettings();
+      const nextType = marker.type === 'sharp' ? 'rounded' : 'sharp';
+      const filtered = curr.manual.filter(
+        (m) => Math.hypot(m.x - marker.x, m.y - marker.y) > 1.5
+      );
+      filtered.push({
+        x: marker.x,
+        y: marker.y,
+        type: nextType,
+      });
+      requestCornerEdit({ ...curr, manual: filtered });
+    },
+    [getBaseCornerSettings, requestCornerEdit]
+  );
+
+  const handleResetCorner = useCallback(
+    (marker: CornerMarker) => {
+      const curr = getBaseCornerSettings();
+      const filtered = curr.manual.filter(
+        (m) => Math.hypot(m.x - marker.x, m.y - marker.y) > 1.5
+      );
+      requestCornerEdit({ ...curr, manual: filtered });
+    },
+    [getBaseCornerSettings, requestCornerEdit]
+  );
+
+  const handleCommitCornerRadius = useCallback(
+    (marker: CornerMarker, radius: number) => {
+      const curr = getBaseCornerSettings();
+      const filtered = curr.manual.filter(
+        (m) => Math.hypot(m.x - marker.x, m.y - marker.y) > 1.5
+      );
+      filtered.push({
+        x: marker.x,
+        y: marker.y,
+        type: 'rounded',
+        radius: Math.max(0, Math.min(marker.maxRadius, radius)),
+      });
+      requestCornerEdit({ ...curr, manual: filtered });
+    },
+    [getBaseCornerSettings, requestCornerEdit]
+  );
+
+  const handleResetAllCorners = useCallback(() => {
+    requestCornerEdit(undefined);
+  }, [requestCornerEdit]);
+
+  const handleConfirmCornerRebuild = useCallback(() => {
+    const pending = pendingCornerEditRef.current;
+    pendingCornerEditRef.current = null;
+    setCornerConfirmOpen(false);
+    applyCornerEditCommitted(pending ?? undefined);
+  }, [applyCornerEditCommitted]);
+
+  const handleCancelCornerRebuild = useCallback(() => {
+    pendingCornerEditRef.current = null;
+    cornerDragBaselineRef.current = null;
+    setCornerConfirmOpen(false);
+  }, []);
 
   // Global keyboard shortcuts: Undo (Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z / Ctrl+Y), Delete selected layer
   useEffect(() => {
@@ -1343,6 +1498,11 @@ export default function App() {
               onMoveNode={handleMoveNode}
               onEndNodeDrag={handleEndNodeDrag}
               onChangeCanvasBackground={handleChangeCanvasBackground}
+              cornerModeActive={inspectorTab === 'sudut'}
+              cornerMarkers={cornerMarkers}
+              onToggleCornerType={handleToggleCornerType}
+              onResetCorner={handleResetCorner}
+              onCommitCornerRadius={handleCommitCornerRadius}
             />
 
             <InspectorPanel
@@ -1374,6 +1534,14 @@ export default function App() {
               onSaveToHistory={() => void handleSaveToHistory()}
               savingHistory={historySaving}
               historySavedFeedback={historySavedFeedback}
+              activeTab={inspectorTab}
+              onChangeActiveTab={setInspectorTab}
+              cornerMarkers={cornerMarkers}
+              onChangeCornerEdit={requestCornerEdit}
+              onBeginCornerDrag={handleBeginCornerDrag}
+              onPreviewCornerEdit={handlePreviewCornerEdit}
+              onEndCornerDrag={handleEndCornerDrag}
+              onResetCornerEdit={handleResetAllCorners}
             />
           </div>
         </section>
@@ -1407,6 +1575,47 @@ export default function App() {
         isOpen={isAboutOpen}
         onClose={() => setIsAboutOpen(false)}
       />
+
+      {cornerConfirmOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="corner-rebuild-title"
+          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl shadow-xl p-5 space-y-4">
+            <div className="space-y-1.5">
+              <h2
+                id="corner-rebuild-title"
+                className="text-sm font-semibold text-slate-900"
+              >
+                Bangun ulang dokumen?
+              </h2>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Anda sudah melakukan editan manual pada node atau layer. Mengubah
+                pengaturan sudut global akan membangun ulang dokumen dan mengganti
+                editan manual tersebut.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleCancelCornerRebuild}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmCornerRebuild}
+                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-medium text-white cursor-pointer"
+              >
+                Terapkan &amp; Bangun Ulang
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <footer className="border-t border-slate-200 bg-slate-50 py-6">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">

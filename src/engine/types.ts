@@ -155,6 +155,25 @@ export interface VectorizerConfig {
   subpixel_precision: boolean;
   corner_threshold_deg: number; // e.g. 42 deg
   curve_error_tolerance: number; // e.g. 0.45 px
+  corner_edit?: CornerEditSettings;
+}
+
+export type CornerEditMode = 'auto' | 'all_sharp' | 'all_round';
+export type CornerRadiusMode = 'default' | 'relative';
+
+export interface CornerEditManualOverride {
+  x: number;
+  y: number;
+  type: 'sharp' | 'rounded';
+  radius?: number;
+}
+
+export interface CornerEditSettings {
+  mode: CornerEditMode;
+  sharpCount: number | null;
+  radiusMode: CornerRadiusMode;
+  relative: number; // -100..100
+  manual: CornerEditManualOverride[];
 }
 
 export interface Point2D {
@@ -281,6 +300,7 @@ export interface VectorizeResult {
   dxf: string;
   shapes: PlanarShape[];
   edges: PlanarEdge[];
+  baseEdges?: PlanarEdge[];
   palette: PaletteEntry[];
   gapFillerColors: string[];
   detectedBackgroundHex?: string | null;

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Eye,
   Maximize2,
   MousePointer2,
   Move,
@@ -13,8 +14,10 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { NodeHandleRole, VectorDocument } from '../editor/VectorDocument';
+import { CornerMarker } from '../engine/cornerModel';
 import { edgeToSvgPathD } from '../engine/shapesAndExport';
 import { PipelineProgress, Point2D, VectorizeResult } from '../engine/types';
+import { CornerOverlay } from './CornerOverlay';
 import { EditorCanvas, EditorToolMode } from './EditorCanvas';
 import {
   clampPanOffset,
@@ -54,6 +57,11 @@ interface VectorViewportProps {
   ) => void;
   onEndNodeDrag: () => void;
   onChangeCanvasBackground: (hex: string | null) => void;
+  cornerModeActive?: boolean;
+  cornerMarkers?: CornerMarker[];
+  onToggleCornerType?: (marker: CornerMarker) => void;
+  onResetCorner?: (marker: CornerMarker) => void;
+  onCommitCornerRadius?: (marker: CornerMarker, radius: number) => void;
 }
 
 export const VectorViewport: React.FC<VectorViewportProps> = ({
@@ -77,6 +85,11 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
   onMoveNode,
   onEndNodeDrag,
   onChangeCanvasBackground,
+  cornerModeActive = false,
+  cornerMarkers = [],
+  onToggleCornerType,
+  onResetCorner,
+  onCommitCornerRadius,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
@@ -96,6 +109,37 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
   const [backdrop, setBackdrop] = useState<BackdropStyle>('checker');
   const [customStageBg, setCustomStageBg] = useState('#F1F5F9');
   const [splitPercent, setSplitPercent] = useState<number>(50);
+  const [cornerPreview, setCornerPreview] = useState<boolean>(false);
+
+  // Toggle corner preview with keyboard 'P' while Sudut tab is active
+  useEffect(() => {
+    if (!cornerModeActive) {
+      setCornerPreview(false);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const isTextInput =
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable ||
+          (target.tagName === 'INPUT' &&
+            !['radio', 'checkbox', 'range', 'button'].includes(
+              (target as HTMLInputElement).type
+            ));
+        if (isTextInput) {
+          return;
+        }
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setCornerPreview((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cornerModeActive]);
 
   const stats = result?.stats;
   const w = doc?.width ?? stats?.width ?? 320;
@@ -222,6 +266,101 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
     >
       {/* Viewport Toolbar */}
       <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 bg-slate-50/70">
+        {cornerModeActive ? (
+          <>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-900">
+                Editor Sudut
+              </span>
+              <span className="text-[11px] text-slate-500 hidden sm:inline">
+                {cornerPreview ? 'Pratinjau warna akhir' : 'Original + penanda sudut'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center border border-slate-200 bg-white rounded-lg overflow-hidden">
+                <button
+                  type="button"
+                  aria-label="Undo"
+                  title="Undo (Ctrl+Z)"
+                  disabled={!canUndo}
+                  onClick={onUndo}
+                  className="p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-35 cursor-pointer"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Redo"
+                  title="Redo (Ctrl+Shift+Z)"
+                  disabled={!canRedo}
+                  onClick={onRedo}
+                  className="p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-35 border-l border-slate-200 cursor-pointer"
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex items-center border border-slate-200 bg-white rounded-lg overflow-hidden">
+                <button
+                  type="button"
+                  aria-label="Perkecil zoom"
+                  title="Perkecil"
+                  onClick={() => applyZoom(zoom / 1.25)}
+                  className="p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Reset zoom 1:1"
+                  title="Skala 1:1 (100%)"
+                  onClick={() => {
+                    applyZoom(1);
+                    setPan({ x: 0, y: 0 });
+                  }}
+                  className="px-2 py-1 font-mono text-[11px] tabular-nums text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  1:1
+                </button>
+                <button
+                  type="button"
+                  aria-label="Perbesar zoom"
+                  title="Perbesar"
+                  onClick={() => applyZoom(zoom * 1.25)}
+                  className="p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Paskan layar"
+                  title="Paskan ke layar"
+                  onClick={handleFitToScreen}
+                  className="px-2 py-1.5 text-slate-600 hover:bg-slate-100 border-l border-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span className="text-[11px] font-medium">Paskan</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                aria-pressed={cornerPreview}
+                onClick={() => setCornerPreview((prev) => !prev)}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                  cornerPreview
+                    ? 'bg-blue-600 border-blue-600 text-white'
+                    : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Pratinjau (P)</span>
+              </button>
+            </div>
+          </>
+        ) : (
+        <>
         <div
           role="tablist"
           aria-label="Mode tampilan viewport"
@@ -400,10 +539,12 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
             </button>
           </div>
         </div>
+        </>
+        )}
       </div>
 
       {/* Active Selected Object Quick Bar */}
-      {selectedLayer && (
+      {!cornerModeActive && selectedLayer && (
         <div className="px-3 sm:px-4 py-1.5 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 min-w-0">
             <span
@@ -461,13 +602,13 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
         onWheel={handleWheel}
         onDoubleClick={handleFitToScreen}
         style={
-          backdrop === 'custom'
+          !cornerModeActive && backdrop === 'custom'
             ? { backgroundColor: customStageBg }
             : undefined
         }
         className={`relative min-h-[320px] sm:min-h-[440px] lg:min-h-[500px] flex items-center justify-center overflow-hidden select-none touch-none ${
           isDragging ? 'cursor-grabbing' : 'cursor-grab'
-        } ${backdropClass}`}
+        } ${cornerModeActive ? 'checkerboard-bg' : backdropClass}`}
       >
         {isProcessing && (
           <div className="absolute top-3 right-3 z-20 px-3 py-2 rounded-lg bg-slate-900/95 text-white text-xs shadow-sm min-w-[200px] pointer-events-none">
@@ -509,6 +650,84 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
               willChange: isDragging ? 'transform' : undefined,
             }}
           >
+            {cornerModeActive && !cornerPreview && (
+              <div
+                aria-hidden="true"
+                className="absolute -top-6 left-0 text-[11px] font-semibold text-slate-700 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200 pointer-events-none whitespace-nowrap"
+              >
+                Original
+              </div>
+            )}
+
+            {cornerModeActive && (
+              <div
+                aria-hidden="true"
+                className="absolute -bottom-6 left-0 text-[11px] font-mono tabular-nums text-slate-600 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200 pointer-events-none whitespace-nowrap"
+              >
+                {w} × {h} px
+              </div>
+            )}
+
+            {cornerModeActive ? (
+              cornerPreview ? (
+                <div
+                  data-testid="corner-preview-canvas"
+                  className="w-full h-full"
+                >
+                  <EditorCanvas
+                    doc={doc}
+                    zoom={zoom}
+                    interactive={false}
+                  />
+                </div>
+              ) : (
+                <div
+                  data-testid="corner-edit-canvas"
+                  className="relative w-full h-full"
+                >
+                  <img
+                    src={rasterDataUrl}
+                    alt="Gambar raster asli (diredupkan)"
+                    draggable={false}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain block pointer-events-none"
+                    style={{
+                      opacity: 0.35,
+                      imageRendering: zoom > 1.5 ? 'pixelated' : 'auto',
+                    }}
+                  />
+                  <svg
+                    viewBox={`0 0 ${w} ${h}`}
+                    className="absolute inset-0 w-full h-full pointer-events-none"
+                  >
+                    {result.edges.map((edge) => {
+                      const d = edgeToSvgPathD(edge);
+                      if (!d) return null;
+                      return (
+                        <path
+                          key={edge.id}
+                          d={d}
+                          fill="none"
+                          stroke="#0F172A"
+                          strokeWidth={1.15}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      );
+                    })}
+                  </svg>
+                  <CornerOverlay
+                    width={w}
+                    height={h}
+                    zoom={zoom}
+                    markers={cornerMarkers}
+                    onToggleCornerType={onToggleCornerType ?? (() => {})}
+                    onResetCorner={onResetCorner ?? (() => {})}
+                    onCommitCornerRadius={onCommitCornerRadius ?? (() => {})}
+                  />
+                </div>
+              )
+            ) : (
+            <>
             {viewMode === 'raster' && (
               <img
                 src={rasterDataUrl}
@@ -706,12 +925,14 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                 </svg>
               </div>
             )}
+            </>
+            )}
           </div>
         )}
       </div>
 
       {/* Non-overlapping Planar Graph Legend Bar */}
-      {viewMode === 'planar' && result && (
+      {!cornerModeActive && viewMode === 'planar' && result && (
         <div className="border-t border-slate-200 px-4 py-2 bg-white flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[11px] text-slate-700">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-3 h-0.5 bg-blue-600 inline-block" aria-hidden="true" />

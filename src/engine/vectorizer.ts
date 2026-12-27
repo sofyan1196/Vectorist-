@@ -1,4 +1,5 @@
 import { traceCenterlineStrokes } from './centerline';
+import { applyCorners } from './cornerModel';
 import { classifyRasterImage } from './imageClassifier';
 import { extractPlanarTopology, fitPlanarCurves } from './planarGraph';
 import { preprocessRaster, scalePlanarGraph } from './preprocess';
@@ -267,14 +268,31 @@ export function vectorizeWithPipeline(
   checkCancel();
   const s5Start = nowMs();
   emitProgress('export', 94, 'Menyusun SVG, primitif, & DXF...', false);
+  const isCenterline = config.output.draw_style === 'centerline';
+  const effectiveGraph =
+    !isCenterline && config.corner_edit
+      ? applyCorners(graph, config.corner_edit)
+      : graph;
+  const effectiveConfig: VectorizerConfig =
+    effectiveGraph !== graph && !config.output.parameterized_shapes.flatten
+      ? {
+          ...config,
+          output: {
+            ...config.output,
+            parameterized_shapes: {
+              ...config.output.parameterized_shapes,
+              flatten: true,
+            },
+          },
+        }
+      : config;
   const assembled = assembleShapesAndExport(
-    graph,
+    effectiveGraph,
     width,
     height,
-    config,
+    effectiveConfig,
     startMs
   );
-  const isCenterline = config.output.draw_style === 'centerline';
   const centerlineResult = isCenterline
     ? traceCenterlineStrokes(data, width, height, {
         simplifyTolerance: Math.max(0.35, config.curve_error_tolerance * 1.25),
@@ -301,7 +319,8 @@ export function vectorizeWithPipeline(
     svg: finalSvg,
     dxf: finalDxf,
     shapes: assembled.shapes,
-    edges: graph.edges,
+    edges: effectiveGraph.edges,
+    baseEdges: effectiveGraph !== graph ? graph.edges : undefined,
     palette: paletteOut,
     gapFillerColors: centerlineResult ? [] : assembled.gapFillerColors,
     detectedBackgroundHex: s2.detectedBackgroundHex,

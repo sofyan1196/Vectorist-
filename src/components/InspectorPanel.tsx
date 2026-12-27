@@ -9,6 +9,7 @@ import {
   Layers,
   RotateCcw,
   Sliders,
+  SplinePointer,
 } from 'lucide-react';
 import {
   buildVectorResultFromDocument,
@@ -28,9 +29,11 @@ import {
   getAllowedCurvesForPreset,
   QUALITY_PRESET_LIST,
 } from '../engine/presets';
+import { CornerMarker } from '../engine/cornerModel';
 import {
   AIAnalysisResult,
   ColorMode,
+  CornerEditSettings,
   CurvePreset,
   CurvePrimitiveType,
   DEFAULT_CONFIG,
@@ -45,10 +48,11 @@ import {
   MlInferenceGuidance,
   MlServiceStatus,
 } from '../services/mlInferenceClient';
+import { CornerPanel } from './CornerPanel';
 import { EditorToolMode } from './EditorCanvas';
 import { LayerPanel } from './LayerPanel';
 
-export type InspectorTab = 'parameters' | 'layers' | 'ai' | 'export';
+export type InspectorTab = 'parameters' | 'sudut' | 'layers' | 'ai' | 'export';
 
 interface InspectorPanelProps {
   config: VectorizerConfig;
@@ -82,6 +86,14 @@ interface InspectorPanelProps {
   onSaveToHistory: () => void;
   savingHistory: boolean;
   historySavedFeedback: string | null;
+  activeTab?: InspectorTab;
+  onChangeActiveTab?: (tab: InspectorTab) => void;
+  cornerMarkers?: CornerMarker[];
+  onChangeCornerEdit?: (next: CornerEditSettings) => void;
+  onBeginCornerDrag?: () => void;
+  onPreviewCornerEdit?: (next: CornerEditSettings) => void;
+  onEndCornerDrag?: () => void;
+  onResetCornerEdit?: () => void;
 }
 
 const CURVE_LABELS: Record<CurvePrimitiveType, string> = {
@@ -121,8 +133,22 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onSaveToHistory,
   savingHistory,
   historySavedFeedback,
+  activeTab: controlledActiveTab,
+  onChangeActiveTab,
+  cornerMarkers = [],
+  onChangeCornerEdit,
+  onBeginCornerDrag,
+  onPreviewCornerEdit,
+  onEndCornerDrag,
+  onResetCornerEdit,
 }) => {
-  const [activeTab, setActiveTab] = useState<InspectorTab>('parameters');
+  const [internalActiveTab, setInternalActiveTab] =
+    useState<InspectorTab>('parameters');
+  const activeTab = controlledActiveTab ?? internalActiveTab;
+  const setActiveTab = (tab: InspectorTab) => {
+    setInternalActiveTab(tab);
+    onChangeActiveTab?.(tab);
+  };
   const [copiedSvg, setCopiedSvg] = useState(false);
 
   // Professional export options ('follow' follows live canvasBackground from VectorDocument)
@@ -320,22 +346,37 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       {/* Tab Selector */}
       <div
         role="tablist"
-        aria-label="Panel inspeksi, layer, dan ekspor"
-        className="grid grid-cols-4 border-b border-slate-200 bg-slate-50/70 p-1 gap-1"
+        aria-label="Panel inspeksi, sudut, layer, dan ekspor"
+        className="grid grid-cols-5 border-b border-slate-200 bg-slate-50/70 p-1 gap-0.5"
       >
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'parameters'}
           onClick={() => setActiveTab('parameters')}
-          className={`flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+          className={`flex items-center justify-center gap-0.5 py-2 px-1 text-[10px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
             activeTab === 'parameters'
               ? 'bg-white text-slate-900 shadow-xs'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <Sliders className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>Parameter</span>
+          <Sliders className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <span>Alat</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'sudut'}
+          onClick={() => setActiveTab('sudut')}
+          className={`flex items-center justify-center gap-0.5 py-2 px-1 text-[10px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+            activeTab === 'sudut'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <SplinePointer className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <span>Sudut</span>
         </button>
 
         <button
@@ -343,14 +384,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           role="tab"
           aria-selected={activeTab === 'layers'}
           onClick={() => setActiveTab('layers')}
-          className={`flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+          className={`flex items-center justify-center gap-0.5 py-2 px-1 text-[10px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
             activeTab === 'layers'
               ? 'bg-white text-slate-900 shadow-xs'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>Layer{doc ? ` (${doc.layers.length})` : ''}</span>
+          <Layers className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <span>Layer</span>
         </button>
 
         <button
@@ -358,13 +399,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           role="tab"
           aria-selected={activeTab === 'ai'}
           onClick={() => setActiveTab('ai')}
-          className={`flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+          className={`flex items-center justify-center gap-0.5 py-2 px-1 text-[10px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
             activeTab === 'ai'
               ? 'bg-white text-slate-900 shadow-xs'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <BrainCircuit className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <BrainCircuit className="w-3 h-3 shrink-0" aria-hidden="true" />
           <span>AI</span>
         </button>
 
@@ -373,18 +414,31 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           role="tab"
           aria-selected={activeTab === 'export'}
           onClick={() => setActiveTab('export')}
-          className={`flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+          className={`flex items-center justify-center gap-0.5 py-2 px-1 text-[10px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
             activeTab === 'export'
               ? 'bg-white text-slate-900 shadow-xs'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <Code2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <Code2 className="w-3 h-3 shrink-0" aria-hidden="true" />
           <span>Ekspor</span>
         </button>
       </div>
 
       <div className="p-4 flex flex-col gap-5">
+        {activeTab === 'sudut' && onChangeCornerEdit && onResetCornerEdit && (
+          <CornerPanel
+            settings={config.corner_edit}
+            markers={cornerMarkers}
+            isCenterlineMode={config.output.draw_style === 'centerline'}
+            onBackToAllTools={() => setActiveTab('parameters')}
+            onChangeCornerEdit={onChangeCornerEdit}
+            onBeginDragEdit={onBeginCornerDrag ?? (() => {})}
+            onPreviewCornerEdit={onPreviewCornerEdit ?? onChangeCornerEdit}
+            onEndDragEdit={onEndCornerDrag ?? (() => {})}
+            onResetAll={onResetCornerEdit}
+          />
+        )}
         {activeTab === 'layers' && (
           <LayerPanel
             doc={doc}
