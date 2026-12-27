@@ -7,6 +7,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { applyQualityPreset } from '../src/engine/presets';
 import { DEFAULT_CONFIG, VectorizerConfig } from '../src/engine/types';
+import { evaluateRasterComparison } from '../src/engine/validationMetrics';
 import { vectorizeImageData } from '../src/engine/vectorizer';
 
 const W = 600;
@@ -56,8 +57,11 @@ async function makeInput(scene: string, d: Degrade) {
   return sharp(clean).blur(1.1).png().toBuffer();
 }
 
-/** Persentase piksel bertinta yang warnanya meleset jauh, pada render 4x. */
-function mismatch(ref: Uint8ClampedArray, got: Uint8ClampedArray) {
+/**
+ * @deprecated Legacy asymmetric ink-only mismatch (denominator = reference ink only).
+ * Retained temporarily for historical Phase 0 comparison.
+ */
+function legacyMismatch(ref: Uint8ClampedArray, got: Uint8ClampedArray) {
   let ink = 0;
   let bad = 0;
   for (let i = 0; i < ref.length; i += 4) {
@@ -72,7 +76,14 @@ async function main() {
   const out = process.argv[2];
   if (out) fs.mkdirSync(out, { recursive: true });
   const rows: string[] = [];
-  let total = 0;
+  let sumLegacy = 0;
+  let sumIoU = 0;
+  let sumPrec = 0;
+  let sumRec = 0;
+  let sumBF1 = 0;
+  let sumChamfer = 0;
+  let sumFgCol = 0;
+  let sumFgDE = 0;
   let n = 0;
   for (const [name, scene] of Object.entries(SCENES)) {
     const ref = await raw(sharp(Buffer.from(scene), { density: 72 * REF }).resize(W * REF, H * REF));
@@ -87,10 +98,29 @@ async function main() {
         const res = vectorizeImageData(img.data, img.w, img.h, cfg);
         const ms = Date.now() - t0;
         const got = await raw(sharp(Buffer.from(res.svg)).resize(W * REF, H * REF, { fit: 'fill' }));
-        const pct = mismatch(ref.data, got.data);
-        total += pct;
+        const legacyPct = legacyMismatch(ref.data, got.data);
+        const m = evaluateRasterComparison(ref.data, got.data, W * REF, H * REF, {
+          foregroundMode: 'non_white',
+          boundaryTolerancePx: 1.5,
+          foregroundColorDeltaETol: 5.0,
+        });
+        const topoOk =
+          Boolean(res.topologyReport?.isValid) &&
+          m.missingHoleLoops === 0 &&
+          m.extraHoleLoops === 0 &&
+          m.componentCountDelta === 0;
+        sumLegacy += legacyPct;
+        sumIoU += m.geometryIoU;
+        sumPrec += m.foregroundPrecision;
+        sumRec += m.foregroundRecall;
+        sumBF1 += m.boundaryF1;
+        sumChamfer += m.symmetricChamferPx;
+        sumFgCol += m.foregroundColorAccuracyPct;
+        sumFgDE += m.meanForegroundDeltaE2000;
         n++;
-        rows.push(`${name.padEnd(6)} ${d.padEnd(7)} ${preset.padEnd(14)} meleset=${pct.toFixed(2).padStart(6)}%  warna=${res.palette.length}  svg=${(res.svg.length / 1024).toFixed(1)}KB  ${ms}ms`);
+        rows.push(
+          `${name.padEnd(6)} ${d.padEnd(7)} ${preset.padEnd(14)} legacy=${legacyPct.toFixed(2).padStart(6)}%  IoU=${m.geometryIoU.toFixed(3)}  P=${m.foregroundPrecision.toFixed(3)}  R=${m.foregroundRecall.toFixed(3)}  bF1=${m.boundaryF1.toFixed(3)}  ch=${m.symmetricChamferPx.toFixed(2)}  fgAcc=${m.foregroundColorAccuracyPct.toFixed(1).padStart(5)}%  dE=${m.meanForegroundDeltaE2000.toFixed(2).padStart(5)}  topo=${topoOk ? 'OK' : 'DIFF'}  warna=${String(res.palette.length).padStart(2)}  svg=${(res.svg.length / 1024).toFixed(1).padStart(6)}KB  ${ms}ms`
+        );
         if (out) {
           const base = path.join(out, `${name}-${d}-${preset}`);
           fs.writeFileSync(`${base}.svg`, res.svg);
@@ -101,7 +131,9 @@ async function main() {
     }
   }
   console.log(rows.join('\n'));
-  console.log(`RATA-RATA meleset: ${(total / n).toFixed(2)}%`);
+  console.log(
+    `RATA-RATA: legacy=${(sumLegacy / n).toFixed(2)}% | IoU=${(sumIoU / n).toFixed(3)} | P=${(sumPrec / n).toFixed(3)} | R=${(sumRec / n).toFixed(3)} | bF1=${(sumBF1 / n).toFixed(3)} | Chamfer=${(sumChamfer / n).toFixed(2)}px | fgAcc=${(sumFgCol / n).toFixed(2)}% | meanFgDE=${(sumFgDE / n).toFixed(2)}`
+  );
 }
 
 main();

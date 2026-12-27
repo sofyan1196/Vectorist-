@@ -3,6 +3,10 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { applyQualityPreset } from '../src/engine/presets';
 import { DEFAULT_CONFIG, VectorizerConfig } from '../src/engine/types';
+import {
+  evaluateRasterComparison,
+  evaluateReconstructionAccuracy,
+} from '../src/engine/validationMetrics';
 import { vectorizeImageData } from '../src/engine/vectorizer';
 
 const W = 600;
@@ -83,7 +87,11 @@ async function rasterizeSvg(
   return new Uint8ClampedArray(buf.buffer, buf.byteOffset, buf.byteLength);
 }
 
-function measureMismatchPct(
+/**
+ * @deprecated Legacy asymmetric ink-only mismatch (denominator = reference ink only).
+ * Retained temporarily for historical comparison with Phase 0 baseline.
+ */
+function measureLegacyMismatchPct(
   orig4x: Uint8ClampedArray,
   vec4x: Uint8ClampedArray
 ): { mismatchPx: number; inkPx: number; pct: number } {
@@ -111,9 +119,11 @@ function cloneDefaultConfig(): VectorizerConfig {
 }
 
 async function main() {
-  console.log('=== Vectorist Benchmark (preset default, render 4x) ===');
-  console.log('| Kasus uji | Bentuk (hasil/target) | Warna | SVG (KB) | Piksel meleset |');
-  console.log('|---|---|---|---|---|');
+  console.log('=== Vectorist Benchmark (preset default, render 4x, non_white fg, bTol=1.5px@4x, dE2000<=5.0) ===');
+  console.log(
+    '| Kasus uji | Bentuk | Warna | SVG (KB) | Legacy Mismatch* | Pixel IoU | Fg Prec | Fg Rec | bF1 | Chamfer (px) | Fg Color Acc | Mean Fg dE2000 | Topo Valid |'
+  );
+  console.log('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
 
   const defaultCfg = cloneDefaultConfig();
 
@@ -122,11 +132,25 @@ async function main() {
     const orig4x = await rasterizeSvg(tc.svg, W * SCALE, H * SCALE);
     const result = vectorizeImageData(src1x, W, H, defaultCfg);
     const vec4x = await rasterizeSvg(result.svg, W * SCALE, H * SCALE);
-    const { pct } = measureMismatchPct(orig4x, vec4x);
+    const { pct: legacyPct } = measureLegacyMismatchPct(orig4x, vec4x);
+    const m4x = evaluateRasterComparison(orig4x, vec4x, W * SCALE, H * SCALE, {
+      foregroundMode: 'non_white',
+      boundaryTolerancePx: 1.5,
+      foregroundColorDeltaETol: 5.0,
+    });
+    const vecCheck = evaluateReconstructionAccuracy(src1x, result, {
+      foregroundMode: 'non_white',
+    });
+    const topoOk =
+      vecCheck.topologyDiagnostics.vectorTopologyValid &&
+      m4x.missingHoleLoops === 0 &&
+      m4x.extraHoleLoops === 0 &&
+      m4x.componentCountDelta === 0;
     console.log(
-      `| ${tc.name} | ${result.stats.outputShapes} / ${tc.expectedShapes} | ${result.stats.detectedColors} | ${(result.stats.svgByteSize / 1024).toFixed(1)} | ${pct.toFixed(2)}% |`
+      `| ${tc.name} | ${result.stats.outputShapes} / ${tc.expectedShapes} | ${result.stats.detectedColors} | ${(result.stats.svgByteSize / 1024).toFixed(1)} | ${legacyPct.toFixed(2)}% | ${m4x.geometryIoU.toFixed(4)} | ${m4x.foregroundPrecision.toFixed(4)} | ${m4x.foregroundRecall.toFixed(4)} | ${m4x.boundaryF1.toFixed(4)} | ${m4x.symmetricChamferPx.toFixed(2)} | ${m4x.foregroundColorAccuracyPct.toFixed(2)}% | ${m4x.meanForegroundDeltaE2000.toFixed(2)} | ${topoOk ? 'true' : 'false'} |`
     );
   }
+  console.log('* Legacy Mismatch uses asymmetric reference-ink-only denominator (historical Phase 0 metric).');
 
   // Real sample test: uji-warna-teks_598a64eb.png with high_fidelity preset
   const samplePath = path.resolve('public/assets/aistudio/uji-warna-teks_598a64eb.png');

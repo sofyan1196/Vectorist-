@@ -1,4 +1,10 @@
 import {
+  DEFAULT_CURVE_SAMPLE_DEVIATION_PX,
+  reverseCurveSegment,
+  sampleSegmentPoints,
+  sampleSegmentPolyline,
+} from './curveSampling';
+import {
   applyGeometryOverrides,
   buildGeometryReport,
 } from './geometryModel';
@@ -66,37 +72,6 @@ function polygonAreaAbs(pts: Point2D[]): number {
     sum += a.x * b.y - b.x * a.y;
   }
   return Math.abs(sum) * 0.5;
-}
-
-function reverseCurveSegment(seg: CurveSegment): CurveSegment {
-  switch (seg.type) {
-    case 'line':
-      return { type: 'line', p0: seg.p1, p1: seg.p0 };
-    case 'quadratic':
-      return { type: 'quadratic', p0: seg.p2, p1: seg.p1, p2: seg.p0 };
-    case 'cubic':
-      return {
-        type: 'cubic',
-        p0: seg.p3,
-        p1: seg.p2,
-        p2: seg.p1,
-        p3: seg.p0,
-      };
-    case 'circular_arc':
-      return {
-        ...seg,
-        p0: seg.p1,
-        p1: seg.p0,
-        sweep: seg.sweep === 1 ? 0 : 1,
-      };
-    case 'elliptical_arc':
-      return {
-        ...seg,
-        p0: seg.p1,
-        p1: seg.p0,
-        sweep: seg.sweep === 1 ? 0 : 1,
-      };
-  }
 }
 
 export function loopToSvgPathD(
@@ -184,54 +159,43 @@ export function edgeToSvgPathD(edge: PlanarEdge, decimals = 2): string {
   return parts.join(' ');
 }
 
-function sampleLoopDensePoints(loop: PlanarLoop, edges: PlanarEdge[]): Point2D[] {
+/**
+ * Samples a PlanarLoop into dense ordered points for shape detection and export inspection.
+ * Reuses the shared W3C-compliant curveSampling module so elliptical_arc (including rotated,
+ * partial, multi-segment, and reversed arcs), circular_arc, quadratic, and cubic segments
+ * stay mathematically consistent with validationMetrics.
+ * Excludes the duplicate closing seam point so polygonAreaAbs and radial fits see unique vertices.
+ */
+export function sampleLoopDensePoints(
+  loop: PlanarLoop,
+  edges: PlanarEdge[],
+  maxDeviationPx = DEFAULT_CURVE_SAMPLE_DEVIATION_PX
+): Point2D[] {
   const dense: Point2D[] = [];
   for (const ref of loop.edgeRefs) {
     const edge = edges[ref.edgeId];
+    if (!edge) continue;
+    if (edge.segments.length === 0) {
+      const raw = ref.reversed
+        ? [...edge.simplifiedPoints].reverse()
+        : edge.simplifiedPoints;
+      for (let i = 0; i < raw.length - 1; i++) {
+        dense.push(raw[i]);
+      }
+      continue;
+    }
     const segs = ref.reversed
       ? [...edge.segments].reverse().map(reverseCurveSegment)
       : edge.segments;
     for (const s of segs) {
+      const sampled = sampleSegmentPoints(s, maxDeviationPx);
+      if (sampled.length === 0) {
+        dense.push(s.p0);
+        continue;
+      }
       dense.push(s.p0);
-      if (s.type === 'cubic') {
-        for (const t of [0.25, 0.5, 0.75]) {
-          const mt = 1 - t;
-          dense.push({
-            x:
-              mt * mt * mt * s.p0.x +
-              3 * mt * mt * t * s.p1.x +
-              3 * mt * t * t * s.p2.x +
-              t * t * t * s.p3.x,
-            y:
-              mt * mt * mt * s.p0.y +
-              3 * mt * mt * t * s.p1.y +
-              3 * mt * t * t * s.p2.y +
-              t * t * t * s.p3.y,
-          });
-        }
-      } else if (s.type === 'quadratic') {
-        const mt = 0.5;
-        dense.push({
-          x: mt * mt * s.p0.x + 2 * mt * 0.5 * s.p1.x + 0.25 * s.p2.x,
-          y: mt * mt * s.p0.y + 2 * mt * 0.5 * s.p1.y + 0.25 * s.p2.y,
-        });
-      } else if (s.type === 'circular_arc') {
-        const a0 = Math.atan2(s.p0.y - s.cy, s.p0.x - s.cx);
-        const a1 = Math.atan2(s.p1.y - s.cy, s.p1.x - s.cx);
-        let delta = a1 - a0;
-        if (s.sweep === 1 && delta < 0) delta += Math.PI * 2;
-        if (s.sweep === 0 && delta > 0) delta -= Math.PI * 2;
-        if (s.largeArc === 1 && Math.abs(delta) < Math.PI) {
-          delta += s.sweep === 1 ? Math.PI * 2 : -Math.PI * 2;
-        }
-        const steps = Math.max(2, Math.ceil(Math.abs(delta) / (Math.PI * 0.25)));
-        for (let k = 1; k < steps; k++) {
-          const ang = a0 + (delta * k) / steps;
-          dense.push({
-            x: s.cx + s.r * Math.cos(ang),
-            y: s.cy + s.r * Math.sin(ang),
-          });
-        }
+      for (let k = 0; k < sampled.length - 1; k++) {
+        dense.push(sampled[k]);
       }
     }
   }
@@ -1079,164 +1043,6 @@ function analyzeSymmetry(
   return 'Komposisi Asimetris Organik';
 }
 
-function sampleQuadraticAdaptive(
-  p0: Point2D,
-  p1: Point2D,
-  p2: Point2D,
-  tol: number,
-  depth = 0
-): Point2D[] {
-  const dist = pointSegmentDistance(p1, p0, p2);
-  if (depth >= 8 || (dist <= tol && depth >= 1)) {
-    return [p0, p2];
-  }
-  const p01 = { x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5 };
-  const p12 = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
-  const p012 = { x: (p01.x + p12.x) * 0.5, y: (p01.y + p12.y) * 0.5 };
-  const left = sampleQuadraticAdaptive(p0, p01, p012, tol, depth + 1);
-  const right = sampleQuadraticAdaptive(p012, p12, p2, tol, depth + 1);
-  return [...left.slice(0, -1), ...right];
-}
-
-function sampleCubicAdaptive(
-  p0: Point2D,
-  p1: Point2D,
-  p2: Point2D,
-  p3: Point2D,
-  tol: number,
-  depth = 0
-): Point2D[] {
-  const d1 = pointSegmentDistance(p1, p0, p3);
-  const d2 = pointSegmentDistance(p2, p0, p3);
-  if (depth >= 8 || (Math.max(d1, d2) <= tol && depth >= 1)) {
-    return [p0, p3];
-  }
-  const p01 = { x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5 };
-  const p12 = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
-  const p23 = { x: (p2.x + p3.x) * 0.5, y: (p2.y + p3.y) * 0.5 };
-  const p012 = { x: (p01.x + p12.x) * 0.5, y: (p01.y + p12.y) * 0.5 };
-  const p123 = { x: (p12.x + p23.x) * 0.5, y: (p12.y + p23.y) * 0.5 };
-  const p0123 = { x: (p012.x + p123.x) * 0.5, y: (p012.y + p123.y) * 0.5 };
-  const left = sampleCubicAdaptive(p0, p01, p012, p0123, tol, depth + 1);
-  const right = sampleCubicAdaptive(p0123, p123, p23, p3, tol, depth + 1);
-  return [...left.slice(0, -1), ...right];
-}
-
-function pointSegmentDistance(p: Point2D, a: Point2D, b: Point2D): number {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const len = Math.hypot(dx, dy);
-  if (len < 1e-6) return Math.hypot(p.x - a.x, p.y - a.y);
-  return Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / len;
-}
-
-function sampleCircularArcAdaptive(
-  seg: Extract<CurveSegment, { type: 'circular_arc' }>,
-  tol: number
-): Point2D[] {
-  const a0 = Math.atan2(seg.p0.y - seg.cy, seg.p0.x - seg.cx);
-  const a1 = Math.atan2(seg.p1.y - seg.cy, seg.p1.x - seg.cx);
-  let delta = a1 - a0;
-  if (seg.sweep === 1 && delta < 0) delta += Math.PI * 2;
-  if (seg.sweep === 0 && delta > 0) delta -= Math.PI * 2;
-  if (seg.largeArc === 1 && Math.abs(delta) < Math.PI) {
-    delta += seg.sweep === 1 ? Math.PI * 2 : -Math.PI * 2;
-  }
-  const r = Math.max(0.5, seg.r);
-  const maxStepAngle = 2 * Math.acos(Math.max(-1, Math.min(1, 1 - Math.min(r * 0.5, tol) / r)));
-  const steps = Math.max(
-    4,
-    Math.min(128, Math.ceil(Math.abs(delta) / Math.max(0.05, maxStepAngle)))
-  );
-  const pts: Point2D[] = [seg.p0];
-  for (let k = 1; k < steps; k++) {
-    const ang = a0 + (delta * k) / steps;
-    pts.push({
-      x: seg.cx + seg.r * Math.cos(ang),
-      y: seg.cy + seg.r * Math.sin(ang),
-    });
-  }
-  pts.push(seg.p1);
-  return pts;
-}
-
-function sampleEllipticalArcAdaptive(
-  seg: Extract<CurveSegment, { type: 'elliptical_arc' }>,
-  tol: number
-): Point2D[] {
-  const { p0, p1, largeArc, sweep } = seg;
-  let rx = Math.abs(seg.rx);
-  let ry = Math.abs(seg.ry);
-  if (rx < 1e-4 || ry < 1e-4) return [p0, p1];
-  const phi = (seg.xAxisRotation * Math.PI) / 180;
-  const cosPhi = Math.cos(phi);
-  const sinPhi = Math.sin(phi);
-
-  const dx2 = (p0.x - p1.x) * 0.5;
-  const dy2 = (p0.y - p1.y) * 0.5;
-  const x1p = cosPhi * dx2 + sinPhi * dy2;
-  const y1p = -sinPhi * dx2 + cosPhi * dy2;
-
-  const lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
-  if (lambda > 1) {
-    const scale = Math.sqrt(lambda);
-    rx *= scale;
-    ry *= scale;
-  }
-
-  const rxSq = rx * rx;
-  const rySq = ry * ry;
-  const x1pSq = x1p * x1p;
-  const y1pSq = y1p * y1p;
-  const denom = rxSq * y1pSq + rySq * x1pSq;
-  const num = Math.max(0, rxSq * rySq - denom);
-  const factor = denom > 1e-9 ? Math.sqrt(num / denom) * (largeArc === sweep ? -1 : 1) : 0;
-
-  const cxp = factor * ((rx * y1p) / ry);
-  const cyp = factor * (-(ry * x1p) / rx);
-
-  const cx = cosPhi * cxp - sinPhi * cyp + (p0.x + p1.x) * 0.5;
-  const cy = sinPhi * cxp + cosPhi * cyp + (p0.y + p1.y) * 0.5;
-
-  const vecAngle = (ux: number, uy: number, vx: number, vy: number) => {
-    const dot = ux * vx + uy * vy;
-    const len = Math.hypot(ux, uy) * Math.hypot(vx, vy);
-    const ratio = len > 1e-9 ? Math.max(-1, Math.min(1, dot / len)) : 1;
-    const sign = ux * vy - uy * vx < 0 ? -1 : 1;
-    return sign * Math.acos(ratio);
-  };
-
-  const theta1 = vecAngle(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
-  let dTheta = vecAngle(
-    (x1p - cxp) / rx,
-    (y1p - cyp) / ry,
-    (-x1p - cxp) / rx,
-    (-y1p - cyp) / ry
-  );
-  if (sweep === 0 && dTheta > 0) dTheta -= Math.PI * 2;
-  if (sweep === 1 && dTheta < 0) dTheta += Math.PI * 2;
-
-  const maxR = Math.max(1, rx, ry);
-  const maxStepAngle = 2 * Math.acos(Math.max(-1, Math.min(1, 1 - Math.min(maxR * 0.5, tol) / maxR)));
-  const steps = Math.max(
-    4,
-    Math.min(128, Math.ceil(Math.abs(dTheta) / Math.max(0.05, maxStepAngle)))
-  );
-
-  const pts: Point2D[] = [p0];
-  for (let k = 1; k < steps; k++) {
-    const th = theta1 + (dTheta * k) / steps;
-    const ex = rx * Math.cos(th);
-    const ey = ry * Math.sin(th);
-    pts.push({
-      x: cosPhi * ex - sinPhi * ey + cx,
-      y: sinPhi * ex + cosPhi * ey + cy,
-    });
-  }
-  pts.push(p1);
-  return pts;
-}
-
 const DXF_DEDUPE_TOL = 0.01;
 
 function dxfPtNear(a: Point2D, b: Point2D, tol = DXF_DEDUPE_TOL): boolean {
@@ -1434,27 +1240,7 @@ export function generateDxf(
       if (edge.segments.length > 0) {
         for (const seg of edge.segments) {
           if (isDuplicateSegment(seg)) continue;
-          switch (seg.type) {
-            case 'line':
-              pushPolylineAsLines([seg.p0, seg.p1]);
-              break;
-            case 'quadratic':
-              pushPolylineAsLines(
-                sampleQuadraticAdaptive(seg.p0, seg.p1, seg.p2, dxfTol)
-              );
-              break;
-            case 'cubic':
-              pushPolylineAsLines(
-                sampleCubicAdaptive(seg.p0, seg.p1, seg.p2, seg.p3, dxfTol)
-              );
-              break;
-            case 'circular_arc':
-              pushPolylineAsLines(sampleCircularArcAdaptive(seg, dxfTol));
-              break;
-            case 'elliptical_arc':
-              pushPolylineAsLines(sampleEllipticalArcAdaptive(seg, dxfTol));
-              break;
-          }
+          pushPolylineAsLines(sampleSegmentPolyline(seg, dxfTol));
         }
       } else {
         pushPolylineAsLines(edge.simplifiedPoints, true);
@@ -1498,18 +1284,8 @@ export function generateDxf(
             '51',
             fmt(endDeg, 3)
           );
-        } else if (seg.type === 'cubic') {
-          pushPolylineAsLines(
-            sampleCubicAdaptive(seg.p0, seg.p1, seg.p2, seg.p3, dxfTol)
-          );
-        } else if (seg.type === 'quadratic') {
-          pushPolylineAsLines(
-            sampleQuadraticAdaptive(seg.p0, seg.p1, seg.p2, dxfTol)
-          );
-        } else if (seg.type === 'elliptical_arc') {
-          pushPolylineAsLines(sampleEllipticalArcAdaptive(seg, dxfTol));
         } else {
-          pushPolylineAsLines([seg.p0, seg.p1]);
+          pushPolylineAsLines(sampleSegmentPolyline(seg, dxfTol));
         }
       }
     }
