@@ -34,9 +34,57 @@ async function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+const RATE_LIMIT_MAX_REQUESTS = 10;
+
+function createIpRateLimiter(maxRequests: number, windowMs: number): express.RequestHandler {
+  const buckets = new Map<string, number[]>();
+
+  return (req, res, next) => {
+    const now = Date.now();
+    const cutoff = now - windowMs;
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${ip}:${req.path}`;
+
+    if (buckets.size > 5000) {
+      for (const [k, stamps] of buckets) {
+        const recent = stamps.filter((t) => t > cutoff);
+        if (recent.length === 0) {
+          buckets.delete(k);
+        } else {
+          buckets.set(k, recent);
+        }
+      }
+    }
+
+    const recent = (buckets.get(key) ?? []).filter((t) => t > cutoff);
+    if (recent.length >= maxRequests) {
+      const oldest = recent[0];
+      const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSeconds));
+      res.status(429).type('application/json').json({
+        errorCode: 'RATE_LIMITED',
+        error:
+          'Terlalu banyak permintaan. Batas maksimal 10 permintaan per 10 menit. Silakan coba lagi nanti.',
+        retryAfterSeconds,
+      });
+      return;
+    }
+
+    recent.push(now);
+    buckets.set(key, recent);
+    next();
+  };
+}
+
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '15mb' }));
+  const heavyApiRateLimiter = createIpRateLimiter(
+    RATE_LIMIT_MAX_REQUESTS,
+    RATE_LIMIT_WINDOW_MS
+  );
 
   app.get('/api/health', (_req, res) => {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -100,7 +148,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/ml/segment', async (req, res) => {
+  app.post('/api/ml/segment', heavyApiRateLimiter, async (req, res) => {
     const { imageBase64 } = req.body as { imageBase64?: unknown };
     if (
       typeof imageBase64 !== 'string' ||
@@ -166,7 +214,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/ai/analyze', async (req, res) => {
+  app.post('/api/ai/analyze', heavyApiRateLimiter, async (req, res) => {
     const ai = getGeminiClient();
     if (!ai) {
       res.status(503).type('application/json').json({

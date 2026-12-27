@@ -127,7 +127,7 @@ service cloud.firestore {
         cfg.shape_stacking in ['cutouts', 'stacked'] &&
         cfg.draw_style is string &&
         cfg.draw_style.size() <= 16 &&
-        cfg.draw_style in ['fill_shapes', 'stroke_edges'] &&
+        cfg.draw_style in ['fill_shapes', 'stroke_edges', 'centerline'] &&
         cfg.flatten_parameterized is bool &&
         cfg.auto_remove_background is bool &&
         cfg.subpixel_precision is bool &&

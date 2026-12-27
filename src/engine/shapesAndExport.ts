@@ -1237,6 +1237,139 @@ function sampleEllipticalArcAdaptive(
   return pts;
 }
 
+const DXF_DEDUPE_TOL = 0.01;
+
+function dxfPtNear(a: Point2D, b: Point2D, tol = DXF_DEDUPE_TOL): boolean {
+  return Math.hypot(a.x - b.x, a.y - b.y) <= tol;
+}
+
+function dxfNumNear(a: number, b: number, tol = DXF_DEDUPE_TOL): boolean {
+  return Math.abs(a - b) <= tol;
+}
+
+function dxfAngle180Near(a: number, b: number, tol = DXF_DEDUPE_TOL): boolean {
+  const diff = Math.abs((((a - b) % 180) + 180) % 180);
+  return Math.min(diff, 180 - diff) <= tol;
+}
+
+function getDxfSegmentEnd(seg: CurveSegment): Point2D {
+  switch (seg.type) {
+    case 'line':
+    case 'circular_arc':
+    case 'elliptical_arc':
+      return seg.p1;
+    case 'quadratic':
+      return seg.p2;
+    case 'cubic':
+      return seg.p3;
+  }
+}
+
+function dxfSegmentsMatch(a: CurveSegment, b: CurveSegment, tol = DXF_DEDUPE_TOL): boolean {
+  if (a.type !== b.type) return false;
+  switch (a.type) {
+    case 'line': {
+      const bb = b as typeof a;
+      return (
+        (dxfPtNear(a.p0, bb.p0, tol) && dxfPtNear(a.p1, bb.p1, tol)) ||
+        (dxfPtNear(a.p0, bb.p1, tol) && dxfPtNear(a.p1, bb.p0, tol))
+      );
+    }
+    case 'quadratic': {
+      const bb = b as typeof a;
+      return (
+        dxfPtNear(a.p1, bb.p1, tol) &&
+        ((dxfPtNear(a.p0, bb.p0, tol) && dxfPtNear(a.p2, bb.p2, tol)) ||
+          (dxfPtNear(a.p0, bb.p2, tol) && dxfPtNear(a.p2, bb.p0, tol)))
+      );
+    }
+    case 'cubic': {
+      const bb = b as typeof a;
+      return (
+        (dxfPtNear(a.p0, bb.p0, tol) &&
+          dxfPtNear(a.p1, bb.p1, tol) &&
+          dxfPtNear(a.p2, bb.p2, tol) &&
+          dxfPtNear(a.p3, bb.p3, tol)) ||
+        (dxfPtNear(a.p0, bb.p3, tol) &&
+          dxfPtNear(a.p1, bb.p2, tol) &&
+          dxfPtNear(a.p2, bb.p1, tol) &&
+          dxfPtNear(a.p3, bb.p0, tol))
+      );
+    }
+    case 'circular_arc': {
+      const bb = b as typeof a;
+      if (
+        !dxfNumNear(a.cx, bb.cx, tol) ||
+        !dxfNumNear(a.cy, bb.cy, tol) ||
+        !dxfNumNear(a.r, bb.r, tol) ||
+        a.largeArc !== bb.largeArc
+      ) {
+        return false;
+      }
+      return (
+        (dxfPtNear(a.p0, bb.p0, tol) &&
+          dxfPtNear(a.p1, bb.p1, tol) &&
+          a.sweep === bb.sweep) ||
+        (dxfPtNear(a.p0, bb.p1, tol) &&
+          dxfPtNear(a.p1, bb.p0, tol) &&
+          a.sweep !== bb.sweep)
+      );
+    }
+    case 'elliptical_arc': {
+      const bb = b as typeof a;
+      if (
+        !dxfNumNear(a.rx, bb.rx, tol) ||
+        !dxfNumNear(a.ry, bb.ry, tol) ||
+        !dxfAngle180Near(a.xAxisRotation, bb.xAxisRotation, tol) ||
+        a.largeArc !== bb.largeArc
+      ) {
+        return false;
+      }
+      return (
+        (dxfPtNear(a.p0, bb.p0, tol) &&
+          dxfPtNear(a.p1, bb.p1, tol) &&
+          a.sweep === bb.sweep) ||
+        (dxfPtNear(a.p0, bb.p1, tol) &&
+          dxfPtNear(a.p1, bb.p0, tol) &&
+          a.sweep !== bb.sweep)
+      );
+    }
+  }
+}
+
+function createDxfSegmentDeduplicator(tol = DXF_DEDUPE_TOL): (seg: CurveSegment) => boolean {
+  const buckets = new Map<string, CurveSegment[]>();
+  const key = (cx: number, cy: number, type: CurveSegment['type']) =>
+    `${type}:${cx},${cy}`;
+
+  return (seg: CurveSegment): boolean => {
+    const end = getDxfSegmentEnd(seg);
+    const gx = Math.floor(((seg.p0.x + end.x) * 0.5) / 1);
+    const gy = Math.floor(((seg.p0.y + end.y) * 0.5) / 1);
+
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const list = buckets.get(key(gx + dx, gy + dy, seg.type));
+        if (!list) continue;
+        for (const existing of list) {
+          if (dxfSegmentsMatch(existing, seg, tol)) {
+            return true;
+          }
+        }
+      }
+    }
+
+    const homeKey = key(gx, gy, seg.type);
+    const home = buckets.get(homeKey);
+    if (home) {
+      home.push(seg);
+    } else {
+      buckets.set(homeKey, [seg]);
+    }
+    return false;
+  };
+}
+
 export function generateDxf(
   edges: PlanarEdge[],
   canvasHeight: number,
@@ -1266,10 +1399,17 @@ export function generateDxf(
   const fy = (y: number) => fmt(canvasHeight - y, 3);
   const fx = (x: number) => fmt(x, 3);
   const dxfTol = Math.max(0.03, Math.min(0.25, curveErrorTolerance * 0.3));
+  const isDuplicateSegment = createDxfSegmentDeduplicator(DXF_DEDUPE_TOL);
 
-  const pushPolylineAsLines = (pts: Point2D[]) => {
+  const pushPolylineAsLines = (pts: Point2D[], dedupeSteps = false) => {
     for (let i = 0; i < pts.length - 1; i++) {
       if (Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y) < 1e-4) {
+        continue;
+      }
+      if (
+        dedupeSteps &&
+        isDuplicateSegment({ type: 'line', p0: pts[i], p1: pts[i + 1] })
+      ) {
         continue;
       }
       lines.push(
@@ -1293,6 +1433,7 @@ export function generateDxf(
     if (level === 'R12') {
       if (edge.segments.length > 0) {
         for (const seg of edge.segments) {
+          if (isDuplicateSegment(seg)) continue;
           switch (seg.type) {
             case 'line':
               pushPolylineAsLines([seg.p0, seg.p1]);
@@ -1316,10 +1457,11 @@ export function generateDxf(
           }
         }
       } else {
-        pushPolylineAsLines(edge.simplifiedPoints);
+        pushPolylineAsLines(edge.simplifiedPoints, true);
       }
     } else {
       for (const seg of edge.segments) {
+        if (isDuplicateSegment(seg)) continue;
         if (seg.type === 'circular_arc') {
           const a0 =
             (Math.atan2(

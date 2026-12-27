@@ -943,12 +943,15 @@ export function buildVectorResultFromDocument(
       : syntheticEdges;
 
   const svg = serializeDocumentToSvg(doc, { selectedLayerIds });
-  const dxf = generateDxf(
-    edgesForExport,
-    doc.height,
-    config.output.dxf.compatibility_level,
-    config.curve_error_tolerance
-  );
+  const dxf =
+    doc.drawStyle === 'centerline' && !selectedSet
+      ? baseResult.dxf
+      : generateDxf(
+          edgesForExport,
+          doc.height,
+          config.output.dxf.compatibility_level,
+          config.curve_error_tolerance
+        );
 
   return {
     ...baseResult,

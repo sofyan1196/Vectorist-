@@ -1608,32 +1608,44 @@ test('5-stage pipeline cache skips upstream stages when downstream settings chan
   assert.equal(r4.stageReport?.cacheHits.curve_fitting, false);
 });
 
-test('VectorJobClient handles Transferable ArrayBuffer once per source, cancels outdated jobs, and rejects stale results', async () => {
-  const postedMessages: Array<{ msg: any; transferCount: number }> = [];
-  let workerInstance: {
+test('VectorJobClient enforces single running job, latest-only queue, Transferable reuse, and worker restart after 1.5s', async () => {
+  interface MockWorker {
+    id: number;
+    terminated: boolean;
+    posted: Array<{ msg: any; transferCount: number }>;
     onmessage: ((ev: { data: any }) => void) | null;
     onerror: ((ev: any) => void) | null;
     postMessage: (msg: any, transfer?: Transferable[]) => void;
     terminate: () => void;
-  } | null = null;
+  }
 
+  const workers: MockWorker[] = [];
   const origWorker = globalThis.Worker;
-  // Temporarily define Worker constructor so VectorJobClient takes the real Worker path
-  const MockWorkerCtor = function MockWorker() {
-    workerInstance = {
+  const origNow = Date.now;
+  let fakeNow = 10_000;
+  Date.now = () => fakeNow;
+
+  const createMockWorker = (): Worker => {
+    const inst: MockWorker = {
+      id: workers.length + 1,
+      terminated: false,
+      posted: [],
       onmessage: null,
       onerror: null,
       postMessage: (msg: any, transfer?: Transferable[]) => {
-        postedMessages.push({ msg, transferCount: transfer?.length ?? 0 });
+        inst.posted.push({ msg, transferCount: transfer?.length ?? 0 });
       },
-      terminate: () => {},
+      terminate: () => {
+        inst.terminated = true;
+      },
     };
-    return workerInstance;
+    workers.push(inst);
+    return inst as unknown as Worker;
   };
-  (globalThis as unknown as { Worker: unknown }).Worker = MockWorkerCtor;
+  (globalThis as unknown as { Worker: unknown }).Worker = createMockWorker;
 
   try {
-    const client = new VectorJobClient(() => (MockWorkerCtor as unknown as () => Worker)());
+    const client = new VectorJobClient(createMockWorker);
     const w = 16;
     const h = 16;
     const buf = makeBuffer(w, h);
@@ -1647,9 +1659,14 @@ test('VectorJobClient handles Transferable ArrayBuffer once per source, cancels 
         onCancelled: () => events.push('job1-cancelled'),
       }
     );
-    assert.equal(postedMessages[0].msg.type, 'vectorize');
-    assert.equal(postedMessages[0].transferCount, 1, 'Expected Transferable ArrayBuffer on first dispatch');
+    assert.equal(workers.length, 1);
+    assert.equal(workers[0].posted.length, 1);
+    assert.equal(workers[0].posted[0].msg.type, 'vectorize');
+    assert.equal(workers[0].posted[0].msg.jobId, job1);
+    assert.equal(workers[0].posted[0].transferCount, 1, 'Expected Transferable ArrayBuffer on first dispatch');
 
+    // Within 1.5s: job2 and job3 must queue (only latest kept) and NOT post concurrently
+    fakeNow += 400;
     const job2 = client.schedule(
       { sourceKey: 'src-1', data: buf, width: w, height: h, config: cloneConfig(), debounceMs: 0 },
       {
@@ -1657,20 +1674,49 @@ test('VectorJobClient handles Transferable ArrayBuffer once per source, cancels 
         onCancelled: () => events.push('job2-cancelled'),
       }
     );
-    assert.ok(job2 > job1);
-    assert.equal(postedMessages[1].msg.type, 'cancel');
-    assert.equal(postedMessages[1].msg.jobId, job1);
-    assert.equal(postedMessages[2].msg.type, 'vectorize');
-    assert.equal(postedMessages[2].transferCount, 0, 'Same sourceKey should reuse worker-cached buffer');
+    fakeNow += 200;
+    const job3 = client.schedule(
+      { sourceKey: 'src-1', data: buf, width: w, height: h, config: cloneConfig(), debounceMs: 0 },
+      {
+        onSuccess: () => events.push('job3-success'),
+        onCancelled: () => events.push('job3-cancelled'),
+      }
+    );
+    assert.ok(job3 > job2 && job2 > job1);
+    assert.equal(workers[0].posted.length, 1, 'Only one job may run in worker at a time');
+    assert.equal(workers[0].terminated, false);
+    assert.deepEqual(events, ['job2-cancelled']);
 
-    // Simulate stale result arriving late from job1 -> MUST be ignored!
+    // Finish job1: result is stale (ignored), queued job3 is flushed reusing cached sourceKey
     const fakeResult = { stats: { outputShapes: 1 } } as unknown as VectorizeResult;
-    workerInstance!.onmessage?.({ data: { type: 'result', jobId: job1, result: fakeResult } });
-    workerInstance!.onmessage?.({ data: { type: 'result', jobId: job2, result: fakeResult } });
+    workers[0].onmessage?.({ data: { type: 'result', jobId: job1, result: fakeResult } });
+    assert.equal(workers[0].posted.length, 2, 'Queued latest job should run after job1 completes');
+    assert.equal(workers[0].posted[1].msg.type, 'vectorize');
+    assert.equal(workers[0].posted[1].msg.jobId, job3);
+    assert.equal(workers[0].posted[1].transferCount, 0, 'Same sourceKey should reuse worker-cached buffer');
+    assert.deepEqual(events, ['job2-cancelled', 'job1-cancelled']);
 
-    assert.deepEqual(events, ['job2-success']);
+    // If running job exceeds 1.5s when a new request arrives: terminate, respawn, reset transferredSourceKey
+    fakeNow += 1600;
+    const job4 = client.schedule(
+      { sourceKey: 'src-1', data: buf, width: w, height: h, config: cloneConfig(), debounceMs: 0 },
+      {
+        onSuccess: () => events.push('job4-success'),
+        onCancelled: () => events.push('job4-cancelled'),
+      }
+    );
+    assert.equal(workers[0].terminated, true, 'Long-running worker must be terminated');
+    assert.equal(workers.length, 2, 'A new worker must be spawned after termination');
+    assert.equal(workers[1].posted.length, 1);
+    assert.equal(workers[1].posted[0].msg.type, 'vectorize');
+    assert.equal(workers[1].posted[0].msg.jobId, job4);
+    assert.equal(workers[1].posted[0].transferCount, 1, 'transferredSourceKey must reset on new worker');
+
+    workers[1].onmessage?.({ data: { type: 'result', jobId: job4, result: fakeResult } });
+    assert.deepEqual(events, ['job2-cancelled', 'job1-cancelled', 'job3-cancelled', 'job4-success']);
     client.dispose();
   } finally {
+    Date.now = origNow;
     (globalThis as unknown as { Worker: unknown }).Worker = origWorker;
   }
 });

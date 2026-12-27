@@ -45,8 +45,8 @@ export function computeRasterSignature(
   const len = data.length;
   let h1 = 0x811c9dc5 ^ width;
   let h2 = 0x9e3779b9 ^ height;
-  const stride = len <= 262144 ? 4 : Math.max(4, (Math.floor(len / 65536) & ~3));
-  for (let i = 0; i < len; i += stride) {
+  const stride = 4;
+  for (let i = 0; i + 3 < len; i += stride) {
     const v =
       data[i] |
       (data[i + 1] << 8) |
