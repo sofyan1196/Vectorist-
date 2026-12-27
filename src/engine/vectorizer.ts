@@ -314,6 +314,7 @@ export function vectorizeWithPipeline(
     stageReport: report,
     topologyReport: assembled.topologyReport,
     symmetryReport: assembled.symmetryReport,
+    geometryReport: assembled.geometryReport,
     imageClassification,
     centerlineStrokes: centerlineResult?.strokes,
     stats: finalStats,

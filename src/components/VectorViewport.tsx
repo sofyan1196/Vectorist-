@@ -30,7 +30,13 @@ import {
 } from './viewportMath';
 
 import { BackgroundPreview } from './BackgroundPreview';
-import { BackgroundEdit } from '../engine/types';
+import { GeometryOverlay } from './GeometryOverlay';
+import type { GeometrySection } from './GeometryPanel';
+import {
+  BackgroundEdit,
+  GeometryEditSettings,
+  GeometryReport,
+} from '../engine/types';
 
 export type ViewportMode = 'vector' | 'split' | 'outline' | 'planar' | 'raster';
 export type BackdropStyle = 'checker' | 'white' | 'dark' | 'custom';
@@ -70,6 +76,10 @@ interface VectorViewportProps {
   onToggleCornerType?: (marker: CornerMarker) => void;
   onResetCorner?: (marker: CornerMarker) => void;
   onCommitCornerRadius?: (marker: CornerMarker, radius: number) => void;
+  geometryModeActive?: boolean;
+  geometrySection?: GeometrySection;
+  geometryReport?: GeometryReport;
+  geometryEdit?: GeometryEditSettings;
 }
 
 export const VectorViewport: React.FC<VectorViewportProps> = ({
@@ -101,6 +111,10 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
   onToggleCornerType,
   onResetCorner,
   onCommitCornerRadius,
+  geometryModeActive = false,
+  geometrySection = 'menu',
+  geometryReport,
+  geometryEdit,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
@@ -761,7 +775,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
             {viewMode === 'vector' && (
               <div
                 data-testid="svg-preview-container"
-                className="w-full h-full"
+                className="relative w-full h-full"
               >
                 <EditorCanvas
                   doc={doc}
@@ -774,6 +788,17 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                   onMoveNode={onMoveNode}
                   onEndNodeDrag={onEndNodeDrag}
                 />
+                {geometryModeActive && (
+                  <GeometryOverlay
+                    width={w}
+                    height={h}
+                    shapes={result.shapes}
+                    symmetryReport={result.symmetryReport}
+                    geometryReport={geometryReport ?? result.geometryReport}
+                    geometryEdit={geometryEdit}
+                    section={geometrySection}
+                  />
+                )}
               </div>
             )}
 
@@ -867,6 +892,17 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                     ) : null
                   )}
                 </svg>
+                {geometryModeActive && (
+                  <GeometryOverlay
+                    width={w}
+                    height={h}
+                    shapes={result.shapes}
+                    symmetryReport={result.symmetryReport}
+                    geometryReport={geometryReport ?? result.geometryReport}
+                    geometryEdit={geometryEdit}
+                    section={geometrySection}
+                  />
+                )}
               </div>
             )}
 

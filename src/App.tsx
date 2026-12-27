@@ -42,8 +42,9 @@ import {
 } from './engine/preprocess';
 import { BackgroundPanel } from './components/BackgroundPanel';
 import { ColorToolPanel } from './components/ColorToolPanel';
+import { GeometryPanel, GeometrySection } from './components/GeometryPanel';
 import { EMPTY_BACKGROUND, toggleBackgroundAt } from './engine/background';
-import { BackgroundEdit } from './engine/types';
+import { BackgroundEdit, GeometryEditSettings } from './engine/types';
 import {
   applyRestorationMode,
   applyStrongRestorationPreset,
@@ -198,6 +199,7 @@ export default function App() {
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [toolMode, setToolMode] = useState<EditorToolMode>('select');
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('parameters');
+  const [geometrySection, setGeometrySection] = useState<GeometrySection>('menu');
   const [cornerConfirmOpen, setCornerConfirmOpen] = useState(false);
   const pendingCornerEditRef = useRef<CornerEditSettings | undefined | null>(null);
   const cornerDragBaselineRef = useRef<EditorSnapshot | null>(null);
@@ -327,6 +329,7 @@ export default function App() {
       const baseCfg = overrideConfig ?? {
         ...cleanCfg,
         corner_edit: undefined,
+        geometry_edit: undefined,
         background: initialBackground(),
         processing: { ...cleanCfg.processing, palette: [] },
       };
@@ -496,6 +499,7 @@ export default function App() {
           config: {
             ...config,
             corner_edit: undefined,
+            geometry_edit: undefined,
             background: initialBackground(),
             curve_error_tolerance: autoRestore
               ? recMode === 'strong'
@@ -784,6 +788,16 @@ export default function App() {
       ...prev,
       processing: { ...prev.processing, palette: rules, max_colors: maxColors },
     }));
+  };
+
+  const changeGeometryEdit = (next: GeometryEditSettings) => {
+    if (
+      present.hasManualDocEdits &&
+      !window.confirm('Editan manual pada node/layer akan hilang. Lanjutkan?')
+    ) {
+      return;
+    }
+    setConfig((prev) => ({ ...prev, geometry_edit: next }));
   };
 
   const handlePickBackground = (pt: Point2D) => {
@@ -1555,6 +1569,10 @@ export default function App() {
               onToggleCornerType={handleToggleCornerType}
               onResetCorner={handleResetCorner}
               onCommitCornerRadius={handleCommitCornerRadius}
+              geometryModeActive={inspectorTab === 'geometri'}
+              geometrySection={geometrySection}
+              geometryReport={result?.geometryReport}
+              geometryEdit={config.geometry_edit}
             />
 
             <InspectorPanel
@@ -1584,6 +1602,13 @@ export default function App() {
               onRunMlInference={handleRunMlInference}
               onApplyMlRestoration={handleApplyMlRestoration}
               paletteCount={result?.palette.filter((p) => !p.isTransparent && !p.isGapFillerColor).length}
+              geometryCount={
+                result?.geometryReport
+                  ? result.geometryReport.symmetryCount +
+                    result.geometryReport.repeatedGroups.length +
+                    result.geometryReport.primitives.length
+                  : undefined
+              }
               toolPanel={
                 inspectorTab === 'palet' ? (
                 <ColorToolPanel
@@ -1594,6 +1619,20 @@ export default function App() {
                   canRedo={canRedo}
                   onBack={() => setInspectorTab('parameters')}
                   onChange={changePalette}
+                  onUndo={undo}
+                  onRedo={redo}
+                />
+                ) : inspectorTab === 'geometri' ? (
+                <GeometryPanel
+                  section={geometrySection}
+                  onChangeSection={setGeometrySection}
+                  settings={config.geometry_edit}
+                  symmetryReport={result?.symmetryReport}
+                  geometryReport={result?.geometryReport}
+                  canUndo={canUndo}
+                  canRedo={canRedo}
+                  onBack={() => setInspectorTab('parameters')}
+                  onChange={changeGeometryEdit}
                   onUndo={undo}
                   onRedo={redo}
                 />

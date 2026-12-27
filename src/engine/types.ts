@@ -133,6 +133,48 @@ export interface BackgroundEdit {
   colors: string[]; // #RRGGBBAA flipped as a whole
 }
 
+export interface GeometryEditSettings {
+  enabled: boolean;
+  symmetry: {
+    enabled: boolean;
+    horizontal: boolean;
+    vertical: boolean;
+  };
+  repeatedGroupIds: string[];
+  disabledPrimitiveKinds: ParameterizedShapeKind[];
+  disabledShapeIds: number[]; // regionIds forced to raw curves
+}
+
+export interface RepeatedShapeGroup {
+  id: string;
+  colorHex: string;
+  regionIds: number[];
+  kind: ParameterizedShapeKind | 'freeform';
+  avgWidth: number;
+  avgHeight: number;
+  avgAreaPx: number;
+}
+
+export interface DetectedPrimitiveItem {
+  regionId: number;
+  colorHex: string;
+  kind: ParameterizedShapeKind;
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  width?: number;
+  height?: number;
+  cornerRadius?: number;
+  rotationDeg: number;
+}
+
+export interface GeometryReport {
+  symmetryCount: number;
+  repeatedGroups: RepeatedShapeGroup[];
+  primitives: DetectedPrimitiveItem[];
+}
+
 export interface VectorizerConfig {
   processing: {
     max_colors: number; // 0 = auto, 2..256
@@ -177,6 +219,7 @@ export interface VectorizerConfig {
   curve_error_tolerance: number; // e.g. 0.45 px
   corner_edit?: CornerEditSettings;
   background?: BackgroundEdit;
+  geometry_edit?: GeometryEditSettings;
 }
 
 export type CornerEditMode = 'auto' | 'all_sharp' | 'all_round';
@@ -329,6 +372,7 @@ export interface VectorizeResult {
   stageReport?: PipelineStageReport;
   topologyReport?: VectorGraphTopologyReport;
   symmetryReport?: SymmetryReport;
+  geometryReport?: GeometryReport;
   imageClassification?: ImageClassificationReport;
   centerlineStrokes?: CenterlineStroke[];
   stats: VectorizeStats;

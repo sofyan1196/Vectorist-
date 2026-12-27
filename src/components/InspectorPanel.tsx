@@ -44,7 +44,7 @@ import {
   VectorizerConfig,
   VectorizeResult,
 } from '../engine/types';
-import { ImageOff, Palette } from 'lucide-react';
+import { ImageOff, Palette, Shapes } from 'lucide-react';
 import { ToolMenu } from './ToolMenu';
 import {
   applyRestorationMode,
@@ -63,6 +63,7 @@ export type InspectorTab =
   | 'sudut'
   | 'latar'
   | 'palet'
+  | 'geometri'
   | 'layers'
   | 'ai'
   | 'export';
@@ -98,6 +99,7 @@ interface InspectorPanelProps {
   onApplyMlRestoration: (mode: RasterRestorationMode) => void;
   toolPanel: React.ReactNode;
   paletteCount?: number;
+  geometryCount?: number;
   onSaveToHistory: () => void;
   savingHistory: boolean;
   historySavedFeedback: string | null;
@@ -147,6 +149,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onApplyMlRestoration,
   toolPanel,
   paletteCount,
+  geometryCount,
   onSaveToHistory,
   savingHistory,
   historySavedFeedback,
@@ -443,13 +446,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       </div>
 
       <div className="p-4 flex flex-col gap-5">
-        {(activeTab === 'latar' || activeTab === 'palet') && toolPanel}
+        {(activeTab === 'latar' || activeTab === 'palet' || activeTab === 'geometri') && toolPanel}
         {activeTab === 'parameters' && (
           <ToolMenu
             onOpen={(id) => setActiveTab(id as InspectorTab)}
             items={[
               { id: 'latar', title: 'Latar Belakang', description: 'Hapus latar dan pilih yang dipertahankan.', icon: ImageOff },
               { id: 'palet', title: 'Palet', description: 'Pilih, gabung, dan ubah warna.', icon: Palette, count: paletteCount },
+              { id: 'geometri', title: 'Geometri', description: 'Simetri, bentuk berulang, dan disederhanakan.', icon: Shapes, count: geometryCount },
               { id: 'sudut', title: 'Sudut', description: 'Tajamkan atau tumpulkan sudut.', icon: SplinePointer, count: cornerMarkers?.length || undefined },
               { id: 'layers', title: 'Area', description: 'Warnai ulang, gabung, atau hapus area.', icon: Layers, count: doc?.layers.length },
             ]}

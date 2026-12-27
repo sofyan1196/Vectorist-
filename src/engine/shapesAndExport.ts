@@ -1,3 +1,7 @@
+import {
+  applyGeometryOverrides,
+  buildGeometryReport,
+} from './geometryModel';
 import { validateAndAnalyzeVectorGraph } from './graphTopology';
 import { PlanarGraphData } from './planarGraph';
 import { hexToRgba } from './quantize';
@@ -6,6 +10,7 @@ import {
   CurvePrimitiveType,
   CurveSegment,
   DxfCompatibilityLevel,
+  GeometryReport,
   ParameterizedShapeMeta,
   PlanarEdge,
   PlanarLoop,
@@ -699,6 +704,7 @@ export function assembleShapesAndExport(
   gapFillerColors: string[];
   topologyReport: VectorGraphTopologyReport;
   symmetryReport: SymmetryReport;
+  geometryReport: GeometryReport;
   stats: VectorizeStats;
 } {
   const shapes: PlanarShape[] = [];
@@ -797,7 +803,22 @@ export function assembleShapesAndExport(
 
   // Quantitative symmetry modeling across Vector Graph faces (diagnostic / optional snap)
   const symmetryReport = analyzeArtworkSymmetry(orderedShapes, width, height);
-  if (config.processing.symmetry_snap) {
+  const geometryReport = buildGeometryReport(
+    orderedShapes,
+    symmetryReport,
+    width,
+    height
+  );
+  if (config.geometry_edit) {
+    applyGeometryOverrides(
+      orderedShapes,
+      symmetryReport,
+      geometryReport,
+      width,
+      height,
+      config.geometry_edit
+    );
+  } else if (config.processing.symmetry_snap) {
     applySymmetrySnap(orderedShapes, symmetryReport, width, height);
   }
   const symmetrySummary = symmetryReport.summary;
@@ -991,6 +1012,7 @@ export function assembleShapesAndExport(
     gapFillerColors: Array.from(gapFillerColorsSet),
     topologyReport,
     symmetryReport,
+    geometryReport,
     stats,
   };
 }
