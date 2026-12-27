@@ -82,11 +82,85 @@ export interface RasterDegradationReport {
   recommendedMode?: RasterRestorationMode;
 }
 
+const RIPPLE_LIMIT = 0.09;
+
 /**
- * Detects whether an uploaded raster is low-resolution (< 160px), exhibits
- * JPEG compression block/ringing noise (measured on active edge/detail regions
- * so large flat backgrounds do not mask edge artifacts), or has hard-aliased
- * staircase boundaries.
+ * Share of pixels 2..6 px away from a strong edge that still oscillate.
+ * Anti-aliasing is only 1-2 px wide, so clean artwork is flat in that band,
+ * while JPEG ringing and sensor noise are not.
+ */
+function measureEdgeRipple(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number
+): number {
+  const row = width * 4;
+  const diff = (i: number, j: number) =>
+    Math.abs(data[i] - data[j]) +
+    Math.abs(data[i + 1] - data[j + 1]) +
+    Math.abs(data[i + 2] - data[j + 2]);
+
+  // 0 = not computed yet, 1 = flat, 2 = strong edge
+  const cache = new Uint8Array(width * height);
+  const isStrong = (x: number, y: number): boolean => {
+    if (x < 1 || y < 1 || x >= width - 1 || y >= height - 1) return false;
+    const p = y * width + x;
+    if (cache[p] === 0) {
+      const i = p * 4;
+      const max = Math.max(
+        diff(i, i + 4),
+        diff(i, i - 4),
+        diff(i, i + row),
+        diff(i, i - row)
+      );
+      cache[p] = max >= 96 ? 2 : 1;
+    }
+    return cache[p] === 2;
+  };
+
+  // Odd step, so sampling never locks onto 2/4/8 px block grids.
+  const step = Math.max(1, Math.floor(Math.sqrt((width * height) / 40000))) | 1;
+  let band = 0;
+  let rippled = 0;
+
+  for (let y = 1; y < height - 1; y += step) {
+    for (let x = 1; x < width - 1; x += step) {
+      const i = (y * width + x) * 4;
+      if (data[i + 3] < 40) continue;
+
+      // Chebyshev distance to the nearest strong edge, searched up to 6 px
+      let distance = 7;
+      for (let oy = -6; oy <= 6; oy++) {
+        for (let ox = -6; ox <= 6; ox++) {
+          const d = Math.max(Math.abs(ox), Math.abs(oy));
+          if (d < distance && isStrong(x + ox, y + oy)) distance = d;
+        }
+      }
+      if (distance < 2 || distance > 6) continue;
+      band++;
+
+      let laplacian = 0;
+      for (let c = 0; c < 3; c++) {
+        laplacian += Math.abs(
+          data[i + c] -
+            0.25 *
+              (data[i + c + 4] +
+                data[i + c - 4] +
+                data[i + c + row] +
+                data[i + c - row])
+        );
+      }
+      if (laplacian >= 12) rippled++;
+    }
+  }
+
+  return band >= 50 ? rippled / band : 0;
+}
+
+/**
+ * Detects whether an uploaded raster is low-resolution (< 160px, informational),
+ * exhibits JPEG ringing / noise around edges, or has hard-aliased staircase
+ * boundaries.
  */
 export function detectRasterDegradation(
   data: Uint8ClampedArray,
@@ -96,9 +170,7 @@ export function detectRasterDegradation(
   const maxDim = Math.max(width, height);
   const isLowRes = maxDim < 160;
 
-  let noisySamples = 0;
   let totalSamples = 0;
-  let activeSamples = 0;
   let staircaseEdges = 0;
   let aaRampEdges = 0;
   let totalHighEdges = 0;
@@ -129,26 +201,8 @@ export function detectRasterDegradation(
       const dU = Math.abs(r - data[iu]) + Math.abs(g - data[iu + 1]) + Math.abs(b - data[iu + 2]);
 
       const maxDiff = Math.max(dR, dL, dD, dU);
-      const avgDiff = (dR + dL + dD + dU) / 4;
 
       if (maxDiff < 8) continue;
-      activeSamples++;
-
-      const lapR = Math.abs(
-        r - 0.25 * (data[ir] + data[il] + data[id] + data[iu])
-      );
-      const lapG = Math.abs(
-        g - 0.25 * (data[ir + 1] + data[il + 1] + data[id + 1] + data[iu + 1])
-      );
-      const lapB = Math.abs(
-        b - 0.25 * (data[ir + 2] + data[il + 2] + data[id + 2] + data[iu + 2])
-      );
-      const lapMag = lapR + lapG + lapB;
-
-      // Oscillating 1px ringing / JPEG mosquito noise near details
-      if (avgDiff >= 8 && avgDiff <= 72 && lapMag >= 7) {
-        noisySamples++;
-      }
 
       // Hard-aliased staircase vs smooth AA ramp check
       const maxX = Math.max(dR, dL);
@@ -168,24 +222,22 @@ export function detectRasterDegradation(
     }
   }
 
-  const globalNoiseRatio = totalSamples > 0 ? noisySamples / totalSamples : 0;
-  const activeNoiseRatio = activeSamples >= 25 ? noisySamples / activeSamples : 0;
   const staircaseRatio =
     totalHighEdges >= 20 ? staircaseEdges / totalHighEdges : 0;
   const aaRampRatio =
     totalHighEdges >= 20 ? aaRampEdges / totalHighEdges : 1;
 
-  const hasBlockNoise = globalNoiseRatio > 0.14 || activeNoiseRatio > 0.26;
+  const hasBlockNoise = measureEdgeRipple(data, width, height) > RIPPLE_LIMIT;
   const hasAliasing =
     staircaseRatio > 0.42 || (staircaseRatio > 0.16 && aaRampRatio < 0.12);
-  const shouldSuggestRestoration = isLowRes || hasBlockNoise || hasAliasing;
+  // Low resolution on its own is not damage: restoring a clean small image
+  // loses detail, so only real noise or hard aliasing raises the suggestion.
+  const shouldSuggestRestoration = hasBlockNoise || hasAliasing;
 
-  let recommendedMode: RasterRestorationMode = 'off';
-  if (isLowRes || globalNoiseRatio > 0.18 || activeNoiseRatio > 0.40) {
-    recommendedMode = 'strong';
-  } else if (shouldSuggestRestoration) {
-    recommendedMode = 'light';
-  }
+  // 'strong' is never suggested automatically; it stays a manual choice.
+  const recommendedMode: RasterRestorationMode = shouldSuggestRestoration
+    ? 'light'
+    : 'off';
 
   return {
     isLowRes,

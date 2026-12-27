@@ -13,6 +13,8 @@ import {
   VectorizeResult,
 } from '../engine/types';
 
+import { selectBackground } from '../engine/background';
+
 export interface VectorGapFiller {
   id: string;
   colorHex: string;
@@ -203,6 +205,21 @@ export function createVectorDocumentFromResult(
     });
   }
 
+  // Background removal: hide the chosen layers and punch real holes around them
+  const hiddenRegions = new Set<number>();
+  if (config.background?.remove) {
+    const selected = selectBackground(layers, config.background);
+    if (selected.some(Boolean)) {
+      layers.forEach((layer, i) => {
+        if (selected[i]) {
+          layer.visible = false;
+          if (layer.regionId !== undefined) hiddenRegions.add(layer.regionId);
+        }
+        layer.useCutouts = layer.holeSegs.length > 0;
+      });
+    }
+  }
+
   const gapFillers: VectorGapFiller[] = [];
   if (
     !isPureOutline &&
@@ -213,6 +230,8 @@ export function createVectorDocumentFromResult(
       if (
         edge.leftRegion >= 0 &&
         edge.rightRegion >= 0 &&
+        !hiddenRegions.has(edge.leftRegion) &&
+        !hiddenRegions.has(edge.rightRegion) &&
         edge.avgGapColorHex
       ) {
         const rgba = parseHexRgba(edge.avgGapColorHex);

@@ -13,7 +13,9 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { NodeHandleRole, VectorDocument } from '../editor/VectorDocument';
+import { NodeHandleRole, VectorDocument,
+  getLayerSvgPathD,
+} from '../editor/VectorDocument';
 import { CornerMarker } from '../engine/cornerModel';
 import { edgeToSvgPathD } from '../engine/shapesAndExport';
 import { PipelineProgress, Point2D, VectorizeResult } from '../engine/types';
@@ -27,7 +29,10 @@ import {
   PointOffset,
 } from './viewportMath';
 
-export type ViewportMode = 'vector' | 'split' | 'planar' | 'raster';
+import { BackgroundPreview } from './BackgroundPreview';
+import { BackgroundEdit } from '../engine/types';
+
+export type ViewportMode = 'vector' | 'split' | 'outline' | 'planar' | 'raster';
 export type BackdropStyle = 'checker' | 'white' | 'dark' | 'custom';
 
 interface VectorViewportProps {
@@ -58,6 +63,9 @@ interface VectorViewportProps {
   onEndNodeDrag: () => void;
   onChangeCanvasBackground: (hex: string | null) => void;
   cornerModeActive?: boolean;
+  backgroundModeActive?: boolean;
+  backgroundEdit?: BackgroundEdit;
+  onPickBackground?: (pt: Point2D) => void;
   cornerMarkers?: CornerMarker[];
   onToggleCornerType?: (marker: CornerMarker) => void;
   onResetCorner?: (marker: CornerMarker) => void;
@@ -86,6 +94,9 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
   onEndNodeDrag,
   onChangeCanvasBackground,
   cornerModeActive = false,
+  backgroundModeActive = false,
+  backgroundEdit,
+  onPickBackground,
   cornerMarkers = [],
   onToggleCornerType,
   onResetCorner,
@@ -370,6 +381,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
             [
               ['vector', 'Hasil Vektor'],
               ['split', 'Perbandingan Split'],
+              ['outline', 'Garis Luar'],
               ['planar', 'Grafik Planar'],
               ['raster', 'Raster Asli'],
             ] as Array<[ViewportMode, string]>
@@ -726,6 +738,13 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                   />
                 </div>
               )
+            ) : backgroundModeActive ? (
+              <div className="relative w-full h-full checkerboard-bg" data-testid="background-preview">
+                <div className="absolute -top-6 left-0 text-[11px] font-semibold text-slate-700 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200 pointer-events-none whitespace-nowrap">
+                  Pratinjau hapus latar
+                </div>
+                <BackgroundPreview doc={doc} edit={backgroundEdit} onPick={onPickBackground ?? (() => {})} />
+              </div>
             ) : (
             <>
             {viewMode === 'raster' && (
@@ -816,6 +835,38 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                     Vektor
                   </span>
                 </div>
+              </div>
+            )}
+
+            {viewMode === 'outline' && (
+              <div className="relative w-full h-full" data-testid="outline-preview">
+                <div className="absolute -top-6 left-0 text-[11px] font-semibold text-slate-700 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200 pointer-events-none whitespace-nowrap">
+                  Asli dengan garis vektor
+                </div>
+                <img
+                  src={rasterDataUrl}
+                  alt="Gambar asli dengan garis luar vektor"
+                  draggable={false}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain block pointer-events-none"
+                />
+                <svg
+                  viewBox={`0 0 ${w} ${h}`}
+                  className="absolute inset-0 w-full h-full pointer-events-none"
+                >
+                  {doc.layers.map((layer) =>
+                    layer.visible ? (
+                      <path
+                        key={layer.id}
+                        d={getLayerSvgPathD(layer)}
+                        fill="none"
+                        stroke="#22D3EE"
+                        strokeWidth={1.25}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    ) : null
+                  )}
+                </svg>
               </div>
             )}
 

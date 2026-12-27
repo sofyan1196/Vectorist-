@@ -44,6 +44,12 @@ import {
   VectorizerConfig,
   VectorizeResult,
 } from '../engine/types';
+import { ImageOff, Palette } from 'lucide-react';
+import { ToolMenu } from './ToolMenu';
+import {
+  applyRestorationMode,
+  applyStrongRestorationPreset,
+} from '../engine/restorationSettings';
 import {
   MlInferenceGuidance,
   MlServiceStatus,
@@ -52,7 +58,14 @@ import { CornerPanel } from './CornerPanel';
 import { EditorToolMode } from './EditorCanvas';
 import { LayerPanel } from './LayerPanel';
 
-export type InspectorTab = 'parameters' | 'sudut' | 'layers' | 'ai' | 'export';
+export type InspectorTab =
+  | 'parameters'
+  | 'sudut'
+  | 'latar'
+  | 'palet'
+  | 'layers'
+  | 'ai'
+  | 'export';
 
 interface InspectorPanelProps {
   config: VectorizerConfig;
@@ -83,6 +96,8 @@ interface InspectorPanelProps {
   mlLoading: boolean;
   onRunMlInference: () => void;
   onApplyMlRestoration: (mode: RasterRestorationMode) => void;
+  toolPanel: React.ReactNode;
+  paletteCount?: number;
   onSaveToHistory: () => void;
   savingHistory: boolean;
   historySavedFeedback: string | null;
@@ -130,6 +145,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   mlLoading,
   onRunMlInference,
   onApplyMlRestoration,
+  toolPanel,
+  paletteCount,
   onSaveToHistory,
   savingHistory,
   historySavedFeedback,
@@ -426,6 +443,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       </div>
 
       <div className="p-4 flex flex-col gap-5">
+        {(activeTab === 'latar' || activeTab === 'palet') && toolPanel}
+        {activeTab === 'parameters' && (
+          <ToolMenu
+            onOpen={(id) => setActiveTab(id as InspectorTab)}
+            items={[
+              { id: 'latar', title: 'Latar Belakang', description: 'Hapus latar dan pilih yang dipertahankan.', icon: ImageOff },
+              { id: 'palet', title: 'Palet', description: 'Pilih, gabung, dan ubah warna.', icon: Palette, count: paletteCount },
+              { id: 'sudut', title: 'Sudut', description: 'Tajamkan atau tumpulkan sudut.', icon: SplinePointer, count: cornerMarkers?.length || undefined },
+              { id: 'layers', title: 'Area', description: 'Warnai ulang, gabung, atau hapus area.', icon: Layers, count: doc?.layers.length },
+            ]}
+          />
+        )}
         {activeTab === 'sudut' && onChangeCornerEdit && onResetCornerEdit && (
           <CornerPanel
             settings={config.corner_edit}
@@ -945,27 +974,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <button
                       type="button"
                       onClick={() =>
-                        onChangeConfig({
-                          ...config,
-                          processing: {
-                            ...config.processing,
-                            restoration_mode: 'strong',
-                            palette_tolerance: Math.max(
-                              36,
-                              config.processing.palette_tolerance
-                            ),
-                            shapes: {
-                              min_area_px: Math.max(
-                                2.0,
-                                config.processing.shapes.min_area_px
-                              ),
-                            },
-                          },
-                          curve_error_tolerance: Math.max(
-                            0.75,
-                            config.curve_error_tolerance
-                          ),
-                        })
+                        onChangeConfig(applyStrongRestorationPreset(config))
                       }
                       className="text-[11px] font-medium text-blue-700 hover:text-blue-900 cursor-pointer"
                     >
@@ -984,13 +993,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         key={mode}
                         type="button"
                         onClick={() =>
-                          onChangeConfig({
-                            ...config,
-                            processing: {
-                              ...config.processing,
-                              restoration_mode: mode,
-                            },
-                          })
+                          onChangeConfig(applyRestorationMode(config, mode))
                         }
                         className={`py-1 px-2 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
                           config.processing.restoration_mode === mode

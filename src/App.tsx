@@ -40,6 +40,14 @@ import {
   detectRasterDegradation,
   RasterDegradationReport,
 } from './engine/preprocess';
+import { BackgroundPanel } from './components/BackgroundPanel';
+import { ColorToolPanel } from './components/ColorToolPanel';
+import { EMPTY_BACKGROUND, toggleBackgroundAt } from './engine/background';
+import { BackgroundEdit } from './engine/types';
+import {
+  applyRestorationMode,
+  applyStrongRestorationPreset,
+} from './engine/restorationSettings';
 import {
   assessInputResolution,
   getDimensionsForResolutionMode,
@@ -119,6 +127,21 @@ function renderScaledCanvasVariant(
     dataUrl: canvas.toDataURL('image/png'),
     sourceKey: computeRasterSignature(imageData.data, w, h),
   };
+}
+
+const AUTO_REMOVE_KEY = 'vectorist:auto-remove-bg';
+
+function readAutoRemoveBg(): boolean {
+  try {
+    return localStorage.getItem(AUTO_REMOVE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Background choices never carry over to a new image, except the auto option. */
+function initialBackground(): BackgroundEdit | undefined {
+  return readAutoRemoveBg() ? { ...EMPTY_BACKGROUND, remove: true } : undefined;
 }
 
 export default function App() {
@@ -300,14 +323,12 @@ export default function App() {
       });
       setResolutionMode('high_quality');
       const nextRev = ++nextConfigRevRef.current;
+      const cleanCfg = applyRestorationMode(config, 'off');
       const baseCfg = overrideConfig ?? {
-        ...config,
+        ...cleanCfg,
         corner_edit: undefined,
-        processing: {
-          ...config.processing,
-          palette: [],
-          restoration_mode: 'off',
-        },
+        background: initialBackground(),
+        processing: { ...cleanCfg.processing, palette: [] },
       };
       reset({
         config: baseCfg,
@@ -475,6 +496,7 @@ export default function App() {
           config: {
             ...config,
             corner_edit: undefined,
+            background: initialBackground(),
             curve_error_tolerance: autoRestore
               ? recMode === 'strong'
                 ? 0.6
@@ -568,13 +590,7 @@ export default function App() {
   const handleApplyMlRestoration = (
     mode: VectorizerConfig['processing']['restoration_mode']
   ) => {
-    setConfig((prev) => ({
-      ...prev,
-      processing: {
-        ...prev.processing,
-        restoration_mode: mode,
-      },
-    }));
+    setConfig((prev) => applyRestorationMode(prev, mode));
   };
 
   const handleRunAIAnalysis = async () => {
@@ -694,6 +710,7 @@ export default function App() {
             Math.min(96, r.palette_tolerance ?? prev.processing.palette_tolerance)
           ),
           restoration_mode: r.restoration_mode ?? prev.processing.restoration_mode,
+          restoration_backup: undefined,
           detail_level: 'custom',
           palette: nextPalette,
           shapes: {
@@ -726,20 +743,53 @@ export default function App() {
     });
   };
 
+  // The banner starts gently ('light'); the strong preset is an explicit step up.
+  const handleApplyLightRestoration = () => {
+    setConfig((prev) => applyRestorationMode(prev, 'light'));
+  };
+
   const handleApplyRestorationPreset = () => {
+    setConfig(applyStrongRestorationPreset);
+  };
+
+  const [autoRemoveBg, setAutoRemoveBg] = useState(readAutoRemoveBg);
+
+  const handleChangeAutoRemoveBg = (value: boolean) => {
+    setAutoRemoveBg(value);
+    try {
+      localStorage.setItem(AUTO_REMOVE_KEY, value ? '1' : '0');
+    } catch {
+      // private mode: the choice simply lasts for this visit
+    }
+  };
+
+  const changeBackground = (next: BackgroundEdit) => {
+    if (
+      present.hasManualDocEdits &&
+      !window.confirm('Editan manual pada node/layer akan hilang. Lanjutkan?')
+    ) {
+      return;
+    }
+    setConfig((prev) => ({ ...prev, background: next }));
+  };
+
+  const changePalette = (rules: PaletteRule[], maxColors: number) => {
+    if (
+      present.hasManualDocEdits &&
+      !window.confirm('Editan manual pada node/layer akan hilang. Lanjutkan?')
+    ) {
+      return;
+    }
     setConfig((prev) => ({
       ...prev,
-      processing: {
-        ...prev.processing,
-        restoration_mode: 'strong',
-        detail_level: 'custom',
-        palette_tolerance: Math.max(36, prev.processing.palette_tolerance),
-        shapes: {
-          min_area_px: Math.max(2.0, prev.processing.shapes.min_area_px),
-        },
-      },
-      curve_error_tolerance: Math.max(0.75, prev.curve_error_tolerance),
+      processing: { ...prev.processing, palette: rules, max_colors: maxColors },
     }));
+  };
+
+  const handlePickBackground = (pt: Point2D) => {
+    if (!doc) return;
+    const edit = config.background ?? EMPTY_BACKGROUND;
+    changeBackground(toggleBackgroundAt(doc.layers, edit, pt));
   };
 
   const formatHistoryError = (err: unknown, fallback: string): string => {
@@ -1413,7 +1463,7 @@ export default function App() {
                 </span>
                 <button
                   type="button"
-                  onClick={handleApplyRestorationPreset}
+                  onClick={handleApplyLightRestoration}
                   className="px-3 py-1.5 rounded-md bg-amber-900 hover:bg-amber-800 text-white font-medium cursor-pointer shrink-0"
                 >
                   Atasi Gambar Pecah
@@ -1446,15 +1496,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() =>
-                      setConfig((prev) => ({
-                        ...prev,
-                        curve_error_tolerance:
-                          DEFAULT_CONFIG.curve_error_tolerance,
-                        processing: {
-                          ...prev.processing,
-                          restoration_mode: 'off',
-                        },
-                      }))
+                      setConfig((prev) => applyRestorationMode(prev, 'off'))
                     }
                     className="px-2.5 py-1 rounded border border-blue-300 hover:bg-blue-100 text-blue-900 font-medium cursor-pointer"
                   >
@@ -1506,6 +1548,9 @@ export default function App() {
               onEndNodeDrag={handleEndNodeDrag}
               onChangeCanvasBackground={handleChangeCanvasBackground}
               cornerModeActive={inspectorTab === 'sudut'}
+              backgroundModeActive={inspectorTab === 'latar'}
+              backgroundEdit={config.background}
+              onPickBackground={handlePickBackground}
               cornerMarkers={cornerMarkers}
               onToggleCornerType={handleToggleCornerType}
               onResetCorner={handleResetCorner}
@@ -1538,6 +1583,34 @@ export default function App() {
               mlLoading={mlLoading}
               onRunMlInference={handleRunMlInference}
               onApplyMlRestoration={handleApplyMlRestoration}
+              paletteCount={result?.palette.filter((p) => !p.isTransparent && !p.isGapFillerColor).length}
+              toolPanel={
+                inspectorTab === 'palet' ? (
+                <ColorToolPanel
+                  palette={result?.palette ?? []}
+                  rules={config.processing.palette}
+                  maxColors={config.processing.max_colors}
+                  canUndo={canUndo}
+                  canRedo={canRedo}
+                  onBack={() => setInspectorTab('parameters')}
+                  onChange={changePalette}
+                  onUndo={undo}
+                  onRedo={redo}
+                />
+                ) : (
+                <BackgroundPanel
+                  edit={config.background ?? EMPTY_BACKGROUND}
+                  autoRemove={autoRemoveBg}
+                  canUndo={canUndo}
+                  canRedo={canRedo}
+                  onBack={() => setInspectorTab('parameters')}
+                  onChange={changeBackground}
+                  onChangeAutoRemove={handleChangeAutoRemoveBg}
+                  onUndo={undo}
+                  onRedo={redo}
+                />
+                )
+              }
               onSaveToHistory={() => void handleSaveToHistory()}
               savingHistory={historySaving}
               historySavedFeedback={historySavedFeedback}

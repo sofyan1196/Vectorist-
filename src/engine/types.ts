@@ -118,11 +118,31 @@ export interface PaletteRule {
   action: 'keep' | 'remap' | 'transparent' | 'merge';
 }
 
+export interface RestorationValues {
+  palette_tolerance: number;
+  min_area_px: number;
+  curve_error_tolerance: number;
+  detail_level?: DetailLevel;
+}
+
+/** Non-destructive background removal, applied when the document is built. */
+export interface BackgroundEdit {
+  remove: boolean;
+  mode: 'mask' | 'color';
+  points: Array<{ x: number; y: number }>; // shapes flipped one by one
+  colors: string[]; // #RRGGBBAA flipped as a whole
+}
+
 export interface VectorizerConfig {
   processing: {
     max_colors: number; // 0 = auto, 2..256
     palette_tolerance: number; // ARGB Euclidean distance tolerance (0..120)
     restoration_mode: RasterRestorationMode;
+    /** Values before/after the strong preset, so turning it off restores them. */
+    restoration_backup?: {
+      before: RestorationValues;
+      applied: RestorationValues;
+    };
     color_mode?: ColorMode;
     color_space?: ColorSpaceMetric;
     symmetry_snap?: boolean;
@@ -156,6 +176,7 @@ export interface VectorizerConfig {
   corner_threshold_deg: number; // e.g. 42 deg
   curve_error_tolerance: number; // e.g. 0.45 px
   corner_edit?: CornerEditSettings;
+  background?: BackgroundEdit;
 }
 
 export type CornerEditMode = 'auto' | 'all_sharp' | 'all_round';
