@@ -862,6 +862,44 @@ export function segmentImageColors(
           }
         }
 
+        // Fitur tipis (hanya satu warna inti di sekitarnya): piksel tepinya adalah campuran
+        // warna garis + latar. Jarak RGB terdekat bisa salah (abu-abu dikira merah).
+        if (localCoreLabels.length === 1 && dSelf > 40) {
+          const bg = localCoreLabels[0];
+          const cb = finalCentroids[bg];
+          let best = -1;
+          let bestD = 24;
+          let bestT = 0;
+          for (let c = 0; c < finalCentroids.length; c++) {
+            if (c === bg) continue;
+            const vx = finalCentroids[c].r - cb.r;
+            const vy = finalCentroids[c].g - cb.g;
+            const vz = finalCentroids[c].b - cb.b;
+            const lenSq = vx * vx + vy * vy + vz * vz;
+            if (lenSq < 1) continue;
+            // Lewati warna yang hanya campuran latar + warna lain yang lebih jauh (halo)
+            const isMix = finalCentroids.some((e, k) => {
+              const ex = e.r - cb.r, ey = e.g - cb.g, ez = e.b - cb.b;
+              const eSq = ex * ex + ey * ey + ez * ez;
+              if (k === c || k === bg || eSq <= lenSq) return false;
+              const u = (vx * ex + vy * ey + vz * ez) / eSq;
+              return u > 0 && Math.hypot(vx - u * ex, vy - u * ey, vz - u * ez) < 30;
+            });
+            if (isMix) continue;
+            const t = Math.max(0, Math.min(1, ((r - cb.r) * vx + (g - cb.g) * vy + (b - cb.b) * vz) / lenSq));
+            const d = Math.hypot(r - cb.r - t * vx, g - cb.g - t * vy, b - cb.b - t * vz);
+            if (d < bestD) {
+              bestD = d;
+              best = c;
+              bestT = t;
+            }
+          }
+          if (best >= 0) {
+            updatedLabels[i] = bestT >= 0.35 ? best : bg;
+            continue;
+          }
+        }
+
         if (localCoreLabels.length >= 2) {
           let bestPairDist = Infinity;
           let bestSnapLabel = currL;
