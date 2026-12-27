@@ -175,11 +175,69 @@ export interface GeometryReport {
   primitives: DetectedPrimitiveItem[];
 }
 
+export interface AdaptivePreprocessOptions {
+  /** Enable YCbCr chroma ringing, edge-band ringing suppression, and 8x8 deblocking. Default true when adaptive is enabled. */
+  jpeg_cleanup?: boolean;
+  /** Enforce premultiplied-alpha filtering and preserve original alpha channel. Default true when adaptive is enabled. */
+  alpha_safe_filter?: boolean;
+  /** Enable selective noise-aware bilateral/despeckle filtering with thin-detail guards. Default true when adaptive is enabled. */
+  adaptive_denoise?: boolean;
+  /** Stage 2C: Selective anti-aliasing edge reconstruction (distinguishes AA ramps from blur/JPEG ringing). Default true when adaptive is enabled. */
+  aa_reconstruct?: boolean;
+  /** Stage 2C: Edge-aware sharpening strictly clamped to [min3x3, max3x3]. Default false (opt-in feature flag). */
+  edge_sharpen?: boolean;
+  /** Stage 2C: Enhanced thin-detail guard protecting 0.6–1.5 px lines, diagonals, and short (< 10 px) features. Default true when adaptive is enabled. */
+  thin_detail_preserve?: boolean;
+  /** Stage 2C: Hole & letter counter guard (A, B, D, O, P, R, Q) plus targeted JPEG counter-interior ringing cleanup. Default true when adaptive is enabled. */
+  hole_preserve?: boolean;
+  /** Stage 2C: Edge-aware sharpening strength in [0, 1]. Default 0.3. */
+  sharpening_strength?: number;
+  /** Stage 2C: Minimum local luma gradient to activate sharpening in [0, 120]. Default 18. */
+  edge_threshold?: number;
+  /** Stage 2C: Halo & JPEG-ringing suppression weight in [0, 1]. Default 0.85. */
+  halo_protection?: number;
+  /** Stage 2C: Maximum per-channel sharpening delta in [0, 64], additionally clamped to [min3x3, max3x3]. Default 16. */
+  max_deviation?: number;
+}
+
+export interface AdaptivePreprocessSummary {
+  profile:
+    | 'CLEAN_LOGO'
+    | 'JPEG_LOGO'
+    | 'SMALL_TEXT'
+    | 'LARGE_TYPOGRAPHY'
+    | 'SOLID_ILLUSTRATION'
+    | 'DETAILED_ILLUSTRATION'
+    | 'THIN_LINE_ART'
+    | 'TRANSPARENT_ARTWORK'
+    | 'UNKNOWN';
+  secondaryProfile:
+    | 'CLEAN_LOGO'
+    | 'JPEG_LOGO'
+    | 'SMALL_TEXT'
+    | 'LARGE_TYPOGRAPHY'
+    | 'SOLID_ILLUSTRATION'
+    | 'DETAILED_ILLUSTRATION'
+    | 'THIN_LINE_ART'
+    | 'TRANSPARENT_ARTWORK'
+    | 'UNKNOWN'
+    | null;
+  confidence: number;
+  usedLegacyFallback: boolean;
+  appliedSteps: string[];
+  modifiedPixelCount: number;
+  durationMs: number;
+}
+
 export interface VectorizerConfig {
   processing: {
     max_colors: number; // 0 = auto, 2..256
     palette_tolerance: number; // ARGB Euclidean distance tolerance (0..120)
     restoration_mode: RasterRestorationMode;
+    /** Opt-in Stage 2B adaptive preprocessing. Defaults to false (legacy-safe). */
+    adaptive_preprocess?: boolean;
+    /** Optional granular feature toggles when adaptive_preprocess is true. */
+    adaptive_options?: AdaptivePreprocessOptions;
     /** Values before/after the strong preset, so turning it off restores them. */
     restoration_backup?: {
       before: RestorationValues;
@@ -374,6 +432,7 @@ export interface VectorizeResult {
   symmetryReport?: SymmetryReport;
   geometryReport?: GeometryReport;
   imageClassification?: ImageClassificationReport;
+  adaptivePreprocess?: AdaptivePreprocessSummary;
   centerlineStrokes?: CenterlineStroke[];
   stats: VectorizeStats;
 }

@@ -1,3 +1,4 @@
+import { buildAdaptiveCacheKeySegment } from './adaptivePreprocess';
 import { traceCenterlineStrokes } from './centerline';
 import { applyCorners } from './cornerModel';
 import { classifyRasterImage } from './imageClassifier';
@@ -81,13 +82,18 @@ export function vectorizeWithPipeline(
   const colorMode = config.processing.color_mode ?? 'full_color';
   const monoThreshold = config.processing.monochrome_threshold ?? -1;
 
+  const adaptiveEnabled = Boolean(config.processing.adaptive_preprocess);
+  const adaptiveOpts = config.processing.adaptive_options;
+  const adaptiveKeySeg = buildAdaptiveCacheKeySegment(adaptiveEnabled, adaptiveOpts);
+
   // ---------------- STAGE 1: PREPROCESS ----------------
   checkCancel();
   const s1Start = nowMs();
   const s1Key = `${sourceSig}|rest:${restorationMode}|cm:${colorMode}|mt:${
     colorMode === 'monochrome' ? monoThreshold : 0
-  }`;
+  }|${adaptiveKeySeg}`;
   let prep = cache.stage1?.key === s1Key ? cache.stage1.prep : null;
+  let adaptiveReport = cache.stage1?.key === s1Key ? cache.stage1.adaptiveReport : undefined;
   if (prep) {
     report.cacheHits.preprocess = true;
     emitProgress('preprocess', 20, 'Pra-pemrosesan (cache)', true);
@@ -99,9 +105,17 @@ export function vectorizeWithPipeline(
       height,
       restorationMode,
       colorMode,
-      monoThreshold
+      monoThreshold,
+      adaptiveEnabled
+        ? {
+            enabled: true,
+            options: adaptiveOpts,
+            shouldCancel: options.shouldCancel,
+          }
+        : undefined
     );
-    cache.stage1 = { key: s1Key, prep };
+    adaptiveReport = prep.adaptiveReport;
+    cache.stage1 = { key: s1Key, prep, adaptiveReport };
     cache.stage2 = null;
     cache.stage3 = null;
     cache.stage4 = null;
@@ -334,6 +348,7 @@ export function vectorizeWithPipeline(
     symmetryReport: assembled.symmetryReport,
     geometryReport: assembled.geometryReport,
     imageClassification,
+    ...(adaptiveReport ? { adaptivePreprocess: adaptiveReport } : {}),
     centerlineStrokes: centerlineResult?.strokes,
     stats: finalStats,
   };

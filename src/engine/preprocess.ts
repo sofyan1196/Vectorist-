@@ -1,12 +1,27 @@
+import { adaptivePreprocessRaster } from './adaptivePreprocess';
 import { cleanFlatRaster } from './flatCleanup';
 import { PlanarGraphData } from './planarGraph';
-import { ColorMode, CurveSegment, Point2D, RasterRestorationMode } from './types';
+import {
+  AdaptivePreprocessOptions,
+  AdaptivePreprocessSummary,
+  ColorMode,
+  CurveSegment,
+  Point2D,
+  RasterRestorationMode,
+} from './types';
 
 export interface PreprocessResult {
   data: Uint8ClampedArray;
   width: number;
   height: number;
   scale: number;
+  adaptiveReport?: AdaptivePreprocessSummary;
+}
+
+export interface PreprocessAdaptiveParams {
+  enabled?: boolean;
+  options?: AdaptivePreprocessOptions;
+  shouldCancel?: () => boolean;
 }
 
 export function computeOtsuThreshold(data: Uint8ClampedArray): number {
@@ -261,8 +276,31 @@ export function preprocessRaster(
   height: number,
   mode: RasterRestorationMode,
   colorMode: ColorMode = 'full_color',
-  monochromeThreshold = -1
+  monochromeThreshold = -1,
+  adaptive?: PreprocessAdaptiveParams
 ): PreprocessResult {
+  if (adaptive?.enabled) {
+    const res = adaptivePreprocessRaster(src, width, height, {
+      options: adaptive.options,
+      shouldCancel: adaptive.shouldCancel,
+    });
+    if (res.summary.usedLegacyFallback) {
+      const legacy = preprocessRaster(src, width, height, mode, colorMode, monochromeThreshold);
+      return {
+        ...legacy,
+        adaptiveReport: res.summary,
+      };
+    }
+    const transformed = applyColorModeTransform(res.data, colorMode, monochromeThreshold);
+    return {
+      data: transformed,
+      width: res.width,
+      height: res.height,
+      scale: res.scale,
+      adaptiveReport: res.summary,
+    };
+  }
+
   if (mode === 'off') {
     const transformed = applyColorModeTransform(src, colorMode, monochromeThreshold);
     return { data: transformed, width, height, scale: 1 };

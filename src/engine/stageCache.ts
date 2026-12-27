@@ -1,11 +1,12 @@
 import { PreprocessResult } from './preprocess';
 import { PlanarGraphData, PlanarTopologyData } from './planarGraph';
 import { ThinRidgeRibbon } from './thinRidges';
-import { PaletteEntry } from './types';
+import { AdaptivePreprocessSummary, PaletteEntry } from './types';
 
 export interface Stage1CacheEntry {
   key: string;
   prep: PreprocessResult;
+  adaptiveReport?: AdaptivePreprocessSummary;
 }
 
 export interface Stage2CacheEntry {
