@@ -445,7 +445,7 @@ export function detectParameterizedShape(
           ? 0
           : Math.min(
               Math.min(w, h) * 0.45,
-              Math.max(2, Math.sqrt((bboxArea - area) / (4 - Math.PI)))
+              Math.max(2, Math.sqrt(Math.max(0, bboxArea - trueArea) / (4 - Math.PI)))
             );
       // Either all 4 corners are sharp (plain rect) or none of the 4 corners are sharp (symmetric rounded_rect)
       const isConsistentRect =

@@ -215,9 +215,16 @@ export function preprocessRaster(
     return { data: transformed, width, height, scale: 1 };
   }
 
-  // 1. Edge-preserving bilateral denoise in native space (tight sigmaColor prevents distinct hues/outlines from bleeding)
-  let work = applyBilateralFilter(
-    src,
+  // 1. In strong mode, suppress isolated 1px JPEG mosquito/ringing outliers first
+  // so 2x upsampling does not magnify compression dots into vector islands.
+  let work =
+    mode === 'strong'
+      ? applyOutlierDespeckle3x3(src, width, height)
+      : src;
+
+  // 2. Edge-preserving bilateral denoise in native space (tight sigmaColor prevents distinct hues/outlines from bleeding)
+  work = applyBilateralFilter(
+    work,
     width,
     height,
     mode === 'strong' ? 2 : 1,
@@ -250,6 +257,88 @@ export function preprocessRaster(
   work = applyGaussian3x3(work, width, height, mode === 'strong' ? 0.36 : 0.20);
   const transformed = applyColorModeTransform(work, colorMode, monochromeThreshold);
   return { data: transformed, width, height, scale: 1 };
+}
+
+/**
+ * Selective 3x3 median despeckle: replaces a pixel with its 3x3 median ONLY when
+ * it is an isolated outlier (<= 1 similar 8-neighbor within RGB distance 30).
+ * Eliminates JPEG mosquito ringing specks before 2x upsampling while preserving
+ * 1-2px outlines, thin strokes, and sharp corners intact.
+ */
+function applyOutlierDespeckle3x3(
+  src: Uint8ClampedArray,
+  width: number,
+  height: number
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(src);
+  if (width < 3 || height < 3) return out;
+
+  const rs = new Uint8Array(9);
+  const gs = new Uint8Array(9);
+  const bs = new Uint8Array(9);
+  const as = new Uint8Array(9);
+
+  const sort9 = (arr: Uint8Array) => {
+    for (let i = 1; i < 9; i++) {
+      const v = arr[i];
+      let j = i - 1;
+      while (j >= 0 && arr[j] > v) {
+        arr[j + 1] = arr[j];
+        j--;
+      }
+      arr[j + 1] = v;
+    }
+  };
+
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const cIdx = (y * width + x) * 4;
+      const cr = src[cIdx];
+      const cg = src[cIdx + 1];
+      const cb = src[cIdx + 2];
+      const ca = src[cIdx + 3];
+
+      let similar = 0;
+      let k = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const row = (y + dy) * width;
+        for (let dx = -1; dx <= 1; dx++) {
+          const idx = (row + (x + dx)) * 4;
+          const nr = src[idx];
+          const ng = src[idx + 1];
+          const nb = src[idx + 2];
+          const na = src[idx + 3];
+          rs[k] = nr;
+          gs[k] = ng;
+          bs[k] = nb;
+          as[k] = na;
+          k++;
+          if (dx !== 0 || dy !== 0) {
+            const dr = nr - cr;
+            const dg = ng - cg;
+            const db = nb - cb;
+            const da = na - ca;
+            if (dr * dr + dg * dg + db * db + da * da <= 900) {
+              similar++;
+            }
+          }
+        }
+      }
+
+      if (similar <= 1) {
+        sort9(rs);
+        sort9(gs);
+        sort9(bs);
+        sort9(as);
+        out[cIdx] = rs[4];
+        out[cIdx + 1] = gs[4];
+        out[cIdx + 2] = bs[4];
+        out[cIdx + 3] = as[4];
+      }
+    }
+  }
+
+  return out;
 }
 
 function applyBilateralFilter(

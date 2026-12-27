@@ -230,3 +230,133 @@ test('Real-world degradation benchmark logs metrics on noisy/WA-compressed & rot
   assert.ok(waMetrics.iou >= 0.92, `Expected WA-compressed noisy badge IoU >= 0.92, got ${waMetrics.iou}`);
   assert.ok(waRes.palette.length <= 6, `Expected Oklab + light restoration to collapse noise into <= 6 colors, got ${waRes.palette.length}`);
 });
+
+test('rounded rectangle corner radius uses trueArea (no over-rounding from chordal polygon area loss)', () => {
+  const w = 220;
+  const h = 160;
+  const buf = makeBuf(w, h, 248, 250, 252);
+  const bx0 = 30;
+  const by0 = 26;
+  const bx1 = w - 30;
+  const by1 = h - 26;
+  const r = 18;
+  for (let y = by0 - 1; y <= by1 + 1; y++) {
+    for (let x = bx0 - 1; x <= bx1 + 1; x++) {
+      let cov = 0;
+      for (let sy = 0; sy < 4; sy++) {
+        const py = y + (sy + 0.5) * 0.25;
+        for (let sx = 0; sx < 4; sx++) {
+          const px = x + (sx + 0.5) * 0.25;
+          const dx = Math.max(bx0 + r - px, 0, px - (bx1 - r));
+          const dy = Math.max(by0 + r - py, 0, py - (by1 - r));
+          if (dx * dx + dy * dy <= r * r) cov++;
+        }
+      }
+      if (cov > 0) {
+        const t = cov / 16;
+        setPx(
+          buf,
+          w,
+          h,
+          x,
+          y,
+          Math.round(248 * (1 - t) + 22 * t),
+          Math.round(250 * (1 - t) + 42 * t),
+          Math.round(252 * (1 - t) + 78 * t)
+        );
+      }
+    }
+  }
+  const cfg = cloneConfig();
+  const res = vectorizeImageData(buf, w, h, cfg);
+  const rxMatch = res.svg.match(/<rect[^>]*\brx="([0-9.]+)"/);
+  assert.ok(rxMatch, `Expected fitted rounded <rect rx="..."> in SVG, got: ${res.svg.slice(0, 400)}`);
+  const fittedRx = parseFloat(rxMatch[1]);
+  assert.ok(
+    Math.abs(fittedRx - r) <= 1.5,
+    `Expected rounded rect radius near ${r}, got ${fittedRx}`
+  );
+});
+
+test('low-quality JPG logo collapses noise-split shades and mosquito specks under strong restoration + bounded max_colors', () => {
+  const w = 240;
+  const h = 180;
+  const clean = makeBuf(w, h, 248, 250, 252);
+  const bx0 = 30, by0 = 30, bx1 = w - 30, by1 = h - 30, rad = 18;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = Math.max(bx0 + rad - x, 0, x - (bx1 - rad));
+      const dy = Math.max(by0 + rad - y, 0, y - (by1 - rad));
+      if (dx * dx + dy * dy <= rad * rad) setPx(clean, w, h, x, y, 22, 42, 78);
+      if (Math.hypot(x - w * 0.36, y - h * 0.5) <= 34) setPx(clean, w, h, x, y, 220, 38, 38);
+      if (Math.abs(x - w * 0.67) + Math.abs(y - h * 0.5) <= 32) setPx(clean, w, h, x, y, 245, 180, 24);
+      if (x >= w * 0.25 && x <= w * 0.75 && y >= h * 0.72 && y <= h * 0.78) setPx(clean, w, h, x, y, 255, 255, 255);
+    }
+  }
+
+  // Deterministic 4:2:0 chroma bleed + 8x8 DCT block shift + mosquito edge ringing
+  const jpg = new Uint8ClampedArray(clean);
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0xffffffff - 0.5;
+  };
+  for (let y = 0; y < h; y += 2) {
+    for (let x = 0; x < w; x += 2) {
+      let sr = 0, sg = 0, sb = 0, cnt = 0;
+      for (let dy = 0; dy < 2 && y + dy < h; dy++) {
+        for (let dx = 0; dx < 2 && x + dx < w; dx++) {
+          const i = ((y + dy) * w + (x + dx)) * 4;
+          sr += clean[i]; sg += clean[i + 1]; sb += clean[i + 2]; cnt++;
+        }
+      }
+      sr /= cnt; sg /= cnt; sb /= cnt;
+      for (let dy = 0; dy < 2 && y + dy < h; dy++) {
+        for (let dx = 0; dx < 2 && x + dx < w; dx++) {
+          const i = ((y + dy) * w + (x + dx)) * 4;
+          const lum = 0.299 * clean[i] + 0.587 * clean[i + 1] + 0.114 * clean[i + 2];
+          const alum = 0.299 * sr + 0.587 * sg + 0.114 * sb;
+          jpg[i] = Math.max(0, Math.min(255, Math.round(sr + (lum - alum))));
+          jpg[i + 1] = Math.max(0, Math.min(255, Math.round(sg + (lum - alum))));
+          jpg[i + 2] = Math.max(0, Math.min(255, Math.round(sb + (lum - alum))));
+        }
+      }
+    }
+  }
+  for (let by = 0; by < h; by += 8) {
+    for (let bx = 0; bx < w; bx += 8) {
+      let minL = 255, maxL = 0;
+      for (let dy = 0; dy < 8 && by + dy < h; dy++) {
+        for (let dx = 0; dx < 8 && bx + dx < w; dx++) {
+          const i = ((by + dy) * w + (bx + dx)) * 4;
+          const l = 0.299 * jpg[i] + 0.587 * jpg[i + 1] + 0.114 * jpg[i + 2];
+          if (l < minL) minL = l;
+          if (l > maxL) maxL = l;
+        }
+      }
+      const isEdgeBlock = maxL - minL > 50;
+      const blockShift = Math.round(rand() * 14);
+      for (let dy = 0; dy < 8 && by + dy < h; dy++) {
+        for (let dx = 0; dx < 8 && bx + dx < w; dx++) {
+          const i = ((by + dy) * w + (bx + dx)) * 4;
+          const ring = isEdgeBlock
+            ? Math.round(Math.sin(dx * 2.1 + dy * 1.4) * 28 + rand() * 52)
+            : Math.round(rand() * 12);
+          jpg[i] = Math.max(0, Math.min(255, jpg[i] + blockShift + ring + (isEdgeBlock && rand() > 0.3 ? 42 : 0)));
+          jpg[i + 1] = Math.max(0, Math.min(255, jpg[i + 1] + blockShift - ring));
+          jpg[i + 2] = Math.max(0, Math.min(255, jpg[i + 2] + blockShift + Math.round(ring * 0.85)));
+        }
+      }
+    }
+  }
+
+  const cfg = cloneConfig();
+  cfg.processing.restoration_mode = 'strong';
+  cfg.processing.color_space = 'oklab';
+  cfg.processing.max_colors = 6;
+  cfg.processing.shapes.min_area_px = 5;
+  const res = vectorizeImageData(jpg, w, h, cfg);
+  assert.ok(res.palette.length <= 4, `Expected <= 4 clean colors after centroid dedupe, got ${res.palette.length} (${res.palette.map((p) => p.displayHex).join(', ')})`);
+  assert.ok(res.stats.outputShapes <= 12, `Expected <= 12 shapes on restored JPG logo, got ${res.stats.outputShapes}`);
+  assert.ok(res.svg.length < 16000, `Expected compact SVG < 16KB on restored JPG logo, got ${res.svg.length} bytes`);
+});

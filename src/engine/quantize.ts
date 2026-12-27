@@ -659,10 +659,26 @@ export function segmentImageColors(
     }
   }
 
-  // Deduplicate centroids that converged too close
+  // Deduplicate centroids that converged too close (or split a flat fill on JPEG block noise).
+  // Use a conservative fraction of tolerance capped at 18 so distinct dark/pastel pairs stay intact
+  // while near-identical noise shades (delta RGB ~6-15) collapse cleanly back into one flat fill.
+  const dedupeDist =
+    maxColors > 0
+      ? Math.max(4, Math.min(18, tolerance * 0.58))
+      : 4;
   const uniqueCentroids: RgbaColor[] = [];
-  for (const c of centroids) {
-    if (!uniqueCentroids.some((u) => argbDistance(u, c) < 4)) {
+  for (let i = 0; i < centroids.length; i++) {
+    const c = centroids[i];
+    const isLocked = i < lockedColors.length;
+    if (
+      isLocked ||
+      !uniqueCentroids.some((u) => {
+        if (colorSpace === 'oklab') {
+          return metric(u, c) < dedupeDist;
+        }
+        return argbDistance(u, c) < dedupeDist;
+      })
+    ) {
       uniqueCentroids.push(c);
     }
   }
