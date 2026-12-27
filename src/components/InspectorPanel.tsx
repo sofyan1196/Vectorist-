@@ -532,7 +532,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <div className="text-xs font-semibold text-slate-900">
                 Preset Kualitas Rekonstruksi
               </div>
-              <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+              <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
                 {QUALITY_PRESET_LIST.map((preset) => {
                   const active = config.processing.quality_preset === preset.id;
                   return (
@@ -585,7 +585,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <div className="text-xs font-medium text-slate-800 mb-1.5">
                     Mode Warna Vektor
                   </div>
-                  <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+                  <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
                     {(
                       [
                         ['full_color', 'Penuh'],
@@ -722,7 +722,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       {config.processing.detail_level ?? 'custom'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+                  <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
                     {(
                       [
                         ['low', 'Rendah'],
@@ -985,12 +985,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       Preset Gambar Pecah
                     </button>
                   </div>
-                  <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+                  <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
                     {(
                       [
                         ['off', 'Normal'],
                         ['light', 'Ringan'],
                         ['strong', 'Kuat'],
+                        ['flat', 'Logo/Teks'],
                       ] as Array<[RasterRestorationMode, string]>
                     ).map(([mode, label]) => (
                       <button
@@ -1052,7 +1053,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <div className="text-[11px] text-slate-700 mb-1">
                       Optimasi Path (path_optimization)
                     </div>
-                    <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+                    <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
                       {(
                         [
                           ['minimal', 'Minimal'],
@@ -1179,7 +1180,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <div className="font-mono text-[11px] text-slate-700 mb-1">
                   output.draw_style
                 </div>
-                <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+                <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
                   <button
                     type="button"
                     onClick={() =>
