@@ -2685,7 +2685,7 @@ function fitSmoothSpan(
         const segsA = fitCubicSplineSchneider(arcA, fitTol, tAt0, { x: -tAt1.x, y: -tAt1.y });
         const segsB = fitCubicSplineSchneider(arcB, fitTol, tAt1, { x: -tAt0.x, y: -tAt0.y });
         const combined = [...segsA, ...segsB];
-        if (combined.length >= 3) {
+        if (combined.length >= 2) {
           const overrideRing = combined.map((s) => ({ ...s.p0 }));
           overrideRing.push({ ...combined[0].p0 });
           return { segments: combined, overrideRing };
@@ -3331,7 +3331,7 @@ function fitCubicSplineSchneider(
     const count = hi - lo + 1;
     const chordLen = Math.hypot(p3.x - p0.x, p3.y - p0.y);
 
-    if (count === 2 || chordLen < 0.2) {
+    if (count === 2 || (chordLen < 0.2 && count < 8)) {
       const h = chordLen / 3;
       out.push({
         type: 'cubic',

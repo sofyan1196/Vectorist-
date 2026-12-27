@@ -445,8 +445,7 @@ export default function App() {
           hqVariant.imageData.height
         );
         const recMode = degradation.recommendedMode ?? 'off';
-        const autoRestore =
-          degradation.shouldSuggestRestoration && recMode !== 'off';
+        const autoRestore: boolean = false;
 
         setSource({
           highQuality: hqVariant,
