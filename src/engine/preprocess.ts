@@ -1,3 +1,4 @@
+import { cleanFlatRaster } from './flatCleanup';
 import { PlanarGraphData } from './planarGraph';
 import { ColorMode, CurveSegment, Point2D, RasterRestorationMode } from './types';
 
@@ -265,6 +266,15 @@ export function preprocessRaster(
   if (mode === 'off') {
     const transformed = applyColorModeTransform(src, colorMode, monochromeThreshold);
     return { data: transformed, width, height, scale: 1 };
+  }
+
+  // Grafis warna datar: perbesar dan pertajam ke palet asli. Foto, gradasi,
+  // atau transparan mengembalikan null dan diproses tanpa restorasi.
+  if (mode === 'flat') {
+    const transformed = applyColorModeTransform(src, colorMode, monochromeThreshold);
+    return (
+      cleanFlatRaster(transformed, width, height, 1800) ?? { data: transformed, width, height, scale: 1 }
+    );
   }
 
   // 1. In strong mode, suppress isolated 1px JPEG mosquito/ringing outliers first

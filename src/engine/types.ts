@@ -14,7 +14,7 @@ export type ColorSpaceMetric = 'redmean' | 'oklab';
 export type ShapeStacking = 'cutouts' | 'stacked';
 export type DxfCompatibilityLevel = 'R12' | 'R2000' | 'R2018';
 
-export type RasterRestorationMode = 'off' | 'light' | 'strong';
+export type RasterRestorationMode = 'off' | 'light' | 'strong' | 'flat';
 export type ColorMode =
   | 'full_color'
   | 'limited_color'
