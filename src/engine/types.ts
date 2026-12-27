@@ -219,6 +219,7 @@ export interface PlanarEdge {
   segments: CurveSegment[];
   isClosedLoop: boolean;
   avgGapColorHex: string | null;
+  cornerEdited?: boolean; // set by applyCorners; such shapes are never exported as primitives
 }
 
 export type ParameterizedShapeKind =

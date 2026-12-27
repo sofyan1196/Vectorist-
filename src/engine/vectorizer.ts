@@ -271,26 +271,13 @@ export function vectorizeWithPipeline(
   const isCenterline = config.output.draw_style === 'centerline';
   const effectiveGraph =
     !isCenterline && config.corner_edit
-      ? applyCorners(graph, config.corner_edit)
+      ? applyCorners(graph, config.corner_edit, { width, height })
       : graph;
-  const effectiveConfig: VectorizerConfig =
-    effectiveGraph !== graph && !config.output.parameterized_shapes.flatten
-      ? {
-          ...config,
-          output: {
-            ...config.output,
-            parameterized_shapes: {
-              ...config.output.parameterized_shapes,
-              flatten: true,
-            },
-          },
-        }
-      : config;
   const assembled = assembleShapesAndExport(
     effectiveGraph,
     width,
     height,
-    effectiveConfig,
+    config,
     startMs
   );
   const centerlineResult = isCenterline

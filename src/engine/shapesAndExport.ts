@@ -728,11 +728,12 @@ export function assembleShapesAndExport(
     );
     const outerLoop = sorted[0];
     const holeLoops = sorted.slice(1);
-    const parameterized = detectParameterizedShape(
-      outerLoop,
-      graph.edges,
-      holeLoops.length > 0
+    const cornerEdited = outerLoop.edgeRefs.some(
+      (ref) => graph.edges[ref.edgeId]?.cornerEdited
     );
+    const parameterized = cornerEdited
+      ? null
+      : detectParameterizedShape(outerLoop, graph.edges, holeLoops.length > 0);
 
     shapes.push({
       id: shapeIdCounter++,

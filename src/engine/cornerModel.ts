@@ -22,6 +22,14 @@ const DEFAULT_RADIUS_MAX_PX = 2;
 const DEFAULT_RADIUS_ARM_RATIO = 0.4;
 const MAX_RADIUS_ARM_RATIO = 0.45;
 const ARC_SAMPLES = 24;
+// A short curve counts as a corner only if it bends far more tightly than its neighbours.
+const NEIGHBOR_CURVATURE_MAX_RATIO = 0.35;
+const CANVAS_CORNER_TOL_PX = 0.6;
+
+export interface CanvasSize {
+  width: number;
+  height: number;
+}
 
 export const DEFAULT_CORNER_EDIT: CornerEditSettings = {
   mode: 'auto',
@@ -625,6 +633,13 @@ function detectEdgeCorners(
 
       const prevIdx = (k - 1 + m) % m;
       const nextIdx = (k + 1) % m;
+      const curvature = turnDeg / Math.max(segLengths[k], 1e-6);
+      const neighborCurvature = Math.max(
+        angleBetweenDeg(tOuts[prevIdx], tIns[prevIdx]) / Math.max(segLengths[prevIdx], 1e-6),
+        angleBetweenDeg(tOuts[nextIdx], tIns[nextIdx]) / Math.max(segLengths[nextIdx], 1e-6)
+      );
+      if (neighborCurvature > curvature * NEIGHBOR_CURVATURE_MAX_RATIO) continue;
+
       const pEnd = getSegmentEnd(seg);
       const apex = getValidSharpApex(
         seg.p0,
@@ -633,7 +648,8 @@ function detectEdgeCorners(
         tIns[k],
         MAX_SHARP_INTERSECTION_PX
       );
-      const pos = apex ?? segmentMidpoint(seg);
+      if (!apex) continue; // cannot be toggled, so do not offer it
+      const pos = apex;
       const shortestArm = Math.min(segLengths[prevIdx], segLengths[nextIdx]);
       const score = turnDeg * Math.min(shortestArm, 10);
 
@@ -689,6 +705,14 @@ function detectEdgeCorners(
   return { candidates, segLengths, tOuts, tIns };
 }
 
+function isCanvasCorner(x: number, y: number, canvas?: CanvasSize): boolean {
+  if (!canvas) return false;
+  const near = (v: number, edge: number) => Math.abs(v - edge) <= CANVAS_CORNER_TOL_PX;
+  return (
+    (near(x, 0) || near(x, canvas.width)) && (near(y, 0) || near(y, canvas.height))
+  );
+}
+
 function findMatchingManual(
   x: number,
   y: number,
@@ -708,7 +732,8 @@ function findMatchingManual(
 
 function resolveAllCorners(
   graph: PlanarGraphData,
-  settings: CornerEditSettings
+  settings: CornerEditSettings,
+  canvas?: CanvasSize
 ): {
   resolved: ResolvedCorner[];
   edgeMeta: Array<{
@@ -726,7 +751,9 @@ function resolveAllCorners(
 
   for (let ei = 0; ei < graph.edges.length; ei++) {
     const det = detectEdgeCorners(graph.edges[ei], ei);
-    candidates.push(...det.candidates);
+    candidates.push(
+      ...det.candidates.filter((c) => !isCanvasCorner(c.x, c.y, canvas))
+    );
     edgeMeta.push({
       segLengths: det.segLengths,
       tOuts: det.tOuts,
@@ -831,10 +858,11 @@ export interface CornerMarker extends DetectedCorner {
 
 export function listCorners(
   graph: PlanarGraphData,
-  settings?: Partial<CornerEditSettings> | null
+  settings?: Partial<CornerEditSettings> | null,
+  canvas?: CanvasSize
 ): DetectedCorner[] {
   const norm = normalizeSettings(settings);
-  const { resolved } = resolveAllCorners(graph, norm);
+  const { resolved } = resolveAllCorners(graph, norm, canvas);
   return resolved.map((c) => ({
     x: c.x,
     y: c.y,
@@ -849,7 +877,8 @@ export function listCorners(
 
 export function listCornerMarkersFromEdges(
   edges: PlanarEdge[],
-  settings?: Partial<CornerEditSettings> | null
+  settings?: Partial<CornerEditSettings> | null,
+  canvas?: CanvasSize
 ): CornerMarker[] {
   const dummyGraph: PlanarGraphData = {
     regions: new Map(),
@@ -861,7 +890,7 @@ export function listCornerMarkersFromEdges(
     smoothNodes: 0,
   };
   const norm = normalizeSettings(settings);
-  const { resolved, edgeMeta } = resolveAllCorners(dummyGraph, norm);
+  const { resolved, edgeMeta } = resolveAllCorners(dummyGraph, norm, canvas);
 
   return resolved.map((c) => {
     const edge = edges[c.edgeIndex];
@@ -983,14 +1012,15 @@ export function listCornerMarkersFromEdges(
 
 export function applyCorners(
   graph: PlanarGraphData,
-  settings?: Partial<CornerEditSettings> | null
+  settings?: Partial<CornerEditSettings> | null,
+  canvas?: CanvasSize
 ): PlanarGraphData {
   if (isDefaultCornerEdit(settings)) {
     return graph;
   }
 
   const norm = normalizeSettings(settings);
-  const { resolved, edgeMeta } = resolveAllCorners(graph, norm);
+  const { resolved, edgeMeta } = resolveAllCorners(graph, norm, canvas);
   if (resolved.length === 0) {
     return graph;
   }
@@ -1273,6 +1303,7 @@ export function applyCorners(
     return {
       ...edge,
       segments: newSegments,
+      cornerEdited: true,
     };
   });
 

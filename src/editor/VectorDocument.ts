@@ -192,9 +192,7 @@ export function createVectorDocumentFromResult(
       colorHex: sh.colorHex,
       areaPx: sh.areaPx,
       parameterized: sh.parameterized ? { ...sh.parameterized } : null,
-      flattenParameterized:
-        config.output.parameterized_shapes.flatten ||
-        Boolean(result.baseEdges),
+      flattenParameterized: config.output.parameterized_shapes.flatten,
       outerSegs,
       holeSegs,
       useCutouts:

@@ -93,6 +93,8 @@ export const CornerOverlay: React.FC<CornerOverlayProps> = ({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
   const lastTapRef = useRef<{ id: string; time: number } | null>(null);
+  // Touch double-taps are handled on pointerdown; ignore the dblclick that browsers add.
+  const lastPointerTypeRef = useRef<string>('mouse');
 
   // Screen-constant pixel unit in SVG coordinates
   const px = 1 / Math.max(zoom, 0.05);
@@ -119,6 +121,7 @@ export const CornerOverlay: React.FC<CornerOverlayProps> = ({
     marker: CornerMarker
   ) => {
     e.stopPropagation();
+    lastPointerTypeRef.current = e.pointerType;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
 
     // Touch double-tap detection
@@ -186,6 +189,7 @@ export const CornerOverlay: React.FC<CornerOverlayProps> = ({
     marker: CornerMarker
   ) => {
     e.stopPropagation();
+    lastPointerTypeRef.current = e.pointerType;
     if (e.pointerType === 'touch') {
       const now = Date.now();
       if (
@@ -260,6 +264,7 @@ export const CornerOverlay: React.FC<CornerOverlayProps> = ({
                 onPointerDown={(e) => handleSharpPointerDown(e, marker)}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
+                  if (lastPointerTypeRef.current === 'touch') return;
                   onToggleCornerType(marker);
                 }}
               >
@@ -318,6 +323,7 @@ export const CornerOverlay: React.FC<CornerOverlayProps> = ({
                 onPointerDown={(e) => handleArcPointerDown(e, marker)}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
+                  if (lastPointerTypeRef.current === 'touch') return;
                   onToggleCornerType(marker);
                 }}
               >

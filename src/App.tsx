@@ -302,6 +302,7 @@ export default function App() {
       const nextRev = ++nextConfigRevRef.current;
       const baseCfg = overrideConfig ?? {
         ...config,
+        corner_edit: undefined,
         processing: {
           ...config.processing,
           palette: [],
@@ -473,6 +474,7 @@ export default function App() {
         reset({
           config: {
             ...config,
+            corner_edit: undefined,
             curve_error_tolerance: autoRestore
               ? recMode === 'strong'
                 ? 0.6
@@ -1050,8 +1052,13 @@ export default function App() {
   const cornerMarkers = useMemo<CornerMarker[]>(() => {
     if (inspectorTab !== 'sudut' || !result) return [];
     const baseEdges = result.baseEdges ?? result.edges;
-    return listCornerMarkersFromEdges(baseEdges, config.corner_edit);
-  }, [inspectorTab, result, config.corner_edit]);
+    const img = activeVariant?.imageData;
+    return listCornerMarkersFromEdges(
+      baseEdges,
+      config.corner_edit,
+      img ? { width: img.width, height: img.height } : undefined
+    );
+  }, [inspectorTab, result, config.corner_edit, activeVariant]);
 
   const applyCornerEditCommitted = useCallback(
     (next: CornerEditSettings | undefined) => {

@@ -589,3 +589,78 @@ test('default corner_edit matches omitting corner_edit identically, and stage4 c
   assert.equal(resCenterWithEdit.svg, resCenterNoEdit.svg);
   assert.equal(resCenterWithEdit.dxf, resCenterNoEdit.dxf);
 });
+
+function blankGraph(edge: any): any {
+  return {
+    regions: new Map(),
+    edges: [edge],
+    loopsByRegion: new Map(),
+    removedNoiseShapes: 0,
+    vertexCount: 0,
+    sharpCorners: 0,
+    smoothNodes: 0,
+  };
+}
+
+function closedEdge(segments: any[]): any {
+  return {
+    id: 0,
+    leftRegion: 0,
+    rightRegion: -1,
+    startVertex: segments[0].p0,
+    endVertex: segments[0].p0,
+    rawPoints: [],
+    simplifiedPoints: [],
+    cornerIndices: [],
+    segments,
+    isClosedLoop: true,
+    avgGapColorHex: null,
+  };
+}
+
+test('a small smooth circle has no corners, so all_sharp leaves it round', () => {
+  const r = 4;
+  const k = 0.5523 * r;
+  const cubic = (p0: number[], p1: number[], p2: number[], p3: number[]) => ({
+    type: 'cubic',
+    p0: { x: p0[0], y: p0[1] },
+    p1: { x: p1[0], y: p1[1] },
+    p2: { x: p2[0], y: p2[1] },
+    p3: { x: p3[0], y: p3[1] },
+  });
+  const graph = blankGraph(
+    closedEdge([
+      cubic([14, 10], [14, 10 + k], [10 + k, 14], [10, 14]),
+      cubic([10, 14], [10 - k, 14], [6, 10 + k], [6, 10]),
+      cubic([6, 10], [6, 10 - k], [10 - k, 6], [10, 6]),
+      cubic([10, 6], [10 + k, 6], [14, 10 - k], [14, 10]),
+    ])
+  );
+  assert.equal(listCorners(graph).length, 0);
+});
+
+test('the four canvas corners are never counted or rounded', () => {
+  const line = (a: number, b: number, c: number, d: number) => ({
+    type: 'line',
+    p0: { x: a, y: b },
+    p1: { x: c, y: d },
+  });
+  const graph = blankGraph(
+    closedEdge([
+      line(0, 0, 100, 0),
+      line(100, 0, 100, 50),
+      line(100, 50, 0, 50),
+      line(0, 50, 0, 0),
+    ])
+  );
+  const canvas = { width: 100, height: 50 };
+  assert.equal(listCorners(graph, undefined, canvas).length, 0);
+  const settings = {
+    mode: 'all_round' as const,
+    sharpCount: null,
+    radiusMode: 'default' as const,
+    relative: 0,
+    manual: [],
+  };
+  assert.equal(applyCorners(graph, settings, canvas), graph);
+});
