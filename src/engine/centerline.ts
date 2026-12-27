@@ -253,7 +253,7 @@ function perpDistance(p: Point2D, a: Point2D, b: Point2D): number {
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
-function rdpSimplify(pts: Point2D[], epsilon: number): Point2D[] {
+export function rdpSimplify(pts: Point2D[], epsilon: number): Point2D[] {
   if (pts.length <= 2) return pts;
   let maxDist = -1;
   let maxIdx = 0;

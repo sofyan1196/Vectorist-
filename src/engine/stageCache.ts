@@ -1,5 +1,6 @@
 import { PreprocessResult } from './preprocess';
 import { PlanarGraphData, PlanarTopologyData } from './planarGraph';
+import { ThinRidgeRibbon } from './thinRidges';
 import { PaletteEntry } from './types';
 
 export interface Stage1CacheEntry {
@@ -18,6 +19,7 @@ export interface Stage2CacheEntry {
 export interface Stage3CacheEntry {
   key: string;
   topology: PlanarTopologyData;
+  thinRibbons?: ThinRidgeRibbon[];
 }
 
 export interface Stage4CacheEntry {

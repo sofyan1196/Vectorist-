@@ -6,6 +6,10 @@ import { preprocessRaster, scalePlanarGraph } from './preprocess';
 import { detectBorderBackgroundColor, segmentImageColors } from './quantize';
 import { assembleShapesAndExport } from './shapesAndExport';
 import {
+  detectThinSubpixelRidges,
+  injectThinRidgeRibbons,
+} from './thinRidges';
+import {
   computeRasterSignature,
   JobCancelledError,
   PipelineStageCache,
@@ -189,16 +193,27 @@ export function vectorizeWithPipeline(
   const s3Start = nowMs();
   const s3Key = `${s2Key}|area:${config.processing.shapes.min_area_px}|sub:${config.subpixel_precision}`;
   let topology = cache.stage3?.key === s3Key ? cache.stage3.topology : null;
+  let thinRibbons = cache.stage3?.key === s3Key ? cache.stage3.thinRibbons ?? [] : [];
   if (topology) {
     report.cacheHits.planar_graph = true;
     emitProgress('planar_graph', 65, 'Grafik vektor planar (cache)', true);
   } else {
     emitProgress('planar_graph', 56, 'Membangun grafik vektor planar...', false);
+    const ridgeRes = config.subpixel_precision
+      ? detectThinSubpixelRidges(
+          prep.data,
+          prep.width,
+          prep.height,
+          s2.labelMap,
+          s2.palette
+        )
+      : { cleanedLabelMap: s2.labelMap, ribbons: [] };
+    thinRibbons = ridgeRes.ribbons;
     topology = extractPlanarTopology(
       prep.data,
       prep.width,
       prep.height,
-      s2.labelMap,
+      ridgeRes.cleanedLabelMap,
       s2.alphaMap,
       paletteHexes,
       {
@@ -207,7 +222,7 @@ export function vectorizeWithPipeline(
         sampleScale: prep.scale,
       }
     );
-    cache.stage3 = { key: s3Key, topology };
+    cache.stage3 = { key: s3Key, topology, thinRibbons };
     cache.stage4 = null;
     emitProgress('planar_graph', 68, 'Topologi planar selesai', false);
   }
@@ -244,6 +259,9 @@ export function vectorizeWithPipeline(
       allowedCurves: config.output.allowed_curves,
       pathOptimization: pathOpt,
     });
+    if (thinRibbons.length > 0) {
+      graph = injectThinRidgeRibbons(graph, thinRibbons, 1);
+    }
     if (prep.scale !== 1) {
       scalePlanarGraph(graph, 1 / prep.scale);
     }
