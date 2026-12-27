@@ -58,7 +58,7 @@ export const GeometryOverlay: React.FC<GeometryOverlayProps> = ({
           y1={0}
           x2={symmetryReport.axisX}
           y2={height}
-          stroke={symActive && edit.symmetry.horizontal ? '#2563EB' : '#64748B'}
+          stroke={symActive && edit.symmetry.horizontal ? 'var(--color-path)' : '#6B6B6B'}
           strokeWidth={symActive && edit.symmetry.horizontal ? 1.8 : 1.15}
           strokeDasharray="6 4"
           vectorEffect="non-scaling-stroke"
@@ -71,7 +71,7 @@ export const GeometryOverlay: React.FC<GeometryOverlayProps> = ({
           y1={symmetryReport.axisY}
           x2={width}
           y2={symmetryReport.axisY}
-          stroke={symActive && edit.symmetry.vertical ? '#0891B2' : '#64748B'}
+          stroke={symActive && edit.symmetry.vertical ? '#0891B2' : '#6B6B6B'}
           strokeWidth={symActive && edit.symmetry.vertical ? 1.8 : 1.15}
           strokeDasharray="6 4"
           vectorEffect="non-scaling-stroke"
@@ -84,8 +84,8 @@ export const GeometryOverlay: React.FC<GeometryOverlayProps> = ({
             cx={symmetryReport.axisX}
             cy={symmetryReport.axisY}
             r={3.5}
-            fill={symActive ? '#2563EB' : '#FFFFFF'}
-            stroke={symActive ? '#FFFFFF' : '#475569'}
+            fill={symActive ? 'var(--color-path)' : '#FFFFFF'}
+            stroke={symActive ? '#FFFFFF' : '#6B6B6B'}
             strokeWidth={1.25}
             vectorEffect="non-scaling-stroke"
           />
@@ -110,8 +110,8 @@ export const GeometryOverlay: React.FC<GeometryOverlayProps> = ({
                     y={b.minY}
                     width={bw}
                     height={bh}
-                    fill={isEqualized ? 'rgba(245, 158, 11, 0.12)' : 'rgba(59, 130, 246, 0.06)'}
-                    stroke={isEqualized ? '#D97706' : '#3B82F6'}
+                    fill={isEqualized ? 'rgba(240, 180, 76, 0.14)' : 'rgba(255, 79, 160, 0.08)'}
+                    stroke={isEqualized ? 'var(--color-warning)' : 'var(--color-path)'}
                     strokeWidth={isEqualized ? 1.75 : 1.15}
                     strokeDasharray={isEqualized ? undefined : '4 3'}
                     vectorEffect="non-scaling-stroke"
@@ -129,7 +129,7 @@ export const GeometryOverlay: React.FC<GeometryOverlayProps> = ({
             edit.enabled &&
             !disabledKinds.has(p.kind) &&
             !disabledIds.has(p.regionId);
-          const color = isActive ? '#10B981' : '#475569';
+          const color = isActive ? 'var(--color-success)' : '#6B6B6B';
           const rot =
             Math.abs(p.rotationDeg) >= 0.25
               ? `rotate(${p.rotationDeg} ${p.cx} ${p.cy})`

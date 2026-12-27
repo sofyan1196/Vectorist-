@@ -22,6 +22,7 @@ interface PalettePanelProps {
   onChangeTolerance: (val: number) => void;
   onAddPaletteRule: (rule: Omit<PaletteRule, 'id'>) => void;
   onRemovePaletteRule: (id: string) => void;
+  embedded?: boolean;
 }
 
 export const PalettePanel: React.FC<PalettePanelProps> = ({
@@ -36,6 +37,7 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
   onChangeTolerance,
   onAddPaletteRule,
   onRemovePaletteRule,
+  embedded = false,
 }) => {
   const [mergeSource, setMergeSource] = useState<string | null>(null);
 
@@ -55,17 +57,21 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
     setMergeSource(null);
   };
 
+  const containerClass = embedded
+    ? 'flex flex-col gap-5'
+    : 'bg-surface-1 border border-hairline rounded-xl p-4 flex flex-col gap-5';
+
   return (
-    <aside className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-5">
+    <aside className={containerClass}>
       <div>
         <div className="flex items-center justify-between mb-2.5">
-          <h2 className="text-sm font-semibold text-slate-900">
+          <h2 className="text-sm font-semibold text-ink">
             Sumber Gambar Raster
           </h2>
           <button
             type="button"
             onClick={onTriggerUpload}
-            className="text-xs font-medium text-blue-600 hover:text-blue-700 inline-flex items-center gap-1 cursor-pointer"
+            className="text-xs font-medium text-primary-text hover:underline inline-flex items-center gap-1 min-h-[44px] md:min-h-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
           >
             <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Pilih File</span>
@@ -73,9 +79,9 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
         </div>
 
         {uploadedFileName && (
-          <div className="mb-2.5 px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-center justify-between gap-2">
+          <div className="mb-2.5 px-3 py-2 rounded-lg bg-surface-2 border border-path/50 text-xs text-ink flex items-center justify-between gap-2">
             <span className="truncate font-medium">{uploadedFileName}</span>
-            <span className="text-blue-700 shrink-0">Kustom</span>
+            <span className="text-primary-text shrink-0">Kustom</span>
           </div>
         )}
 
@@ -87,18 +93,23 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
                 key={sample.id}
                 type="button"
                 onClick={() => onSelectSample(sample)}
-                className={`w-full text-left px-3 py-2 rounded-lg border transition-colors cursor-pointer ${
+                className={`w-full text-left px-3 py-2 min-h-[44px] md:min-h-0 rounded-lg border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
                   isSelected
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-200'
+                    ? 'bg-surface-3 text-ink border-path'
+                    : 'bg-surface-2 hover:bg-surface-3 text-ink border-hairline'
                 }`}
               >
-                <div className="text-xs font-semibold truncate">
-                  {sample.name}
+                <div className="flex items-center gap-2">
+                  {isSelected && (
+                    <span className="w-1.5 h-1.5 bg-path shrink-0" aria-hidden="true" />
+                  )}
+                  <div className="text-xs font-semibold truncate">
+                    {sample.name}
+                  </div>
                 </div>
                 <div
-                  className={`text-[11px] truncate mt-0.5 ${
-                    isSelected ? 'text-slate-300' : 'text-slate-500'
+                  className={`text-xs truncate mt-0.5 ${
+                    isSelected ? 'text-ink-muted' : 'text-ink-subtle'
                   }`}
                 >
                   {sample.subtitle}
@@ -109,20 +120,20 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
         </div>
       </div>
 
-      <div className="border-t border-slate-200 pt-4">
+      <div className="border-t border-hairline pt-4">
         <div className="flex items-center justify-between mb-2">
-          <h2 className="text-sm font-semibold text-slate-900">
+          <h2 className="text-sm font-semibold text-ink">
             Palet &amp; Segmentasi ARGB
           </h2>
-          <span className="font-mono text-xs tabular-nums text-slate-500">
+          <span className="font-mono text-xs tabular-nums text-ink-subtle">
             {palette.length} warna
           </span>
         </div>
 
         <div className="mb-3">
-          <div className="flex items-center justify-between text-xs text-slate-600 mb-1">
+          <div className="flex items-center justify-between text-xs text-ink-muted mb-1">
             <label htmlFor="argb-tolerance">Toleransi Jarak ARGB</label>
-            <span className="font-mono tabular-nums font-medium text-slate-900">
+            <span className="font-mono tabular-nums font-medium text-ink">
               {paletteTolerance}
             </span>
           </div>
@@ -134,15 +145,15 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
             step={2}
             value={paletteTolerance}
             onChange={(e) => onChangeTolerance(Number(e.target.value))}
-            className="w-full accent-blue-600 cursor-pointer"
+            className="w-full accent-primary cursor-pointer"
           />
-          <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+          <p className="text-xs text-ink-subtle mt-1 leading-snug">
             Turunkan nilai jika warna mirip ikut tergabung; naikkan untuk meredam bintik JPEG.
           </p>
         </div>
 
         {mergeSource && (
-          <div className="mb-2.5 px-2.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-center justify-between gap-2">
+          <div className="mb-2.5 px-2.5 py-2 rounded-lg bg-surface-2 border border-warning/50 text-xs text-warning flex items-center justify-between gap-2">
             <span>Pilih warna tujuan penggabungan</span>
             <button
               type="button"
@@ -156,7 +167,7 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
 
         <div className="flex flex-col gap-1.5 max-h-[260px] overflow-y-auto pr-1">
           {palette.length === 0 ? (
-            <p className="text-xs text-slate-500 py-2">
+            <p className="text-xs text-ink-subtle py-2">
               Tidak ada warna aktif (semua dipetakan ke transparan).
             </p>
           ) : (
@@ -165,15 +176,15 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
               return (
                 <div
                   key={entry.hex}
-                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs ${
+                  className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs ${
                     isMergePending
-                      ? 'border-amber-400 bg-amber-50'
-                      : 'border-slate-200 bg-slate-50/70'
+                      ? 'border-warning bg-surface-2'
+                      : 'border-hairline bg-surface-2'
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <span
-                      className="w-4 h-4 rounded border border-slate-300 shrink-0"
+                      className="w-7 h-7 rounded border border-hairline-strong shrink-0"
                       style={{
                         backgroundColor: entry.displayHex,
                         opacity: entry.alpha / 255,
@@ -181,16 +192,16 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
                       title={entry.hex}
                     />
                     <div className="min-w-0">
-                      <div className="font-mono text-[11px] font-medium text-slate-900 truncate">
+                      <div className="font-mono text-xs font-medium text-ink truncate">
                         {entry.hex}
                       </div>
-                      <div className="font-mono text-[10px] tabular-nums text-slate-500">
+                      <div className="font-mono text-xs tabular-nums text-ink-subtle">
                         {entry.percentage.toFixed(1)}%
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-0.5 shrink-0 ml-auto">
                     <button
                       type="button"
                       aria-label={`Kunci warna ${entry.hex}`}
@@ -203,8 +214,8 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
                           action: 'keep',
                         })
                       }
-                      className={`p-1.5 rounded hover:bg-slate-200 transition-colors cursor-pointer ${
-                        entry.locked ? 'text-blue-600' : 'text-slate-500'
+                      className={`w-11 h-11 md:w-7 md:h-7 inline-flex items-center justify-center rounded hover:bg-surface-3 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
+                        entry.locked ? 'text-primary-text' : 'text-ink-subtle hover:text-ink'
                       }`}
                     >
                       {entry.locked ? (
@@ -219,22 +230,22 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
                       aria-label={`Gabungkan warna ${entry.hex}`}
                       title="Gabungkan ke warna lain"
                       onClick={() => handleMergeClick(entry.hex)}
-                      className={`p-1.5 rounded hover:bg-slate-200 transition-colors cursor-pointer ${
-                        isMergePending ? 'text-amber-600' : 'text-slate-500'
+                      className={`w-11 h-11 md:w-7 md:h-7 inline-flex items-center justify-center rounded hover:bg-surface-3 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
+                        isMergePending ? 'text-warning' : 'text-ink-subtle hover:text-ink'
                       }`}
                     >
                       <Merge className="w-3.5 h-3.5" />
                     </button>
 
                     <label
-                      className="p-1.5 rounded hover:bg-slate-200 text-slate-500 transition-colors cursor-pointer"
+                      className="w-11 h-11 md:w-7 md:h-7 inline-flex items-center justify-center rounded hover:bg-surface-3 text-ink-subtle transition-colors cursor-pointer"
                       title="Petakan ulang warna"
                     >
                       <span className="sr-only">
                         Petakan ulang warna {entry.hex}
                       </span>
                       <span
-                        className="block w-3.5 h-3.5 rounded-full border border-slate-400"
+                        className="block w-3.5 h-3.5 rounded-full border border-hairline-strong"
                         style={{ backgroundColor: entry.displayHex }}
                       />
                       <input
@@ -264,7 +275,7 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
                           action: 'transparent',
                         })
                       }
-                      className="p-1.5 rounded hover:bg-rose-100 text-slate-500 hover:text-rose-700 transition-colors cursor-pointer"
+                      className="w-11 h-11 md:w-7 md:h-7 inline-flex items-center justify-center rounded hover:bg-surface-3 text-ink-subtle hover:text-danger transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
                     >
                       <Eraser className="w-3.5 h-3.5" />
                     </button>
@@ -276,17 +287,17 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
         </div>
 
         {paletteRules.length > 0 && (
-          <div className="mt-3 pt-3 border-t border-slate-200">
-            <div className="text-xs font-medium text-slate-700 mb-1.5">
+          <div className="mt-3 pt-3 border-t border-hairline">
+            <div className="text-xs font-medium text-ink-muted mb-1.5">
               Aturan Palet Aktif ({paletteRules.length})
             </div>
             <div className="flex flex-col gap-1">
               {paletteRules.map((rule) => (
                 <div
                   key={rule.id}
-                  className="flex items-center justify-between gap-2 text-[11px] font-mono bg-slate-50 border border-slate-200 rounded px-2 py-1"
+                  className="flex items-center justify-between gap-2 text-xs font-mono bg-surface-2 border border-hairline rounded px-2 py-1"
                 >
-                  <span className="truncate text-slate-700">
+                  <span className="truncate text-ink-muted">
                     {rule.sourceHex} →{' '}
                     {rule.action === 'transparent'
                       ? '#00000000'
@@ -298,7 +309,7 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
                     type="button"
                     aria-label={`Hapus aturan ${rule.sourceHex}`}
                     onClick={() => onRemovePaletteRule(rule.id)}
-                    className="text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                    className="text-ink-subtle hover:text-danger cursor-pointer shrink-0"
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
@@ -309,9 +320,9 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
         )}
 
         {gapFillerColors.length > 0 && (
-          <div className="mt-3 pt-3 border-t border-slate-200">
-            <div className="text-[11px] text-slate-600 leading-relaxed">
-              <span className="font-medium text-slate-800">
+          <div className="mt-3 pt-3 border-t border-hairline">
+            <div className="text-xs text-ink-subtle leading-relaxed">
+              <span className="font-medium text-ink">
                 Warna Campuran Gap Filler ({gapFillerColors.length}):
               </span>{' '}
               dihasilkan di belakang batas bertetangga untuk mencegah celah
@@ -322,7 +333,7 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
                 <span
                   key={hex}
                   title={`Gap filler: ${hex}`}
-                  className="w-3.5 h-3.5 rounded border border-slate-300"
+                  className="w-3.5 h-3.5 rounded border border-hairline-strong"
                   style={{ backgroundColor: hex.slice(0, 7) }}
                 />
               ))}

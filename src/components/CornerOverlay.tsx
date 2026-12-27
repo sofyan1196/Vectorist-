@@ -224,10 +224,10 @@ export const CornerOverlay: React.FC<CornerOverlayProps> = ({
         const isManual = marker.manual;
 
         const strokeColor = isManual
-          ? '#2563EB'
+          ? 'var(--color-path)'
           : isSharp
-            ? '#10B981'
-            : '#FACC15';
+            ? '#4CC38A'
+            : '#F0B44C';
 
         const fillet =
           isDraggingThis && dragState
@@ -283,7 +283,7 @@ export const CornerOverlay: React.FC<CornerOverlayProps> = ({
                     marker.x + marker.armOutDir.x * armLen
                   } ${marker.y + marker.armOutDir.y * armLen}`}
                   fill="none"
-                  stroke="#0F172A"
+                  stroke="#141414"
                   strokeWidth={isActive ? 5.2 : 4.2}
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -311,7 +311,7 @@ export const CornerOverlay: React.FC<CornerOverlayProps> = ({
                       marker.x - diamondHalf
                     },${marker.y}`}
                     fill={strokeColor}
-                    stroke="#0F172A"
+                    stroke="#141414"
                     strokeWidth={1.6}
                     vectorEffect="non-scaling-stroke"
                   />
@@ -346,7 +346,7 @@ export const CornerOverlay: React.FC<CornerOverlayProps> = ({
                 <path
                   d={`M ${fillet.pEnter.x} ${fillet.pEnter.y} C ${fillet.cp1.x} ${fillet.cp1.y} ${fillet.cp2.x} ${fillet.cp2.y} ${fillet.pExit.x} ${fillet.pExit.y}`}
                   fill="none"
-                  stroke="#0F172A"
+                  stroke="#141414"
                   strokeWidth={isActive ? 5.6 : 4.8}
                   strokeLinecap="round"
                   vectorEffect="non-scaling-stroke"
@@ -366,7 +366,7 @@ export const CornerOverlay: React.FC<CornerOverlayProps> = ({
                     cy={fillet.mid.y}
                     r={circleR}
                     fill={strokeColor}
-                    stroke="#0F172A"
+                    stroke="#141414"
                     strokeWidth={1.6}
                     vectorEffect="non-scaling-stroke"
                   />
@@ -392,17 +392,17 @@ export const CornerOverlay: React.FC<CornerOverlayProps> = ({
                   cx={resetX}
                   cy={resetY}
                   r={resetR}
-                  fill="#FFFFFF"
-                  stroke="#2563EB"
+                  fill="#1C1C1C"
+                  stroke="var(--color-path)"
                   strokeWidth={1.5}
                   vectorEffect="non-scaling-stroke"
                 />
                 <text
                   x={resetX}
-                  y={resetY + 3.5 * px}
+                  y={resetY + 4 * px}
                   textAnchor="middle"
-                  fill="#1D4ED8"
-                  fontSize={11 * px}
+                  fill="var(--color-primary-text)"
+                  fontSize={12 * px}
                   fontWeight={700}
                   className="select-none pointer-events-none"
                 >
@@ -415,21 +415,21 @@ export const CornerOverlay: React.FC<CornerOverlayProps> = ({
             {isDraggingThis && dragState && (
               <g className="pointer-events-none">
                 <rect
-                  x={fillet.mid.x - 24 * px}
-                  y={fillet.mid.y - 28 * px}
-                  width={48 * px}
-                  height={16 * px}
+                  x={fillet.mid.x - 29 * px}
+                  y={fillet.mid.y - 31 * px}
+                  width={58 * px}
+                  height={19 * px}
                   rx={4 * px}
-                  fill="#0F172A"
-                  opacity={0.92}
+                  fill="#141414"
+                  opacity={0.94}
                 />
                 <text
                   x={fillet.mid.x}
-                  y={fillet.mid.y - 16.5 * px}
+                  y={fillet.mid.y - 17.5 * px}
                   textAnchor="middle"
-                  fill="#FFFFFF"
-                  fontSize={9.5 * px}
-                  fontFamily="ui-monospace, monospace"
+                  fill="#F2F2F2"
+                  fontSize={12 * px}
+                  fontFamily="Geist Mono, ui-monospace, monospace"
                 >
                   {dragState.previewRadius.toFixed(1)}px
                 </text>

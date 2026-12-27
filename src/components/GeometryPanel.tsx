@@ -83,15 +83,15 @@ export const GeometryPanel: React.FC<GeometryPanelProps> = ({
   };
 
   const buttonClass =
-    'px-2.5 py-1.5 border border-slate-200 rounded-md disabled:opacity-40 cursor-pointer hover:bg-slate-50';
+    'px-2.5 py-1.5 bg-surface-2 border border-hairline-strong text-ink rounded-lg disabled:opacity-40 cursor-pointer hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text';
 
   return (
-    <div className="flex flex-col gap-3 text-xs text-slate-800">
+    <div className="flex flex-col gap-3 text-xs text-ink">
       {section === 'menu' ? (
         <button
           type="button"
           onClick={onBack}
-          className="self-start inline-flex items-center gap-1 text-blue-700 font-medium cursor-pointer"
+          className="self-start inline-flex items-center gap-1 text-primary-text hover:underline font-medium cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
         >
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" /> Semua alat
         </button>
@@ -99,14 +99,14 @@ export const GeometryPanel: React.FC<GeometryPanelProps> = ({
         <button
           type="button"
           onClick={() => onChangeSection('menu')}
-          className="self-start inline-flex items-center gap-1 text-blue-700 font-medium cursor-pointer"
+          className="self-start inline-flex items-center gap-1 text-primary-text hover:underline font-medium cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
         >
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" /> Geometri
         </button>
       )}
 
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-lg font-semibold text-slate-900">
+        <h3 className="text-lg font-semibold text-ink">
           {section === 'menu'
             ? 'Geometri'
             : section === 'symmetry'
@@ -117,78 +117,78 @@ export const GeometryPanel: React.FC<GeometryPanelProps> = ({
         </h3>
       </div>
 
-      <label className="flex items-center gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
+      <label className="flex items-center gap-2 p-2.5 rounded-lg bg-surface-2 border border-hairline cursor-pointer">
         <input
           type="checkbox"
           checked={edit.enabled}
           onChange={(e) => onChange({ ...edit, enabled: e.target.checked })}
-          className="rounded accent-blue-600 w-4 h-4 cursor-pointer"
+          className="rounded accent-primary w-4 h-4 cursor-pointer"
         />
-        <span className="font-medium text-slate-900">Aktifkan geometri</span>
+        <span className="font-medium text-ink">Aktifkan geometri</span>
       </label>
 
       {section === 'menu' && (
         <div
-          className={`flex flex-col gap-1 ${edit.enabled ? '' : 'opacity-55'}`}
+          className={`flex flex-col gap-1.5 ${edit.enabled ? '' : 'opacity-55'}`}
         >
           <button
             type="button"
             onClick={() => onChangeSection('symmetry')}
-            className="flex items-center gap-3 text-left p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer"
+            className="flex items-center gap-3 text-left p-2.5 rounded-lg bg-surface-2 border border-hairline hover:bg-surface-3 cursor-pointer"
           >
-            <Sparkles className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
+            <Sparkles className="w-4 h-4 text-primary-text shrink-0" aria-hidden="true" />
             <span className="flex-1 min-w-0">
-              <span className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+              <span className="flex items-center gap-2 text-xs font-semibold text-ink">
                 Simetri
-                <span className="px-1.5 rounded-full bg-slate-100 text-[10px] text-slate-600 tabular-nums">
+                <span className="px-1.5 rounded-full bg-surface-1 border border-hairline text-xs text-ink-muted tabular-nums">
                   {symCount}
                 </span>
               </span>
-              <span className="block text-[11px] text-slate-500 truncate">
+              <span className="block text-xs text-ink-subtle truncate">
                 {symmetryReport?.summary ?? 'Belum ada analisis simetri.'}
               </span>
             </span>
-            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+            <ChevronRight className="w-4 h-4 text-ink-subtle shrink-0" aria-hidden="true" />
           </button>
 
           <button
             type="button"
             onClick={() => onChangeSection('repeated')}
-            className="flex items-center gap-3 text-left p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer"
+            className="flex items-center gap-3 text-left p-2.5 rounded-lg bg-surface-2 border border-hairline hover:bg-surface-3 cursor-pointer"
           >
-            <Copy className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+            <Copy className="w-4 h-4 text-warning shrink-0" aria-hidden="true" />
             <span className="flex-1 min-w-0">
-              <span className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+              <span className="flex items-center gap-2 text-xs font-semibold text-ink">
                 Bentuk berulang
-                <span className="px-1.5 rounded-full bg-slate-100 text-[10px] text-slate-600 tabular-nums">
+                <span className="px-1.5 rounded-full bg-surface-1 border border-hairline text-xs text-ink-muted tabular-nums">
                   {repeatedGroups.length}
                 </span>
               </span>
-              <span className="block text-[11px] text-slate-500">
+              <span className="block text-xs text-ink-subtle">
                 Kelompok bentuk mirip warna &amp; ukuran.
               </span>
             </span>
-            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+            <ChevronRight className="w-4 h-4 text-ink-subtle shrink-0" aria-hidden="true" />
           </button>
 
           <button
             type="button"
             onClick={() => onChangeSection('simplified')}
-            className="flex items-center gap-3 text-left p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer"
+            className="flex items-center gap-3 text-left p-2.5 rounded-lg bg-surface-2 border border-hairline hover:bg-surface-3 cursor-pointer"
           >
-            <Shapes className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+            <Shapes className="w-4 h-4 text-success shrink-0" aria-hidden="true" />
             <span className="flex-1 min-w-0">
-              <span className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+              <span className="flex items-center gap-2 text-xs font-semibold text-ink">
                 Bentuk disederhanakan
-                <span className="px-1.5 rounded-full bg-slate-100 text-[10px] text-slate-600 tabular-nums">
+                <span className="px-1.5 rounded-full bg-surface-1 border border-hairline text-xs text-ink-muted tabular-nums">
                   {primitives.length}
                 </span>
               </span>
-              <span className="block text-[11px] text-slate-500">
+              <span className="block text-xs text-ink-subtle">
                 Lingkaran, elips, persegi, segitiga &amp; bintang.
               </span>
             </span>
-            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+            <ChevronRight className="w-4 h-4 text-ink-subtle shrink-0" aria-hidden="true" />
           </button>
         </div>
       )}
@@ -197,22 +197,22 @@ export const GeometryPanel: React.FC<GeometryPanelProps> = ({
         <div
           className={`flex flex-col gap-2.5 ${edit.enabled ? '' : 'opacity-50 pointer-events-none'}`}
         >
-          <p className="text-[11px] text-slate-600 leading-relaxed">
+          <p className="text-xs text-ink-muted leading-relaxed">
             {symmetryReport?.summary ?? 'Tidak ada data simetri.'}
           </p>
 
-          <div className="grid grid-cols-2 gap-2 text-[11px] bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+          <div className="grid grid-cols-2 gap-2 text-xs bg-surface-2 border border-hairline rounded-lg p-2.5">
             <div>
-              <div className="text-slate-500">Horizontal</div>
-              <div className="font-mono font-semibold tabular-nums text-slate-900">
+              <div className="text-ink-subtle">Horizontal</div>
+              <div className="font-mono font-semibold tabular-nums text-ink">
                 {symmetryReport
                   ? `${Math.round(symmetryReport.horizontalScore * 100)}%`
                   : '—'}
               </div>
             </div>
             <div>
-              <div className="text-slate-500">Vertikal</div>
-              <div className="font-mono font-semibold tabular-nums text-slate-900">
+              <div className="text-ink-subtle">Vertikal</div>
+              <div className="font-mono font-semibold tabular-nums text-ink">
                 {symmetryReport
                   ? `${Math.round(symmetryReport.verticalScore * 100)}%`
                   : '—'}
@@ -230,14 +230,14 @@ export const GeometryPanel: React.FC<GeometryPanelProps> = ({
                   symmetry: { ...edit.symmetry, enabled: e.target.checked },
                 })
               }
-              className="rounded accent-blue-600 w-4 h-4 cursor-pointer"
+              className="rounded accent-primary w-4 h-4 cursor-pointer"
             />
-            <span className="font-medium">Aktifkan penyesuaian simetri</span>
+            <span className="font-medium text-ink">Aktifkan penyesuaian simetri</span>
           </label>
 
           <div className="flex flex-col gap-2 pl-6">
             <label
-              className={`flex items-center gap-2 ${
+              className={`flex items-center gap-2 text-ink-muted ${
                 edit.symmetry.enabled && symmetryReport?.hasHorizontal
                   ? 'cursor-pointer'
                   : 'opacity-50'
@@ -253,18 +253,18 @@ export const GeometryPanel: React.FC<GeometryPanelProps> = ({
                     symmetry: { ...edit.symmetry, horizontal: e.target.checked },
                   })
                 }
-                className="rounded accent-blue-600 w-3.5 h-3.5"
+                className="rounded accent-primary w-3.5 h-3.5"
               />
               <span>
                 Cermin Horizontal{' '}
                 {!symmetryReport?.hasHorizontal && (
-                  <span className="text-[10px] text-slate-400">(tidak terdeteksi)</span>
+                  <span className="text-xs text-ink-subtle">(tidak terdeteksi)</span>
                 )}
               </span>
             </label>
 
             <label
-              className={`flex items-center gap-2 ${
+              className={`flex items-center gap-2 text-ink-muted ${
                 edit.symmetry.enabled && symmetryReport?.hasVertical
                   ? 'cursor-pointer'
                   : 'opacity-50'
@@ -280,12 +280,12 @@ export const GeometryPanel: React.FC<GeometryPanelProps> = ({
                     symmetry: { ...edit.symmetry, vertical: e.target.checked },
                   })
                 }
-                className="rounded accent-cyan-600 w-3.5 h-3.5"
+                className="rounded accent-cyan-500 w-3.5 h-3.5"
               />
               <span>
                 Cermin Vertikal{' '}
                 {!symmetryReport?.hasVertical && (
-                  <span className="text-[10px] text-slate-400">(tidak terdeteksi)</span>
+                  <span className="text-xs text-ink-subtle">(tidak terdeteksi)</span>
                 )}
               </span>
             </label>
@@ -297,11 +297,11 @@ export const GeometryPanel: React.FC<GeometryPanelProps> = ({
         <div
           className={`flex flex-col gap-2 ${edit.enabled ? '' : 'opacity-50 pointer-events-none'}`}
         >
-          <p className="text-[11px] text-slate-500">
+          <p className="text-xs text-ink-subtle">
             Centang kelompok untuk menyamakan ukuran bentuk primitif di dalamnya.
           </p>
           {repeatedGroups.length === 0 ? (
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-500">
+            <div className="p-3 rounded-lg bg-surface-2 border border-hairline text-xs text-ink-subtle">
               Tidak ada kelompok bentuk berulang terdeteksi pada gambar ini.
             </div>
           ) : (
@@ -317,25 +317,25 @@ export const GeometryPanel: React.FC<GeometryPanelProps> = ({
                     key={group.id}
                     className={`flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer ${
                       checked
-                        ? 'bg-amber-50 border-amber-300'
-                        : 'bg-white border-slate-200 hover:bg-slate-50'
+                        ? 'bg-surface-3 border-warning/60'
+                        : 'bg-surface-2 border-hairline hover:bg-surface-3'
                     }`}
                   >
                     <input
                       type="checkbox"
                       checked={checked}
                       onChange={() => toggleGroup(group.id)}
-                      className="rounded accent-amber-600 w-3.5 h-3.5 shrink-0 cursor-pointer"
+                      className="rounded accent-warning w-3.5 h-3.5 shrink-0 cursor-pointer"
                     />
                     <span
-                      className="w-4 h-4 rounded-sm border border-slate-300 shrink-0"
+                      className="w-4 h-4 rounded-sm border border-hairline-strong shrink-0"
                       style={{ backgroundColor: group.colorHex.slice(0, 7) }}
                     />
                     <span className="flex-1 min-w-0">
-                      <span className="block font-medium text-slate-900 truncate">
+                      <span className="block font-medium text-ink truncate">
                         {label} ({group.regionIds.length} bentuk)
                       </span>
-                      <span className="block text-[10px] font-mono tabular-nums text-slate-500">
+                      <span className="block text-xs font-mono tabular-nums text-ink-subtle">
                         ~{Math.round(group.avgWidth)}×{Math.round(group.avgHeight)} px
                       </span>
                     </span>
@@ -351,11 +351,11 @@ export const GeometryPanel: React.FC<GeometryPanelProps> = ({
         <div
           className={`flex flex-col gap-2 ${edit.enabled ? '' : 'opacity-50 pointer-events-none'}`}
         >
-          <p className="text-[11px] text-slate-500">
+          <p className="text-xs text-ink-subtle">
             Matikan jenis bentuk jika ingin mengekspornya sebagai kurva bebas.
           </p>
           {primitiveBuckets.length === 0 ? (
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-500">
+            <div className="p-3 rounded-lg bg-surface-2 border border-hairline text-xs text-ink-subtle">
               Tidak ada bentuk primitif geometris terdeteksi.
             </div>
           ) : (
@@ -367,8 +367,8 @@ export const GeometryPanel: React.FC<GeometryPanelProps> = ({
                     key={kind}
                     className={`flex items-center justify-between gap-2 p-2 rounded-lg border cursor-pointer ${
                       isKindEnabled
-                        ? 'bg-emerald-50/70 border-emerald-200'
-                        : 'bg-slate-50 border-slate-200 text-slate-500'
+                        ? 'bg-surface-3 border-success/50'
+                        : 'bg-surface-2 border-hairline text-ink-subtle'
                     }`}
                   >
                     <span className="flex items-center gap-2">
@@ -376,13 +376,13 @@ export const GeometryPanel: React.FC<GeometryPanelProps> = ({
                         type="checkbox"
                         checked={isKindEnabled}
                         onChange={(e) => togglePrimitiveKind(kind, e.target.checked)}
-                        className="rounded accent-emerald-600 w-3.5 h-3.5 cursor-pointer"
+                        className="rounded accent-success w-3.5 h-3.5 cursor-pointer"
                       />
-                      <span className="font-medium text-slate-900">
+                      <span className="font-medium text-ink">
                         {PRIMITIVE_KIND_LABELS[kind]}
                       </span>
                     </span>
-                    <span className="px-1.5 rounded-full bg-white border border-slate-200 text-[10px] font-mono tabular-nums text-slate-700">
+                    <span className="px-1.5 rounded-full bg-surface-1 border border-hairline text-xs font-mono tabular-nums text-ink-muted">
                       {count}
                     </span>
                   </label>
@@ -393,7 +393,7 @@ export const GeometryPanel: React.FC<GeometryPanelProps> = ({
         </div>
       )}
 
-      <div className="flex gap-2 pt-1 border-t border-slate-100">
+      <div className="flex gap-2 pt-2 border-t border-hairline">
         <button
           type="button"
           disabled={!canUndo}

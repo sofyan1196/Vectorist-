@@ -54,15 +54,15 @@ export const ColorToolPanel: React.FC<ColorToolPanelProps> = ({
     setDraft(entry.displayHex);
   };
 
-  const button = 'px-2.5 py-1.5 border border-slate-200 rounded-md disabled:opacity-40 cursor-pointer';
+  const button = 'px-2.5 py-1.5 bg-surface-2 border border-hairline-strong hover:bg-surface-3 text-ink rounded-lg disabled:opacity-40 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text';
 
   return (
-    <div className="flex flex-col gap-3 text-xs text-slate-800">
-      <button type="button" onClick={onBack} className="self-start inline-flex items-center gap-1 text-blue-700 font-medium cursor-pointer">
+    <div className="flex flex-col gap-3 text-xs text-ink">
+      <button type="button" onClick={onBack} className="self-start inline-flex items-center gap-1 text-primary-text hover:underline font-medium cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text">
         <ArrowLeft className="w-3.5 h-3.5" /> Semua alat
       </button>
-      <h3 className="text-lg font-semibold text-slate-900">
-        Palet <span className="text-xs font-normal text-slate-500">{colors.length} warna</span>
+      <h3 className="text-lg font-semibold text-ink">
+        Palet <span className="text-xs font-normal text-ink-subtle tabular-nums">{colors.length} warna</span>
       </h3>
 
       <div className="flex flex-wrap items-center justify-center gap-2 py-2">
@@ -77,8 +77,8 @@ export const ColorToolPanel: React.FC<ColorToolPanelProps> = ({
               aria-label={`Warna ${entry.displayHex}`}
               aria-pressed={picked === entry.hex}
               onClick={() => handlePick(entry)}
-              className={`rounded-full flex flex-wrap items-center justify-center content-center gap-0.5 shadow-md border cursor-pointer ${
-                picked === entry.hex ? 'border-blue-600 ring-2 ring-blue-400' : 'border-slate-300'
+              className={`rounded-full flex flex-wrap items-center justify-center content-center gap-0.5 shadow-md border cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
+                picked === entry.hex ? 'border-path ring-2 ring-primary-text' : 'border-hairline-strong'
               }`}
               style={{ width: size, height: size, backgroundColor: entry.displayHex }}
             >
@@ -90,7 +90,7 @@ export const ColorToolPanel: React.FC<ColorToolPanelProps> = ({
         })}
       </div>
 
-      <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+      <div className="grid grid-cols-3 gap-1 p-1 bg-surface-2 border border-hairline rounded-lg">
         {(
           [
             ['merge', 'Gabung'],
@@ -106,18 +106,18 @@ export const ColorToolPanel: React.FC<ColorToolPanelProps> = ({
               setAction(id);
               setPicked(null);
             }}
-            className={`py-1 rounded-md font-medium cursor-pointer ${action === id ? 'bg-white shadow-xs' : 'text-slate-600'}`}
+            className={`py-1 rounded-md font-medium cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${action === id ? 'bg-surface-3 text-ink border border-hairline-strong' : 'text-ink-muted hover:text-ink border border-transparent'}`}
           >
             {label}
           </button>
         ))}
       </div>
-      <p className="text-[11px] text-slate-500">{HINTS[action]}</p>
+      <p className="text-xs text-ink-subtle">{HINTS[action]}</p>
 
       {action === 'edit' && current && (
         <div className="flex items-center gap-2">
-          <input type="color" aria-label="Warna pengganti" value={draft} onChange={(e) => setDraft(e.target.value)} className="w-10 h-8 cursor-pointer" />
-          <span className="font-mono">{draft.toUpperCase()}</span>
+          <input type="color" aria-label="Warna pengganti" value={draft} onChange={(e) => setDraft(e.target.value)} className="w-10 h-8 bg-surface-2 border border-hairline-strong rounded cursor-pointer" />
+          <span className="font-mono text-ink">{draft.toUpperCase()}</span>
           <button
             type="button"
             className={`${button} ml-auto`}
@@ -132,7 +132,7 @@ export const ColorToolPanel: React.FC<ColorToolPanelProps> = ({
       )}
 
       <div>
-        <div className="font-semibold mb-1.5">Preset jumlah warna</div>
+        <div className="font-semibold text-ink mb-1.5">Preset jumlah warna</div>
         <div className="flex flex-wrap gap-1">
           {[0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map((n) => (
             <button
@@ -140,8 +140,8 @@ export const ColorToolPanel: React.FC<ColorToolPanelProps> = ({
               type="button"
               aria-pressed={maxColors === n}
               onClick={() => onChange(rules, n)}
-              className={`h-7 min-w-7 px-1.5 rounded-full border text-[11px] tabular-nums cursor-pointer ${
-                maxColors === n ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-200'
+              className={`h-7 min-w-7 px-2 rounded-full border text-xs tabular-nums cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
+                maxColors === n ? 'bg-primary border-primary text-white' : 'bg-surface-2 border-hairline text-ink-muted hover:border-hairline-strong hover:text-ink'
               }`}
             >
               {n === 0 ? 'Otomatis' : n}

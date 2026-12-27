@@ -50,15 +50,15 @@ export class ErrorBoundary extends React.Component<
     }
 
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-rose-200 rounded-xl p-6 shadow-sm space-y-4">
+      <div className="min-h-screen bg-app flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-surface-1 border border-danger/40 rounded-xl p-6 shadow-[0_12px_32px_rgb(0_0_0/0.45)] space-y-4">
           <div className="flex items-start gap-3">
-            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <AlertTriangle className="w-5 h-5 text-danger shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-slate-900">
+              <h2 className="text-sm font-semibold text-ink">
                 Terjadi Gangguan Aplikasi
               </h2>
-              <p className="text-xs text-slate-600 leading-relaxed break-words">
+              <p className="text-xs text-ink-muted leading-relaxed break-words">
                 {readable}
               </p>
             </div>
@@ -66,7 +66,7 @@ export class ErrorBoundary extends React.Component<
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="w-full inline-flex items-center justify-center gap-2 py-2 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-2 py-2 px-4 bg-surface-2 border border-hairline-strong hover:bg-surface-3 text-ink text-xs font-medium rounded-lg cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Muat Ulang Studio</span>

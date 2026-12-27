@@ -89,8 +89,8 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
 
   if (!doc || doc.layers.length === 0) {
     return (
-      <div className="py-8 text-center text-xs text-slate-500 space-y-2">
-        <Layers className="w-5 h-5 mx-auto text-slate-400" />
+      <div className="py-8 text-center text-xs text-ink-subtle space-y-2">
+        <Layers className="w-5 h-5 mx-auto text-ink-subtle" />
         <p>Belum ada layer vektor yang terbentuk.</p>
       </div>
     );
@@ -112,21 +112,24 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
         <button
           type="button"
           onClick={() => onApplyDocTransform((d) => removeBackgroundRegions(d), null)}
-          className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-[11px] font-medium rounded-lg transition-colors cursor-pointer"
+          className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-surface-2 hover:bg-surface-3 border border-hairline-strong text-ink text-xs font-medium rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
         >
-          <Eraser className="w-3.5 h-3.5 text-slate-600" />
+          <Eraser className="w-3.5 h-3.5 text-ink-muted" />
           <span>Hapus Latar Terhubung ({bgCandidateCount} region)</span>
         </button>
       )}
 
       {selectedLayer && selectedRgba ? (
-        <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200 space-y-2.5">
+        <div className="p-3 rounded-lg bg-surface-2 border border-path/60 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-slate-900 truncate">
-                {selectedLayer.name}
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-1.5 h-1.5 bg-path shrink-0" aria-hidden="true" />
+                <div className="text-xs font-semibold text-ink truncate">
+                  {selectedLayer.name}
+                </div>
               </div>
-              <div className="text-[11px] font-mono text-slate-600">
+              <div className="text-xs font-mono tabular-nums text-ink-muted">
                 {selectedLayer.outerSegs.length} segmen ·{' '}
                 {Math.round(selectedLayer.areaPx)} px²
                 {selectedLayer.holeSegs.length > 0
@@ -139,10 +142,10 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
               onClick={() =>
                 onChangeToolMode(toolMode === 'node' ? 'select' : 'node')
               }
-              className={`px-2 py-1 rounded text-[11px] font-medium inline-flex items-center gap-1 border cursor-pointer shrink-0 ${
+              className={`px-2 py-1 rounded-lg text-xs font-medium inline-flex items-center gap-1 border cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
                 toolMode === 'node'
-                  ? 'bg-blue-600 border-blue-600 text-white'
-                  : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
+                  ? 'bg-primary border-primary text-white hover:bg-primary-hover'
+                  : 'bg-surface-1 border-hairline-strong text-ink hover:bg-surface-3'
               }`}
             >
               <PenTool className="w-3 h-3" />
@@ -154,7 +157,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="selected-layer-color"
-                className="text-[11px] font-medium text-slate-700"
+                className="text-xs font-medium text-ink-muted"
               >
                 Warna Objek Terpilih
               </label>
@@ -171,15 +174,15 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                       `${e.target.value.toUpperCase()}${alphaHex}`
                     );
                   }}
-                  className="w-6 h-6 rounded border border-slate-300 p-0 bg-transparent cursor-pointer disabled:opacity-40"
+                  className="w-6 h-6 rounded border border-hairline-strong p-0 bg-transparent cursor-pointer disabled:opacity-40"
                 />
-                <span className="font-mono text-[11px] text-slate-800">
+                <span className="font-mono text-xs text-ink">
                   {selectedLayer.colorHex}
                 </span>
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600">
+            <div className="flex items-center justify-between gap-2 text-xs text-ink-muted">
               <label htmlFor="selected-layer-alpha">Opasitas</label>
               <input
                 id="selected-layer-alpha"
@@ -199,17 +202,17 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                     `${selectedLayer.colorHex.slice(0, 7)}${alphaHex}`
                   );
                 }}
-                className="w-28 accent-blue-600 cursor-pointer"
+                className="w-28 accent-primary cursor-pointer"
               />
-              <span className="font-mono tabular-nums w-9 text-right">
+              <span className="font-mono tabular-nums w-10 text-right text-ink">
                 {Math.round((selectedRgba.a / 255) * 100)}%
               </span>
             </div>
           </div>
 
           {/* Operasi Region Vector Graph */}
-          <div className="pt-1.5 border-t border-blue-200/70 space-y-1.5">
-            <div className="text-[11px] font-semibold text-slate-800">
+          <div className="pt-2 border-t border-hairline space-y-1.5">
+            <div className="text-xs font-semibold text-ink">
               Region Graph ({neighborLayers.length} tetangga)
             </div>
             {neighborLayers.length > 0 && (
@@ -219,11 +222,11 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                     key={nb.id}
                     type="button"
                     onClick={() => onSelectLayer(nb.id)}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-300 hover:border-blue-400 text-[10px] font-mono text-slate-700 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-1 border border-hairline hover:border-path text-xs font-mono text-ink-muted hover:text-ink cursor-pointer"
                     title={`Pilih region tetangga: ${nb.name}`}
                   >
                     <span
-                      className="w-2 h-2 rounded-xs border border-slate-300"
+                      className="w-2.5 h-2.5 rounded-xs border border-hairline-strong"
                       style={{ backgroundColor: nb.colorHex.slice(0, 7) }}
                     />
                     <span>{nb.colorHex.slice(0, 7)}</span>
@@ -246,7 +249,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                     target.id
                   );
                 }}
-                className="inline-flex items-center justify-center gap-1 py-1 px-2 bg-white hover:bg-slate-50 disabled:opacity-40 border border-slate-300 text-slate-800 text-[11px] font-medium rounded-md cursor-pointer"
+                className="inline-flex items-center justify-center gap-1 py-1.5 px-2 bg-surface-1 hover:bg-surface-3 disabled:opacity-40 border border-hairline-strong text-ink text-xs font-medium rounded-lg cursor-pointer"
               >
                 <Combine className="w-3 h-3" />
                 <span>Gabung</span>
@@ -261,7 +264,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                   const res = splitHoleToLayer(doc, selectedLayer.id, 0);
                   onApplyDocTransform(() => res.doc, res.newLayerId);
                 }}
-                className="inline-flex items-center justify-center gap-1 py-1 px-2 bg-white hover:bg-slate-50 disabled:opacity-40 border border-slate-300 text-slate-800 text-[11px] font-medium rounded-md cursor-pointer"
+                className="inline-flex items-center justify-center gap-1 py-1.5 px-2 bg-surface-1 hover:bg-surface-3 disabled:opacity-40 border border-hairline-strong text-ink text-xs font-medium rounded-lg cursor-pointer"
               >
                 <Scissors className="w-3 h-3" />
                 <span>Pecah Lubang</span>
@@ -271,13 +274,13 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
 
           {/* Kontrol Sudut (Corner Editing) */}
           {activeCorner && (
-            <div className="pt-1.5 border-t border-blue-200/70 space-y-1.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                  <CornerUpRight className="w-3 h-3 text-blue-600" />
+            <div className="pt-2 border-t border-hairline space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-ink inline-flex items-center gap-1">
+                  <CornerUpRight className="w-3.5 h-3.5 text-primary-text" />
                   Sudut ({cornerList.length} terdeteksi)
                 </span>
-                <span className="font-mono text-slate-600">
+                <span className="font-mono tabular-nums text-ink-muted">
                   {activeCorner.turnAngleDeg}°
                 </span>
               </div>
@@ -286,7 +289,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                   aria-label="Pilih sudut region"
                   value={Math.min(cornerIdx, cornerList.length - 1)}
                   onChange={(e) => setCornerIdx(Number(e.target.value))}
-                  className="flex-1 min-w-0 text-[11px] bg-white border border-slate-300 rounded px-1.5 py-1 text-slate-800"
+                  className="flex-1 min-w-0 text-xs bg-surface-1 border border-hairline-strong rounded-lg px-1.5 py-1 text-ink"
                 >
                   {cornerList.map((c, idx) => (
                     <option key={`${c.segIndex}-${idx}`} value={idx}>
@@ -294,14 +297,14 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                     </option>
                   ))}
                 </select>
-                <div className="flex rounded border border-slate-300 overflow-hidden bg-white shrink-0">
+                <div className="flex rounded-lg border border-hairline-strong overflow-hidden bg-surface-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => setCornerStyle('sharp')}
-                    className={`px-1.5 py-1 text-[10px] font-medium cursor-pointer ${
+                    className={`px-2 py-1 text-xs font-medium cursor-pointer ${
                       cornerStyle === 'sharp'
-                        ? 'bg-slate-900 text-white'
-                        : 'text-slate-600 hover:bg-slate-100'
+                        ? 'bg-surface-3 text-ink'
+                        : 'text-ink-muted hover:text-ink'
                     }`}
                   >
                     Tajam
@@ -309,10 +312,10 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setCornerStyle('rounded')}
-                    className={`px-1.5 py-1 text-[10px] font-medium cursor-pointer ${
+                    className={`px-2 py-1 text-xs font-medium cursor-pointer ${
                       cornerStyle === 'rounded'
-                        ? 'bg-blue-600 text-white'
-                        : 'text-slate-600 hover:bg-slate-100'
+                        ? 'bg-primary text-white'
+                        : 'text-ink-muted hover:text-ink'
                     }`}
                   >
                     Bulat
@@ -320,7 +323,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                 </div>
               </div>
               {cornerStyle === 'rounded' && (
-                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600">
+                <div className="flex items-center justify-between gap-2 text-xs text-ink-muted">
                   <label htmlFor="corner-radius-slider">Radius</label>
                   <input
                     id="corner-radius-slider"
@@ -330,9 +333,9 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                     step={0.5}
                     value={Math.min(cornerRadius, Math.max(1, activeCorner.maxRadiusPx))}
                     onChange={(e) => setCornerRadius(Number(e.target.value))}
-                    className="w-28 accent-blue-600 cursor-pointer"
+                    className="w-24 accent-primary cursor-pointer"
                   />
-                  <span className="font-mono tabular-nums w-10 text-right">
+                  <span className="font-mono tabular-nums w-11 text-right text-ink">
                     {Math.min(cornerRadius, Math.max(1, activeCorner.maxRadiusPx)).toFixed(1)}px
                   </span>
                 </div>
@@ -351,7 +354,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                     )
                   )
                 }
-                className="w-full py-1 px-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-[11px] font-medium rounded-md cursor-pointer"
+                className="w-full py-1.5 px-2 bg-surface-1 hover:bg-surface-3 border border-hairline-strong disabled:opacity-40 text-ink text-xs font-medium rounded-lg cursor-pointer"
               >
                 Terapkan Perubahan Sudut
               </button>
@@ -362,67 +365,72 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
             <button
               type="button"
               onClick={() => onExportSelectedSvg(selectedLayer.id)}
-              className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-medium rounded-md cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2 bg-surface-1 hover:bg-surface-3 border border-hairline-strong text-ink text-xs font-medium rounded-lg cursor-pointer"
             >
-              <Download className="w-3 h-3" />
+              <Download className="w-3.5 h-3.5" />
               <span>Ekspor Objek</span>
             </button>
             <button
               type="button"
               disabled={selectedLayer.locked}
               onClick={() => onDeleteLayer(selectedLayer.id)}
-              className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2 bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 text-white text-[11px] font-medium rounded-md cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2 bg-surface-1 hover:bg-danger/15 border border-danger/50 disabled:opacity-40 text-danger text-xs font-medium rounded-lg cursor-pointer"
             >
-              <Trash2 className="w-3 h-3" />
+              <Trash2 className="w-3.5 h-3.5" />
               <span>Hapus Objek</span>
             </button>
           </div>
         </div>
       ) : (
-        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+        <div className="p-2.5 rounded-lg bg-surface-2 border border-hairline text-xs text-ink-muted">
           Klik objek di kanvas atau daftar layer di bawah untuk memilih, ubah warna, kelola region tetangga, atur sudut tajam/bulat, edit node Bézier, hapus, atau ekspor terpisah.
         </div>
       )}
 
       <div>
-        <div className="flex items-center justify-between text-xs font-semibold text-slate-900 mb-2">
+        <div className="flex items-center justify-between text-xs font-semibold text-ink mb-2">
           <span>Daftar Layer ({doc.layers.length})</span>
-          <span className="text-[11px] font-normal text-slate-500">
+          <span className="text-xs font-normal text-ink-subtle">
             Atas = Depan
           </span>
         </div>
 
-        <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-lg">
+        <div className="max-h-72 overflow-y-auto divide-y divide-hairline border border-hairline rounded-lg bg-surface-1">
           {orderedVisual.map((layer, visualIdx) => {
             const isSelected = layer.id === selectedLayerId;
             return (
               <div
                 key={layer.id}
                 onClick={() => onSelectLayer(layer.id)}
-                className={`flex items-center gap-2 px-2.5 py-2 text-xs transition-colors cursor-pointer ${
-                  isSelected ? 'bg-blue-50' : 'bg-white hover:bg-slate-50'
+                className={`flex flex-wrap sm:flex-nowrap items-center gap-2 px-2.5 py-2 text-xs transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'bg-surface-2 border-l-2 border-l-path'
+                    : 'bg-surface-1 hover:bg-surface-2'
                 }`}
               >
+                {isSelected && (
+                  <span className="w-1.5 h-1.5 bg-path shrink-0" aria-hidden="true" />
+                )}
                 <span
-                  className="w-3.5 h-3.5 rounded-xs border border-slate-300 shrink-0"
+                  className="w-3.5 h-3.5 rounded-xs border border-hairline-strong shrink-0"
                   style={{ backgroundColor: layer.colorHex.slice(0, 7) }}
                   aria-hidden="true"
                 />
-                <div className="min-w-0 flex-1">
+                <div className="min-w-[120px] flex-1">
                   <div
                     className={`truncate font-medium ${
-                      layer.visible ? 'text-slate-900' : 'text-slate-400 line-through'
+                      layer.visible ? 'text-ink' : 'text-ink-subtle line-through'
                     }`}
                   >
                     {layer.name}
                   </div>
-                  <div className="text-[10px] font-mono text-slate-500">
+                  <div className="text-xs font-mono tabular-nums text-ink-subtle">
                     {layer.outerSegs.length} seg · {Math.round(layer.areaPx)} px²
                   </div>
                 </div>
 
                 <div
-                  className="flex items-center gap-0.5 shrink-0"
+                  className="flex items-center gap-0.5 shrink-0 ml-auto"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <button
@@ -432,12 +440,12 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                     }
                     title={layer.visible ? 'Sembunyikan' : 'Tampilkan'}
                     onClick={() => onToggleVisibility(layer.id)}
-                    className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+                    className="w-11 h-11 sm:w-7 sm:h-7 inline-flex items-center justify-center text-ink-subtle hover:text-ink rounded cursor-pointer"
                   >
                     {layer.visible ? (
                       <Eye className="w-3.5 h-3.5" />
                     ) : (
-                      <EyeOff className="w-3.5 h-3.5 text-slate-400" />
+                      <EyeOff className="w-3.5 h-3.5 text-ink-subtle" />
                     )}
                   </button>
 
@@ -446,10 +454,10 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                     aria-label={layer.locked ? 'Buka kunci layer' : 'Kunci layer'}
                     title={layer.locked ? 'Buka kunci' : 'Kunci'}
                     onClick={() => onToggleLock(layer.id)}
-                    className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+                    className="w-11 h-11 sm:w-7 sm:h-7 inline-flex items-center justify-center text-ink-subtle hover:text-ink rounded cursor-pointer"
                   >
                     {layer.locked ? (
-                      <Lock className="w-3.5 h-3.5 text-amber-600" />
+                      <Lock className="w-3.5 h-3.5 text-warning" />
                     ) : (
                       <Unlock className="w-3.5 h-3.5" />
                     )}
@@ -461,9 +469,9 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                     title="Maju ke depan"
                     disabled={visualIdx === 0}
                     onClick={() => onMoveOrder(layer.id, 'up')}
-                    className="p-1 text-slate-500 hover:text-slate-900 disabled:opacity-30 rounded cursor-pointer"
+                    className="w-11 h-11 sm:w-7 sm:h-7 inline-flex items-center justify-center text-ink-subtle hover:text-ink disabled:opacity-30 rounded cursor-pointer"
                   >
-                    <ArrowUp className="w-3 h-3" />
+                    <ArrowUp className="w-3.5 h-3.5" />
                   </button>
 
                   <button
@@ -472,9 +480,9 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                     title="Mundur ke belakang"
                     disabled={visualIdx === orderedVisual.length - 1}
                     onClick={() => onMoveOrder(layer.id, 'down')}
-                    className="p-1 text-slate-500 hover:text-slate-900 disabled:opacity-30 rounded cursor-pointer"
+                    className="w-11 h-11 sm:w-7 sm:h-7 inline-flex items-center justify-center text-ink-subtle hover:text-ink disabled:opacity-30 rounded cursor-pointer"
                   >
-                    <ArrowDown className="w-3 h-3" />
+                    <ArrowDown className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>

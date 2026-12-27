@@ -73,8 +73,6 @@ export function validateAndAnalyzeVectorGraph(
       }
     } else {
       boundaryEdgeCount++;
-      if (edge.leftRegion >= 0) touchesBorder.add(edge.leftRegion);
-      if (edge.rightRegion >= 0) touchesBorder.add(edge.rightRegion);
     }
 
     if (edgeTouchesBorder(edge)) {

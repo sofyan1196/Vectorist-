@@ -238,9 +238,22 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
           <path
             d={highlightD}
             fill="none"
-            stroke="#2563EB"
+            stroke="var(--color-path)"
             strokeWidth={overlayStroke * 1.15}
             strokeDasharray={`${formatCoord(4 * invScale, 2)} ${formatCoord(2.5 * invScale, 2)}`}
+            className="pointer-events-none"
+          />
+        )}
+
+        {toolMode !== 'node' && layer.outerSegs[0]?.p0 && (
+          <rect
+            x={layer.outerSegs[0].p0.x - 3 * invScale}
+            y={layer.outerSegs[0].p0.y - 3 * invScale}
+            width={6 * invScale}
+            height={6 * invScale}
+            fill="var(--color-path)"
+            stroke="#141414"
+            strokeWidth={overlayStroke * 0.75}
             className="pointer-events-none"
           />
         )}
@@ -258,7 +271,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                       y1={seg.p0.y}
                       x2={seg.p1.x}
                       y2={seg.p1.y}
-                      stroke="#0284C7"
+                      stroke="var(--color-path)"
                       strokeWidth={overlayStroke * 0.85}
                       className="pointer-events-none"
                     />
@@ -267,7 +280,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                       y1={seg.p3.y}
                       x2={seg.p2.x}
                       y2={seg.p2.y}
-                      stroke="#0284C7"
+                      stroke="var(--color-path)"
                       strokeWidth={overlayStroke * 0.85}
                       className="pointer-events-none"
                     />
@@ -275,8 +288,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                       cx={seg.p1.x}
                       cy={seg.p1.y}
                       r={handleRadius * 0.85}
-                      fill="#E0F2FE"
-                      stroke="#0284C7"
+                      fill="#1C1C1C"
+                      stroke="var(--color-path)"
                       strokeWidth={overlayStroke}
                       className="cursor-move"
                       onPointerDown={(e) =>
@@ -294,8 +307,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                       cx={seg.p2.x}
                       cy={seg.p2.y}
                       r={handleRadius * 0.85}
-                      fill="#E0F2FE"
-                      stroke="#0284C7"
+                      fill="#1C1C1C"
+                      stroke="var(--color-path)"
                       strokeWidth={overlayStroke}
                       className="cursor-move"
                       onPointerDown={(e) =>
@@ -319,7 +332,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                       y1={seg.p0.y}
                       x2={seg.p1.x}
                       y2={seg.p1.y}
-                      stroke="#0284C7"
+                      stroke="var(--color-path)"
                       strokeWidth={overlayStroke * 0.85}
                       className="pointer-events-none"
                     />
@@ -328,7 +341,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                       y1={seg.p2.y}
                       x2={seg.p1.x}
                       y2={seg.p1.y}
-                      stroke="#0284C7"
+                      stroke="var(--color-path)"
                       strokeWidth={overlayStroke * 0.85}
                       className="pointer-events-none"
                     />
@@ -336,8 +349,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                       cx={seg.p1.x}
                       cy={seg.p1.y}
                       r={handleRadius * 0.85}
-                      fill="#E0F2FE"
-                      stroke="#0284C7"
+                      fill="#1C1C1C"
+                      stroke="var(--color-path)"
                       strokeWidth={overlayStroke}
                       className="cursor-move"
                       onPointerDown={(e) =>
@@ -361,8 +374,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     y={seg.p0.y - anchorHalf}
                     width={anchorHalf * 2}
                     height={anchorHalf * 2}
-                    fill="#F59E0B"
-                    stroke="#0F172A"
+                    fill="var(--color-warning)"
+                    stroke="#141414"
                     strokeWidth={overlayStroke}
                     className="cursor-move"
                     onPointerDown={(e) =>
@@ -382,7 +395,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     cy={seg.p0.y}
                     r={handleRadius}
                     fill="#FFFFFF"
-                    stroke="#2563EB"
+                    stroke="var(--color-path)"
                     strokeWidth={overlayStroke}
                     className="cursor-move"
                     onPointerDown={(e) =>

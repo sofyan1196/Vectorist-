@@ -27,7 +27,7 @@ export const BackgroundPreview: React.FC<{
     >
       <defs>
         <pattern id="bg-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <rect width="2" height="6" fill="#DB2777" />
+          <rect width="2" height="6" fill="var(--color-path)" />
         </pattern>
       </defs>
       {doc.layers.map((layer, i) => {

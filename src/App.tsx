@@ -4,7 +4,7 @@ import {
   signOut,
   User,
 } from 'firebase/auth';
-import { Upload } from 'lucide-react';
+import { Download, Layers, Palette, Sliders, Upload } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutModal } from './components/AboutModal';
 import { ArchitectureDocs } from './components/ArchitectureDocs';
@@ -210,6 +210,71 @@ export default function App() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState<PipelineProgress | null>(null);
   const [viewMode, setViewMode] = useState<ViewportMode>('vector');
+  const pendingUploadTraceRef = useRef<boolean>(false);
+  const [traceAnimationId, setTraceAnimationId] = useState<number>(0);
+
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : true
+  );
+  const [mobileSheetOpen, setMobileSheetOpen] = useState<boolean>(false);
+  const [mobileSheetClosing, setMobileSheetClosing] = useState<boolean>(false);
+  const sheetCloseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (isDesktop && inspectorTab === 'warna') {
+      setInspectorTab('parameters');
+    }
+  }, [isDesktop, inspectorTab]);
+
+  useEffect(() => {
+    return () => {
+      if (sheetCloseTimerRef.current !== null) {
+        window.clearTimeout(sheetCloseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const closeMobileSheet = useCallback(() => {
+    if (sheetCloseTimerRef.current !== null) {
+      window.clearTimeout(sheetCloseTimerRef.current);
+    }
+    setMobileSheetClosing(true);
+    sheetCloseTimerRef.current = window.setTimeout(() => {
+      setMobileSheetOpen(false);
+      setMobileSheetClosing(false);
+      sheetCloseTimerRef.current = null;
+    }, 150);
+  }, []);
+
+  const handleMobileTabClick = useCallback(
+    (tab: InspectorTab) => {
+      if (mobileSheetOpen && !mobileSheetClosing && inspectorTab === tab) {
+        closeMobileSheet();
+        return;
+      }
+      if (sheetCloseTimerRef.current !== null) {
+        window.clearTimeout(sheetCloseTimerRef.current);
+        sheetCloseTimerRef.current = null;
+      }
+      setMobileSheetClosing(false);
+      setInspectorTab(tab);
+      setMobileSheetOpen(true);
+    },
+    [mobileSheetOpen, mobileSheetClosing, inspectorTab, closeMobileSheet]
+  );
 
   const [aiAnalysis, setAiAnalysis] = useState<AIAnalysisResult | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
@@ -400,10 +465,19 @@ export default function App() {
           setResult(vecResult);
           setIsProcessing(false);
           setProgress(null);
+          if (pendingUploadTraceRef.current) {
+            pendingUploadTraceRef.current = false;
+            const prefersReduced =
+              typeof window !== 'undefined' &&
+              window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+            if (!prefersReduced && vecResult.stats.outputShapes <= 300) {
+              setTraceAnimationId((n) => n + 1);
+            }
+          }
           replacePresent((curr) => {
             if (
               curr.configRev !== dispatchedRev ||
-              curr.docSyncedRev === dispatchedRev
+              (!isNewSource && curr.docSyncedRev === dispatchedRev)
             ) {
               return curr;
             }
@@ -484,6 +558,7 @@ export default function App() {
         const recMode = degradation.recommendedMode ?? 'off';
         const autoRestore: boolean = false;
 
+        pendingUploadTraceRef.current = true;
         setSource({
           highQuality: hqVariant,
           fastPreview: fastVariant,
@@ -1303,9 +1378,31 @@ export default function App() {
     ? getDimensionsForResolutionMode(source.assessment, resolutionMode)
     : null;
 
+  const palettePanelNode = (
+    <PalettePanel
+      embedded={!isDesktop}
+      activeSampleId={source?.sampleId ?? null}
+      uploadedFileName={source?.fileName ?? null}
+      onSelectSample={loadSample}
+      onTriggerUpload={() => fileInputRef.current?.click()}
+      palette={result?.palette ?? []}
+      paletteRules={config.processing.palette}
+      paletteTolerance={config.processing.palette_tolerance}
+      gapFillerColors={result?.gapFillerColors ?? []}
+      onChangeTolerance={(val) =>
+        setConfig((prev) => ({
+          ...prev,
+          processing: { ...prev.processing, palette_tolerance: val },
+        }))
+      }
+      onAddPaletteRule={handleAddPaletteRule}
+      onRemovePaletteRule={handleRemovePaletteRule}
+    />
+  );
+
   return (
     <div
-      className="min-h-screen flex flex-col bg-slate-50 text-slate-900 relative"
+      className="min-h-screen flex flex-col bg-app text-ink relative pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0"
       onDragEnter={(e) => {
         if (e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();
@@ -1335,16 +1432,16 @@ export default function App() {
       {isDraggingFile && (
         <div
           aria-live="polite"
-          className="fixed inset-0 z-50 pointer-events-none bg-blue-600/15 backdrop-blur-[2px] flex items-center justify-center p-6"
+          className="fixed inset-0 z-50 pointer-events-none bg-app/75 flex items-center justify-center p-6"
         >
-          <div className="max-w-md w-full bg-white border-2 border-dashed border-blue-500 rounded-2xl p-8 text-center shadow-2xl space-y-3">
-            <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
+          <div className="max-w-md w-full bg-surface-1 border-2 border-dashed border-path rounded-xl p-8 text-center shadow-[0_12px_32px_rgb(0_0_0/0.45)] space-y-3">
+            <div className="w-12 h-12 rounded-xl bg-surface-2 border border-hairline text-primary-text flex items-center justify-center mx-auto">
               <Upload className="w-6 h-6" aria-hidden="true" />
             </div>
-            <div className="text-base font-semibold text-slate-900">
+            <div className="text-base font-semibold text-ink">
               Lepaskan Gambar untuk Vektorisasi
             </div>
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-ink-muted">
               Mendukung PNG, JPG, JPEG, dan WebP pada dimensi resolusi penuh.
             </p>
           </div>
@@ -1379,29 +1476,19 @@ export default function App() {
         {/* Interactive Vectorization Studio */}
         <section
           id="studio"
-          className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-6 pb-10"
+          className="max-w-[1440px] lg:max-w-none mx-auto px-4 sm:px-6 lg:px-3 pt-3 pb-6 lg:pb-3 lg:h-[calc(100dvh-52px)] lg:flex lg:flex-col"
         >
-          <div className="mb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight text-balance">
-                Naysoft Tracing Vectori
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Konversi raster 32-bit ke vektor SVG &amp; DXF presisi sub-piksel
-                melalui Web Worker latar belakang dan analisis struktur AI.
-              </p>
+          <h1 className="sr-only">Naysoft Tracing Vectori</h1>
+          {result && (
+            <div className="mb-2 flex items-center justify-end gap-3 shrink-0 flex-wrap text-xs text-ink-subtle">
+              <span>Simetri: {result.stats.symmetrySummary}</span>
             </div>
-            {result && (
-              <div className="text-xs text-slate-600 flex items-center gap-3 shrink-0 flex-wrap">
-                <span>Simetri: {result.stats.symmetrySummary}</span>
-              </div>
-            )}
-          </div>
+          )}
 
           {uploadError && (
             <div
               role="alert"
-              className="mb-4 px-4 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800"
+              className="mb-3 px-4 py-2.5 rounded-lg bg-surface-2 border border-danger/40 text-xs text-danger shrink-0"
             >
               {uploadError}
             </div>
@@ -1410,16 +1497,16 @@ export default function App() {
           {/* Resolution Policy & Large Image Memory Warning */}
           {source?.assessment.hasSeparateFastPreview && (
             <div
-              className={`mb-4 px-4 py-2.5 rounded-lg border flex flex-wrap items-center justify-between gap-3 text-xs ${
+              className={`mb-3 px-4 py-2.5 rounded-lg bg-surface-2 border flex flex-wrap items-center justify-between gap-3 text-xs shrink-0 ${
                 source.assessment.isVeryLargeImage
-                  ? 'bg-amber-50 border-amber-200 text-amber-950'
-                  : 'bg-slate-100 border-slate-200 text-slate-800'
+                  ? 'border-warning/40 text-ink'
+                  : 'border-hairline text-ink'
               }`}
             >
               <div className="space-y-0.5">
                 <div className="font-medium">
                   Resolusi Input Aktif: {activeDims?.width}×{activeDims?.height} px
-                  <span className="font-normal text-slate-600">
+                  <span className="font-normal text-ink-muted">
                     {' '}
                     (Asli: {source.assessment.naturalWidth}×
                     {source.assessment.naturalHeight} px · ~
@@ -1427,20 +1514,20 @@ export default function App() {
                   </span>
                 </div>
                 {source.assessment.memoryWarning && (
-                  <div className="text-[11px] opacity-90">
+                  <div className="text-xs text-warning">
                     {source.assessment.memoryWarning}
                   </div>
                 )}
               </div>
 
-              <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg shrink-0">
+              <div className="flex items-center gap-1 p-1 bg-surface-1 border border-hairline rounded-lg shrink-0">
                 <button
                   type="button"
                   onClick={() => setResolutionMode('fast_preview')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
                     resolutionMode === 'fast_preview'
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-700 hover:bg-slate-100'
+                      ? 'bg-surface-3 text-ink border border-hairline-strong'
+                      : 'text-ink-muted hover:text-ink border border-transparent'
                   }`}
                 >
                   Fast Preview ({source.assessment.fastPreviewWidth}×
@@ -1449,10 +1536,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setResolutionMode('high_quality')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
                     resolutionMode === 'high_quality'
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-700 hover:bg-slate-100'
+                      ? 'bg-primary text-white border border-primary'
+                      : 'text-ink-muted hover:text-ink border border-transparent'
                   }`}
                 >
                   High Quality ({source.assessment.naturalWidth}×
@@ -1464,7 +1551,7 @@ export default function App() {
 
           {degradedReport &&
             config.processing.restoration_mode === 'off' && (
-              <div className="mb-4 px-4 py-2.5 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
+              <div className="mb-3 px-4 py-2.5 rounded-lg bg-surface-2 border border-warning/40 flex flex-wrap items-center justify-between gap-3 text-xs text-ink shrink-0">
                 <span>
                   Gambar terdeteksi{' '}
                   {degradedReport.isLowRes
@@ -1478,7 +1565,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleApplyLightRestoration}
-                  className="px-3 py-1.5 rounded-md bg-amber-900 hover:bg-amber-800 text-white font-medium cursor-pointer shrink-0"
+                  className="px-3 py-1.5 rounded-lg bg-surface-3 border border-warning/60 hover:bg-warning/15 text-warning font-medium cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
                 >
                   Atasi Gambar Pecah
                 </button>
@@ -1487,10 +1574,10 @@ export default function App() {
 
           {degradedReport &&
             config.processing.restoration_mode !== 'off' && (
-              <div className="mb-4 px-4 py-2 rounded-lg bg-blue-50 border border-blue-200 flex flex-wrap items-center justify-between gap-3 text-xs text-blue-950">
+              <div className="mb-3 px-4 py-2 rounded-lg bg-surface-2 border border-primary/40 flex flex-wrap items-center justify-between gap-3 text-xs text-ink shrink-0">
                 <span>
                   Pemulihan tepi otomatis aktif (
-                  <span className="font-semibold">
+                  <span className="font-semibold text-primary-text">
                     {config.processing.restoration_mode === 'strong'
                       ? 'Kuat'
                       : 'Ringan'}
@@ -1502,7 +1589,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleApplyRestorationPreset}
-                      className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-primary hover:bg-primary-hover text-white font-medium cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
                     >
                       Tingkatkan ke Kuat
                     </button>
@@ -1512,7 +1599,7 @@ export default function App() {
                     onClick={() =>
                       setConfig((prev) => applyRestorationMode(prev, 'off'))
                     }
-                    className="px-2.5 py-1 rounded border border-blue-300 hover:bg-blue-100 text-blue-900 font-medium cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-surface-1 border border-hairline-strong hover:bg-surface-3 text-ink font-medium cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
                   >
                     Mode Normal
                   </button>
@@ -1520,26 +1607,14 @@ export default function App() {
               </div>
             )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)_320px] gap-5 items-start">
-            <PalettePanel
-              activeSampleId={source?.sampleId ?? null}
-              uploadedFileName={source?.fileName ?? null}
-              onSelectSample={loadSample}
-              onTriggerUpload={() => fileInputRef.current?.click()}
-              palette={result?.palette ?? []}
-              paletteRules={config.processing.palette}
-              paletteTolerance={config.processing.palette_tolerance}
-              gapFillerColors={result?.gapFillerColors ?? []}
-              onChangeTolerance={(val) =>
-                setConfig((prev) => ({
-                  ...prev,
-                  processing: { ...prev.processing, palette_tolerance: val },
-                }))
-              }
-              onAddPaletteRule={handleAddPaletteRule}
-              onRemovePaletteRule={handleRemovePaletteRule}
-            />
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_300px] lg:grid-cols-[272px_minmax(0,1fr)_320px] gap-4 lg:gap-3 lg:flex-1 lg:min-h-0 items-stretch">
+            {isDesktop && (
+              <div className="lg:min-h-0 lg:overflow-y-auto">
+                {palettePanelNode}
+              </div>
+            )}
 
+            <div className="min-w-0 lg:min-h-0 lg:overflow-y-auto">
             <VectorViewport
               rasterDataUrl={activeVariant?.dataUrl ?? null}
               result={result}
@@ -1573,8 +1648,27 @@ export default function App() {
               geometrySection={geometrySection}
               geometryReport={result?.geometryReport}
               geometryEdit={config.geometry_edit}
+              pathTraceTrigger={traceAnimationId}
             />
+            </div>
 
+            {mobileSheetOpen && (
+              <div
+                aria-hidden="true"
+                onClick={closeMobileSheet}
+                className="md:hidden fixed inset-0 z-30 bg-black/60"
+              />
+            )}
+
+            <div
+              className={`${
+                mobileSheetOpen
+                  ? `fixed inset-x-0 bottom-[calc(56px+env(safe-area-inset-bottom))] z-40 max-h-[60dvh] overflow-y-auto shadow-[0_12px_32px_rgb(0_0_0/0.45)] rounded-t-xl ${
+                      mobileSheetClosing ? 'surface-exit' : 'surface-enter'
+                    }`
+                  : 'hidden'
+              } md:block md:static md:z-auto md:max-h-none md:shadow-none md:rounded-none md:min-w-0 lg:min-h-0 lg:overflow-y-auto`}
+            >
             <InspectorPanel
               config={config}
               onChangeConfig={setConfig}
@@ -1601,6 +1695,8 @@ export default function App() {
               mlLoading={mlLoading}
               onRunMlInference={handleRunMlInference}
               onApplyMlRestoration={handleApplyMlRestoration}
+              palettePanel={!isDesktop ? palettePanelNode : undefined}
+              onCloseMobileSheet={mobileSheetOpen ? closeMobileSheet : undefined}
               paletteCount={result?.palette.filter((p) => !p.isTransparent && !p.isGapFillerColor).length}
               geometryCount={
                 result?.geometryReport
@@ -1662,7 +1758,53 @@ export default function App() {
               onEndCornerDrag={handleEndCornerDrag}
               onResetCornerEdit={handleResetAllCorners}
             />
+            </div>
           </div>
+
+          {/* Mobile fixed bottom navigation bar (<768px) */}
+          <nav
+            aria-label="Navigasi panel seluler"
+            className="md:hidden fixed inset-x-0 bottom-0 z-40 bg-surface-1 border-t border-hairline pb-[env(safe-area-inset-bottom)]"
+          >
+            <div className="grid grid-cols-4">
+              {(
+                [
+                  { id: 'warna', label: 'Warna', icon: Palette },
+                  { id: 'parameters', label: 'Atur', icon: Sliders },
+                  { id: 'layers', label: 'Layer', icon: Layers },
+                  { id: 'export', label: 'Ekspor', icon: Download },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => {
+                const isActive =
+                  mobileSheetOpen &&
+                  !mobileSheetClosing &&
+                  (id === 'parameters'
+                    ? inspectorTab === 'parameters' ||
+                      inspectorTab === 'sudut' ||
+                      inspectorTab === 'latar' ||
+                      inspectorTab === 'palet' ||
+                      inspectorTab === 'geometri' ||
+                      inspectorTab === 'ai'
+                    : inspectorTab === id);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => handleMobileTabClick(id)}
+                    className={`flex flex-col items-center justify-center gap-0.5 h-14 min-h-[44px] text-xs font-medium transition-colors cursor-pointer ${
+                      isActive
+                        ? 'text-ink bg-surface-2 border-t-2 border-t-path'
+                        : 'text-ink-muted hover:text-ink border-t-2 border-t-transparent'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
         </section>
 
         <HistoryDrawer
@@ -1685,7 +1827,7 @@ export default function App() {
         />
 
         {/* Full Technical Description & Engine Architecture */}
-        <div className="bg-white border-t border-slate-200">
+        <div className="bg-surface-1 border-t border-hairline">
           <ArchitectureDocs />
         </div>
       </main>
@@ -1700,17 +1842,17 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="corner-rebuild-title"
-          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl shadow-xl p-5 space-y-4">
+          <div className="w-full max-w-md bg-surface-1 border border-hairline rounded-xl shadow-[0_12px_32px_rgb(0_0_0/0.45)] p-5 space-y-4">
             <div className="space-y-1.5">
               <h2
                 id="corner-rebuild-title"
-                className="text-sm font-semibold text-slate-900"
+                className="text-sm font-semibold text-ink"
               >
                 Bangun ulang dokumen?
               </h2>
-              <p className="text-xs text-slate-600 leading-relaxed">
+              <p className="text-xs text-ink-muted leading-relaxed">
                 Anda sudah melakukan editan manual pada node atau layer. Mengubah
                 pengaturan sudut global akan membangun ulang dokumen dan mengganti
                 editan manual tersebut.
@@ -1720,14 +1862,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleCancelCornerRebuild}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg border border-hairline-strong bg-surface-2 hover:bg-surface-3 text-xs font-medium text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
               >
                 Batal
               </button>
               <button
                 type="button"
                 onClick={handleConfirmCornerRebuild}
-                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-medium text-white cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-hover text-xs font-medium text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
               >
                 Terapkan &amp; Bangun Ulang
               </button>
@@ -1736,23 +1878,23 @@ export default function App() {
         </div>
       )}
 
-      <footer className="border-t border-slate-200 bg-slate-50 py-6">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+      <footer className="border-t border-hairline bg-app py-6">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-ink-subtle">
           <span>Naysoft Tracing Vectori</span>
           <div className="flex items-center gap-5">
-            <a href="#studio" className="hover:text-slate-900">
+            <a href="#studio" className="hover:text-ink">
               Studio
             </a>
-            <a href="#arsitektur" className="hover:text-slate-900">
+            <a href="#arsitektur" className="hover:text-ink">
               Arsitektur
             </a>
-            <a href="#spesifikasi" className="hover:text-slate-900">
+            <a href="#spesifikasi" className="hover:text-ink">
               Spesifikasi
             </a>
             <button
               type="button"
               onClick={() => setIsAboutOpen(true)}
-              className="hover:text-slate-900 cursor-pointer"
+              className="hover:text-ink cursor-pointer"
             >
               About
             </button>

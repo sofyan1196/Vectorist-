@@ -59,6 +59,7 @@ import { EditorToolMode } from './EditorCanvas';
 import { LayerPanel } from './LayerPanel';
 
 export type InspectorTab =
+  | 'warna'
   | 'parameters'
   | 'sudut'
   | 'latar'
@@ -98,6 +99,7 @@ interface InspectorPanelProps {
   onRunMlInference: () => void;
   onApplyMlRestoration: (mode: RasterRestorationMode) => void;
   toolPanel: React.ReactNode;
+  palettePanel?: React.ReactNode;
   paletteCount?: number;
   geometryCount?: number;
   onSaveToHistory: () => void;
@@ -111,6 +113,7 @@ interface InspectorPanelProps {
   onPreviewCornerEdit?: (next: CornerEditSettings) => void;
   onEndCornerDrag?: () => void;
   onResetCornerEdit?: () => void;
+  onCloseMobileSheet?: () => void;
 }
 
 const CURVE_LABELS: Record<CurvePrimitiveType, string> = {
@@ -148,6 +151,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onRunMlInference,
   onApplyMlRestoration,
   toolPanel,
+  palettePanel,
   paletteCount,
   geometryCount,
   onSaveToHistory,
@@ -161,6 +165,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onPreviewCornerEdit,
   onEndCornerDrag,
   onResetCornerEdit,
+  onCloseMobileSheet,
 }) => {
   const [internalActiveTab, setInternalActiveTab] =
     useState<InspectorTab>('parameters');
@@ -362,25 +367,69 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const activeCurveCounts = result?.stats.curveCounts;
 
   return (
-    <aside className="bg-white border border-slate-200 rounded-xl flex flex-col overflow-hidden">
+    <aside className="bg-surface-1 border border-hairline rounded-t-xl md:rounded-xl flex flex-col">
+      {onCloseMobileSheet && (
+        <div className="md:hidden flex items-center justify-between px-4 py-2 border-b border-hairline bg-surface-1 rounded-t-xl shrink-0">
+          <div className="flex items-center gap-2">
+            <span className="w-8 h-1 rounded-full bg-hairline-strong" aria-hidden="true" />
+            <span className="text-xs font-semibold text-ink">
+              {activeTab === 'warna'
+                ? 'Warna & Sumber'
+                : activeTab === 'layers'
+                  ? 'Layer'
+                  : activeTab === 'export'
+                    ? 'Ekspor'
+                    : activeTab === 'ai'
+                      ? 'Analisis AI'
+                      : activeTab === 'sudut'
+                        ? 'Sudut'
+                        : 'Pengaturan'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onCloseMobileSheet}
+            aria-label="Tutup panel"
+            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-2 cursor-pointer"
+          >
+            <span className="text-sm font-semibold">Tutup</span>
+          </button>
+        </div>
+      )}
       {/* Tab Selector */}
       <div
         role="tablist"
         aria-label="Panel inspeksi, sudut, layer, dan ekspor"
-        className="grid grid-cols-5 border-b border-slate-200 bg-slate-50/70 p-1 gap-0.5"
+        className={`grid ${palettePanel ? 'grid-cols-6 lg:grid-cols-5' : 'grid-cols-5'} border-b border-hairline bg-surface-1 p-1 gap-0.5 shrink-0`}
       >
+        {palettePanel && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'warna'}
+            onClick={() => setActiveTab('warna')}
+            className={`lg:hidden flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
+              activeTab === 'warna'
+                ? 'bg-surface-3 text-ink'
+                : 'text-ink-muted hover:text-ink hover:bg-surface-2'
+            }`}
+          >
+            <Palette className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Warna</span>
+          </button>
+        )}
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'parameters'}
           onClick={() => setActiveTab('parameters')}
-          className={`flex items-center justify-center gap-0.5 py-2 px-1 text-[10px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
             activeTab === 'parameters'
-              ? 'bg-white text-slate-900 shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
+              ? 'bg-surface-3 text-ink'
+              : 'text-ink-muted hover:text-ink hover:bg-surface-2'
           }`}
         >
-          <Sliders className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <Sliders className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>Alat</span>
         </button>
 
@@ -389,13 +438,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           role="tab"
           aria-selected={activeTab === 'sudut'}
           onClick={() => setActiveTab('sudut')}
-          className={`flex items-center justify-center gap-0.5 py-2 px-1 text-[10px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
             activeTab === 'sudut'
-              ? 'bg-white text-slate-900 shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
+              ? 'bg-surface-3 text-ink'
+              : 'text-ink-muted hover:text-ink hover:bg-surface-2'
           }`}
         >
-          <SplinePointer className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <SplinePointer className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>Sudut</span>
         </button>
 
@@ -404,13 +453,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           role="tab"
           aria-selected={activeTab === 'layers'}
           onClick={() => setActiveTab('layers')}
-          className={`flex items-center justify-center gap-0.5 py-2 px-1 text-[10px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
             activeTab === 'layers'
-              ? 'bg-white text-slate-900 shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
+              ? 'bg-surface-3 text-ink'
+              : 'text-ink-muted hover:text-ink hover:bg-surface-2'
           }`}
         >
-          <Layers className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>Layer</span>
         </button>
 
@@ -419,13 +468,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           role="tab"
           aria-selected={activeTab === 'ai'}
           onClick={() => setActiveTab('ai')}
-          className={`flex items-center justify-center gap-0.5 py-2 px-1 text-[10px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
             activeTab === 'ai'
-              ? 'bg-white text-slate-900 shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
+              ? 'bg-surface-3 text-ink'
+              : 'text-ink-muted hover:text-ink hover:bg-surface-2'
           }`}
         >
-          <BrainCircuit className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <BrainCircuit className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>AI</span>
         </button>
 
@@ -434,18 +483,19 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           role="tab"
           aria-selected={activeTab === 'export'}
           onClick={() => setActiveTab('export')}
-          className={`flex items-center justify-center gap-0.5 py-2 px-1 text-[10px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
             activeTab === 'export'
-              ? 'bg-white text-slate-900 shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
+              ? 'bg-surface-3 text-ink'
+              : 'text-ink-muted hover:text-ink hover:bg-surface-2'
           }`}
         >
-          <Code2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <Code2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>Ekspor</span>
         </button>
       </div>
 
       <div className="p-4 flex flex-col gap-5">
+        {activeTab === 'warna' && palettePanel}
         {(activeTab === 'latar' || activeTab === 'palet' || activeTab === 'geometri') && toolPanel}
         {activeTab === 'parameters' && (
           <ToolMenu
@@ -497,14 +547,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             {/* Klasifikasi Tipe Gambar & Preset Kualitas */}
             {result?.imageClassification && (
               <div
-                className={`p-2.5 rounded-lg border text-[11px] space-y-1.5 ${
+                className={`p-2.5 rounded-lg border text-xs space-y-1.5 ${
                   result.imageClassification.isPhotoStylizedWarning
-                    ? 'bg-amber-50 border-amber-200 text-amber-900'
-                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                    ? 'bg-surface-2 border-warning/50 text-ink'
+                    : 'bg-surface-2 border-hairline text-ink-muted'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-900">
+                  <span className="font-semibold text-ink">
                     Tipe: {result.imageClassification.label}
                   </span>
                   <button
@@ -517,22 +567,22 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         )
                       )
                     }
-                    className="text-[10px] font-semibold text-blue-700 hover:text-blue-900 cursor-pointer shrink-0"
+                    className="text-xs font-semibold text-primary-text hover:underline cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 rounded"
                   >
                     Pakai Preset
                   </button>
                 </div>
-                <p className="leading-snug text-[11px]">
+                <p className="leading-snug text-xs text-ink-muted">
                   {result.imageClassification.advisory}
                 </p>
               </div>
             )}
 
             <div className="space-y-1.5">
-              <div className="text-xs font-semibold text-slate-900">
+              <div className="text-xs font-semibold text-ink">
                 Preset Kualitas Rekonstruksi
               </div>
-              <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
+              <div className="grid grid-cols-2 gap-1 p-1 bg-surface-2 rounded-lg">
                 {QUALITY_PRESET_LIST.map((preset) => {
                   const active = config.processing.quality_preset === preset.id;
                   return (
@@ -543,10 +593,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       onClick={() =>
                         onChangeConfig(applyQualityPreset(config, preset.id))
                       }
-                      className={`py-1 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                      className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                         active
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
+                          ? 'bg-surface-3 text-ink'
+                          : 'text-ink-muted hover:text-ink'
                       }`}
                     >
                       {preset.shortLabel}
@@ -558,7 +608,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             {/* 1. Segmentasi Warna & Pembersihan Noise */}
             <div>
               <div className="flex items-center justify-between mb-2">
-                <h3 className="text-xs font-semibold text-slate-900">
+                <h3 className="text-xs font-semibold text-ink">
                   Segmentasi &amp; Pembersihan Noise
                 </h3>
                 <button
@@ -572,7 +622,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       },
                     })
                   }
-                  className="text-[11px] font-medium text-slate-500 hover:text-slate-900 inline-flex items-center gap-1 cursor-pointer"
+                  className="text-xs font-medium text-ink-subtle hover:text-ink inline-flex items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 rounded"
                 >
                   <RotateCcw className="w-3 h-3" aria-hidden="true" />
                   <span>Reset</span>
@@ -582,10 +632,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <div className="space-y-3">
                 {/* Mode Warna Profesional */}
                 <div>
-                  <div className="text-xs font-medium text-slate-800 mb-1.5">
+                  <div className="text-xs font-medium text-ink mb-1.5">
                     Mode Warna Vektor
                   </div>
-                  <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-surface-2 rounded-lg">
                     {(
                       [
                         ['full_color', 'Penuh'],
@@ -610,10 +660,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               },
                             })
                           }
-                          className={`py-1 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                          className={`py-1.5 px-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                             activeMode === mode
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
+                              ? 'bg-surface-3 text-ink'
+                              : 'text-ink-muted hover:text-ink'
                           }`}
                         >
                           {label}
@@ -624,9 +674,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
 
                 {(config.processing.color_mode ?? 'full_color') === 'monochrome' && (
-                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-800">
+                  <div className="p-2.5 rounded-lg bg-surface-2 border border-hairline space-y-2">
+                    <div className="flex items-center justify-between text-xs gap-2">
+                      <span className="font-medium text-ink">
                         Ambang Hitam-Putih
                       </span>
                       <button
@@ -643,7 +693,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                             },
                           })
                         }
-                        className="text-[11px] font-medium text-blue-700 hover:text-blue-900 cursor-pointer"
+                        className="text-xs font-medium text-primary-text hover:underline cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 rounded"
                       >
                         {(config.processing.monochrome_threshold ?? -1) < 0
                           ? 'Otomatis (Otsu)'
@@ -652,9 +702,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     </div>
                     {(config.processing.monochrome_threshold ?? -1) >= 0 && (
                       <div>
-                        <div className="flex items-center justify-between text-[11px] text-slate-600 mb-1">
+                        <div className="flex items-center justify-between text-xs text-ink-muted mb-1">
                           <label htmlFor="mono-threshold-input">Threshold</label>
-                          <span className="font-mono tabular-nums text-slate-900">
+                          <span className="font-mono tabular-nums text-ink">
                             {config.processing.monochrome_threshold}
                           </span>
                         </div>
@@ -674,7 +724,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               },
                             })
                           }
-                          className="w-full accent-blue-600 cursor-pointer"
+                          className="w-full accent-primary cursor-pointer"
                         />
                       </div>
                     )}
@@ -682,12 +732,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 )}
 
                 {(config.processing.color_mode ?? 'full_color') === 'pure_outline' && (
-                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                    <div className="flex items-center justify-between text-[11px] text-slate-700 mb-1">
+                  <div className="p-2.5 rounded-lg bg-surface-2 border border-hairline">
+                    <div className="flex items-center justify-between text-xs text-ink-muted mb-1">
                       <label htmlFor="outline-width-input">
                         Ketebalan Garis Outline
                       </label>
-                      <span className="font-mono tabular-nums font-medium text-slate-900">
+                      <span className="font-mono tabular-nums font-medium text-ink">
                         {(config.output.outline_stroke_width ?? 1.5).toFixed(1)} px
                       </span>
                     </div>
@@ -707,7 +757,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           },
                         })
                       }
-                      className="w-full accent-blue-600 cursor-pointer"
+                      className="w-full accent-primary cursor-pointer"
                     />
                   </div>
                 )}
@@ -715,14 +765,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 {/* Tingkat Detail Terpadu */}
                 <div>
                   <div className="flex items-center justify-between text-xs mb-1.5">
-                    <span className="font-medium text-slate-800">
+                    <span className="font-medium text-ink">
                       Tingkat Detail (Detail Level)
                     </span>
-                    <span className="font-mono text-[11px] text-slate-500">
+                    <span className="font-mono text-xs text-ink-subtle">
                       {config.processing.detail_level ?? 'custom'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-surface-2 rounded-lg">
                     {(
                       [
                         ['low', 'Rendah'],
@@ -736,10 +786,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         onClick={() =>
                           onChangeConfig(applyDetailLevelPreset(config, lvl))
                         }
-                        className={`py-1 px-2 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                        className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                           config.processing.detail_level === lvl
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
+                            ? 'bg-surface-3 text-ink'
+                            : 'text-ink-muted hover:text-ink'
                         }`}
                       >
                         {label}
@@ -750,7 +800,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
                 {/* Hapus Latar Otomatis */}
                 <div className="space-y-1">
-                  <label className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer">
+                  <label className="flex items-center justify-between gap-2 text-xs text-ink-muted cursor-pointer">
                     <span>Hapus Latar Otomatis (Border Flood)</span>
                     <input
                       type="checkbox"
@@ -764,12 +814,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           },
                         })
                       }
-                      className="rounded accent-blue-600 w-4 h-4 cursor-pointer"
+                      className="rounded accent-primary w-4 h-4 cursor-pointer shrink-0"
                     />
                   </label>
                   {config.processing.auto_remove_background &&
                     result?.detectedBackgroundHex && (
-                      <div className="text-[11px] text-slate-500 font-mono">
+                      <div className="text-xs text-ink-subtle font-mono">
                         Latar terdeteksi dihapus: {result.detectedBackgroundHex}
                       </div>
                     )}
@@ -779,11 +829,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <div className="flex items-center justify-between text-xs mb-1">
                     <label
                       htmlFor="max-colors-input"
-                      className="font-mono text-[11px] text-slate-700"
+                      className="font-mono text-xs text-ink-muted"
                     >
                       processing.max_colors
                     </label>
-                    <span className="font-mono text-xs tabular-nums font-medium text-slate-900">
+                    <span className="font-mono text-xs tabular-nums font-medium text-ink">
                       {config.processing.max_colors === 0
                         ? '0 (Otomatis)'
                         : config.processing.max_colors}
@@ -806,7 +856,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           },
                         })
                       }
-                      className="w-full accent-blue-600 cursor-pointer"
+                      className="w-full accent-primary cursor-pointer"
                     />
                     <input
                       aria-label="Nilai numerik max_colors"
@@ -826,7 +876,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           },
                         })
                       }
-                      className="w-14 px-2 py-1 text-xs font-mono tabular-nums border border-slate-300 rounded text-right"
+                      className="w-14 px-2 py-1 text-xs font-mono tabular-nums bg-surface-2 border border-hairline-strong text-ink rounded-lg text-right focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
                     />
                   </div>
                 </div>
@@ -835,11 +885,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <div className="flex items-center justify-between text-xs mb-1">
                     <label
                       htmlFor="min-area-input"
-                      className="font-mono text-[11px] text-slate-700"
+                      className="font-mono text-xs text-ink-muted"
                     >
                       processing.shapes.min_area_px
                     </label>
-                    <span className="font-mono text-xs tabular-nums font-medium text-slate-900">
+                    <span className="font-mono text-xs tabular-nums font-medium text-ink">
                       {config.processing.shapes.min_area_px} px
                     </span>
                   </div>
@@ -862,7 +912,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         },
                       })
                     }
-                    className="w-full accent-blue-600 cursor-pointer"
+                    className="w-full accent-primary cursor-pointer"
                   />
                 </div>
 
@@ -870,11 +920,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <div className="flex items-center justify-between text-xs mb-1">
                     <label
                       htmlFor="corner-threshold-input"
-                      className="text-[11px] text-slate-700"
+                      className="text-xs text-ink-muted"
                     >
                       Ambang Sudut Tajam (corner_threshold)
                     </label>
-                    <span className="font-mono text-xs tabular-nums font-medium text-slate-900">
+                    <span className="font-mono text-xs tabular-nums font-medium text-ink">
                       {config.corner_threshold_deg}°
                     </span>
                   </div>
@@ -895,11 +945,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         },
                       })
                     }
-                    className="w-full accent-blue-600 cursor-pointer"
+                    className="w-full accent-primary cursor-pointer"
                   />
                 </div>
 
-                <label className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer">
+                <label className="flex items-center justify-between gap-2 text-xs text-ink-muted cursor-pointer">
                   <span>Presisi Sub-Piksel 32-bit &amp; Alfa</span>
                   <input
                     type="checkbox"
@@ -910,15 +960,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         subpixel_precision: e.target.checked,
                       })
                     }
-                    className="rounded accent-blue-600 w-4 h-4 cursor-pointer"
+                    className="rounded accent-primary w-4 h-4 cursor-pointer shrink-0"
                   />
                 </label>
 
                 <div className="space-y-1.5">
-                  <div className="text-xs font-medium text-slate-800">
+                  <div className="text-xs font-medium text-ink">
                     Ruang Warna Kuantisasi
                   </div>
-                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-surface-2 rounded-lg">
                     {(
                       [
                         ['redmean', 'Redmean RGB'],
@@ -939,10 +989,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               },
                             })
                           }
-                          className={`py-1 px-2 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                          className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                             activeSpace === space
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
+                              ? 'bg-surface-3 text-ink'
+                              : 'text-ink-muted hover:text-ink'
                           }`}
                         >
                           {label}
@@ -952,7 +1002,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </div>
                 </div>
 
-                <label className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer">
+                <label className="flex items-center justify-between gap-2 text-xs text-ink-muted cursor-pointer">
                   <span>Koreksi Simetri Primitif (Snap)</span>
                   <input
                     type="checkbox"
@@ -966,13 +1016,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         },
                       })
                     }
-                    className="rounded accent-blue-600 w-4 h-4 cursor-pointer"
+                    className="rounded accent-primary w-4 h-4 cursor-pointer shrink-0"
                   />
                 </label>
 
-                <div className="pt-1 border-t border-slate-100 space-y-2.5">
+                <div className="pt-2 border-t border-hairline space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-slate-800">
+                    <span className="text-xs font-medium text-ink">
                       Pemulihan Gambar Pecah
                     </span>
                     <button
@@ -980,12 +1030,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       onClick={() =>
                         onChangeConfig(applyStrongRestorationPreset(config))
                       }
-                      className="text-[11px] font-medium text-blue-700 hover:text-blue-900 cursor-pointer"
+                      className="text-xs font-medium text-primary-text hover:underline cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 rounded"
                     >
                       Preset Gambar Pecah
                     </button>
                   </div>
-                  <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-surface-2 rounded-lg">
                     {(
                       [
                         ['off', 'Normal'],
@@ -1000,19 +1050,19 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         onClick={() =>
                           onChangeConfig(applyRestorationMode(config, mode))
                         }
-                        className={`py-1 px-2 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                        className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                           config.processing.restoration_mode === mode
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
+                            ? 'bg-surface-3 text-ink'
+                            : 'text-ink-muted hover:text-ink'
                         }`}
                       >
                         {label}
                       </button>
                     ))}
                   </div>
-                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                  <p className="text-xs text-ink-subtle leading-relaxed">
                     Untuk gambar beresolusi kecil, buram, atau artefak JPEG: pilih{' '}
-                    <span className="font-medium text-slate-700">Ringan/Kuat</span>{' '}
+                    <span className="font-medium text-ink-muted">Ringan/Kuat</span>{' '}
                     untuk denoise bilateral, super-sampling 2×, dan pembuangan bintik.
                   </p>
 
@@ -1020,11 +1070,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <div className="flex items-center justify-between text-xs mb-1">
                       <label
                         htmlFor="curve-tol-input"
-                        className="text-[11px] text-slate-700"
+                        className="text-xs text-ink-muted"
                       >
                         Kehalusan Kurva (curve_error_tolerance)
                       </label>
-                      <span className="font-mono text-xs tabular-nums font-medium text-slate-900">
+                      <span className="font-mono text-xs tabular-nums font-medium text-ink">
                         {config.curve_error_tolerance.toFixed(2)} px
                       </span>
                     </div>
@@ -1045,15 +1095,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           },
                         })
                       }
-                      className="w-full accent-blue-600 cursor-pointer"
+                      className="w-full accent-primary cursor-pointer"
                     />
                   </div>
 
                   <div>
-                    <div className="text-[11px] text-slate-700 mb-1">
+                    <div className="text-xs text-ink-muted mb-1">
                       Optimasi Path (path_optimization)
                     </div>
-                    <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
+                    <div className="grid grid-cols-3 gap-1 p-1 bg-surface-2 rounded-lg">
                       {(
                         [
                           ['minimal', 'Minimal'],
@@ -1073,10 +1123,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               },
                             })
                           }
-                          className={`py-1 px-2 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                          className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                             (config.output.path_optimization ?? 'balanced') === opt
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
+                              ? 'bg-surface-3 text-ink'
+                              : 'text-ink-muted hover:text-ink'
                           }`}
                         >
                           {label}
@@ -1089,13 +1139,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
 
             {/* 2. Bentuk Terparameterisasi & 5 Primitif Kurva */}
-            <div className="border-t border-slate-200 pt-4">
-              <h3 className="text-xs font-semibold text-slate-900 mb-2.5">
+            <div className="border-t border-hairline pt-4">
+              <h3 className="text-xs font-semibold text-ink mb-2.5">
                 Bentuk Terparameterisasi &amp; Kurva
               </h3>
 
-              <label className="flex items-center justify-between gap-2 text-xs text-slate-700 mb-3 cursor-pointer">
-                <span className="font-mono text-[11px]">
+              <label className="flex items-center justify-between gap-2 text-xs text-ink-muted mb-3 cursor-pointer">
+                <span className="font-mono text-xs">
                   parameterized_shapes.flatten
                 </span>
                 <input
@@ -1110,33 +1160,33 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       },
                     })
                   }
-                  className="rounded accent-blue-600 w-4 h-4 cursor-pointer"
+                  className="rounded accent-primary w-4 h-4 cursor-pointer shrink-0"
                 />
               </label>
 
               <div className="mb-2.5">
-                <div className="text-[11px] text-slate-500 mb-1.5">
+                <div className="text-xs text-ink-subtle mb-1.5">
                   Preset Kompatibilitas Kurva
                 </div>
                 <div className="grid grid-cols-3 gap-1">
                   <button
                     type="button"
                     onClick={() => applyCurvePreset('full')}
-                    className="px-2 py-1.5 text-[11px] font-medium border border-slate-200 rounded-md hover:bg-slate-100 text-slate-800 cursor-pointer"
+                    className="px-2 py-1.5 text-xs font-medium bg-surface-2 border border-hairline-strong rounded-lg hover:bg-surface-3 text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
                   >
                     5 Primitif
                   </button>
                   <button
                     type="button"
                     onClick={() => applyCurvePreset('illustrator')}
-                    className="px-2 py-1.5 text-[11px] font-medium border border-slate-200 rounded-md hover:bg-slate-100 text-slate-800 cursor-pointer"
+                    className="px-2 py-1.5 text-xs font-medium bg-surface-2 border border-hairline-strong rounded-lg hover:bg-surface-3 text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
                   >
                     Illustrator
                   </button>
                   <button
                     type="button"
                     onClick={() => applyCurvePreset('cad')}
-                    className="px-2 py-1.5 text-[11px] font-medium border border-slate-200 rounded-md hover:bg-slate-100 text-slate-800 cursor-pointer"
+                    className="px-2 py-1.5 text-xs font-medium bg-surface-2 border border-hairline-strong rounded-lg hover:bg-surface-3 text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
                   >
                     CAD / CNC
                   </button>
@@ -1148,12 +1198,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   (key) => (
                     <label
                       key={key}
-                      className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer"
+                      className="flex items-center justify-between gap-2 text-xs text-ink-muted cursor-pointer"
                     >
                       <span className="truncate">{CURVE_LABELS[key]}</span>
                       <div className="flex items-center gap-2 shrink-0">
                         {activeCurveCounts && (
-                          <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                          <span className="font-mono text-xs tabular-nums text-ink-subtle">
                             {activeCurveCounts[key]}
                           </span>
                         )}
@@ -1161,7 +1211,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           type="checkbox"
                           checked={config.output.allowed_curves[key]}
                           onChange={() => toggleCurve(key)}
-                          className="rounded accent-blue-600 w-3.5 h-3.5 cursor-pointer"
+                          className="rounded accent-primary w-3.5 h-3.5 cursor-pointer"
                         />
                       </div>
                     </label>
@@ -1171,16 +1221,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
 
             {/* 3. Draw Style, Stacking & Gap Filler */}
-            <div className="border-t border-slate-200 pt-4 space-y-3">
-              <h3 className="text-xs font-semibold text-slate-900">
+            <div className="border-t border-hairline pt-4 space-y-3">
+              <h3 className="text-xs font-semibold text-ink">
                 Penyusunan Bentuk &amp; Output
               </h3>
 
               <div>
-                <div className="font-mono text-[11px] text-slate-700 mb-1">
+                <div className="font-mono text-xs text-ink-muted mb-1">
                   output.draw_style
                 </div>
-                <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
+                <div className="grid grid-cols-3 gap-1 p-1 bg-surface-2 rounded-lg">
                   <button
                     type="button"
                     onClick={() =>
@@ -1189,11 +1239,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         output: { ...config.output, draw_style: 'fill_shapes' },
                       })
                     }
-                    className={`py-1.5 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                    className={`py-1.5 px-1 text-xs font-medium rounded-md transition-colors cursor-pointer truncate focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                       config.output.draw_style === 'fill_shapes'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-surface-3 text-ink'
+                        : 'text-ink-muted hover:text-ink'
                     }`}
+                    title="fill_shapes"
                   >
                     fill_shapes
                   </button>
@@ -1208,11 +1259,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         },
                       })
                     }
-                    className={`py-1.5 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                    className={`py-1.5 px-1 text-xs font-medium rounded-md transition-colors cursor-pointer truncate focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                       config.output.draw_style === 'stroke_edges'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-surface-3 text-ink'
+                        : 'text-ink-muted hover:text-ink'
                     }`}
+                    title="stroke_edges"
                   >
                     stroke_edges
                   </button>
@@ -1227,11 +1279,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         },
                       })
                     }
-                    className={`py-1.5 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                    className={`py-1.5 px-1 text-xs font-medium rounded-md transition-colors cursor-pointer truncate focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                       config.output.draw_style === 'centerline'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-surface-3 text-ink'
+                        : 'text-ink-muted hover:text-ink'
                     }`}
+                    title="centerline"
                   >
                     centerline
                   </button>
@@ -1239,10 +1292,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </div>
 
               <div>
-                <div className="font-mono text-[11px] text-slate-700 mb-1">
+                <div className="font-mono text-xs text-ink-muted mb-1">
                   output.shape_stacking
                 </div>
-                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                <div className="grid grid-cols-2 gap-1 p-1 bg-surface-2 rounded-lg">
                   <button
                     type="button"
                     onClick={() =>
@@ -1251,10 +1304,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         output: { ...config.output, shape_stacking: 'cutouts' },
                       })
                     }
-                    className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                    className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                       config.output.shape_stacking === 'cutouts'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-surface-3 text-ink'
+                        : 'text-ink-muted hover:text-ink'
                     }`}
                   >
                     cutouts
@@ -1267,10 +1320,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         output: { ...config.output, shape_stacking: 'stacked' },
                       })
                     }
-                    className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                    className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                       config.output.shape_stacking === 'stacked'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-surface-3 text-ink'
+                        : 'text-ink-muted hover:text-ink'
                     }`}
                   >
                     stacked
@@ -1279,8 +1332,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </div>
 
               <div className="pt-1">
-                <label className="flex items-center justify-between gap-2 text-xs text-slate-700 mb-1.5 cursor-pointer">
-                  <span className="font-mono text-[11px]">
+                <label className="flex items-center justify-between gap-2 text-xs text-ink-muted mb-1.5 cursor-pointer">
+                  <span className="font-mono text-xs">
                     output.gap_filler
                   </span>
                   <input
@@ -1298,14 +1351,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         },
                       })
                     }
-                    className="rounded accent-blue-600 w-4 h-4 cursor-pointer"
+                    className="rounded accent-primary w-4 h-4 cursor-pointer shrink-0"
                   />
                 </label>
                 {config.output.gap_filler.enabled && (
                   <div>
-                    <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
+                    <div className="flex items-center justify-between text-xs text-ink-subtle mb-1">
                       <label htmlFor="gap-width">stroke_width</label>
-                      <span className="font-mono tabular-nums text-slate-900">
+                      <span className="font-mono tabular-nums text-ink">
                         {config.output.gap_filler.stroke_width.toFixed(1)} px
                       </span>
                     </div>
@@ -1328,7 +1381,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           },
                         })
                       }
-                      className="w-full accent-blue-600 cursor-pointer"
+                      className="w-full accent-primary cursor-pointer"
                     />
                   </div>
                 )}
@@ -1337,7 +1390,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <div>
                 <label
                   htmlFor="dxf-compat"
-                  className="block font-mono text-[11px] text-slate-700 mb-1"
+                  className="block font-mono text-xs text-ink-muted mb-1"
                 >
                   output.dxf.compatibility_level
                 </label>
@@ -1356,7 +1409,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       },
                     })
                   }
-                  className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-white text-slate-900"
+                  className="w-full px-2.5 py-2 text-xs font-mono border border-hairline-strong rounded-lg bg-surface-2 text-ink focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
                 >
                   <option value="R12">R12 (AC1009 · Garis Poligon)</option>
                   <option value="R2000">R2000 (AC1015 · Garis &amp; Busur)</option>
@@ -1370,10 +1423,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         {activeTab === 'ai' && (
           <div className="flex flex-col gap-4">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900 mb-1">
+              <h3 className="text-sm font-semibold text-ink mb-1">
                 Analisis Struktur AI Vision
               </h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
+              <p className="text-xs text-ink-muted leading-relaxed">
                 Gunakan visi multimodal AI untuk memahami jenis subjek, sumbu
                 simetri, kandidat primitif geometris, serta menyarankan
                 konfigurasi vektorisasi optimal.
@@ -1384,23 +1437,23 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               type="button"
               disabled={aiLoading || !result}
               onClick={onRunAIAnalysis}
-              className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              className="w-full py-2.5 px-4 bg-primary hover:bg-primary-hover disabled:bg-surface-3 disabled:text-ink-subtle disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
             >
               {aiLoading
                 ? 'Menganalisis Struktur Gambar...'
                 : 'Analisis Struktur dengan AI'}
             </button>
 
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
+            <div className="p-3 rounded-lg bg-surface-2 border border-hairline space-y-2.5 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <div className="font-semibold text-slate-900">
+                <div className="font-semibold text-ink">
                   Model PyTorch (ZeroGPU)
                 </div>
                 <span
-                  className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                  className={`font-mono text-xs font-semibold px-1.5 py-0.5 rounded shrink-0 ${
                     mlStatus?.available && mlStatus?.checkpointLoaded
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-slate-100 text-slate-600 border border-slate-200'
+                      ? 'bg-surface-1 text-success border border-success/40'
+                      : 'bg-surface-1 text-ink-muted border border-hairline'
                   }`}
                 >
                   {mlStatus?.available && mlStatus?.checkpointLoaded
@@ -1410,7 +1463,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     : 'Lokal TS'}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-600 leading-relaxed">
+              <p className="text-xs text-ink-muted leading-relaxed">
                 {mlStatus?.message ??
                   'Memeriksa status layanan ML_INFERENCE_URL...'}
               </p>
@@ -1418,33 +1471,33 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 type="button"
                 disabled={mlLoading || !result || !mlStatus?.configured}
                 onClick={onRunMlInference}
-                className="w-full py-2 px-3 bg-white hover:bg-slate-100 disabled:bg-slate-100 disabled:text-slate-400 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                className="w-full py-2 px-3 bg-surface-1 hover:bg-surface-3 disabled:bg-surface-2 disabled:text-ink-subtle disabled:cursor-not-allowed text-ink border border-hairline-strong text-xs font-semibold rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
               >
                 {mlLoading
                   ? 'Meminta Analisis PyTorch...'
                   : 'Analisis dengan Model PyTorch'}
               </button>
               {mlGuidance && !mlLoading && (
-                <div className="pt-2 border-t border-slate-200 space-y-1.5 text-[11px]">
+                <div className="pt-2 border-t border-hairline space-y-1.5 text-xs">
                   {mlGuidance.active ? (
                     <>
-                      <div className="text-slate-700">
+                      <div className="text-ink-muted">
                         Objek{' '}
-                        <span className="font-mono font-semibold">
+                        <span className="font-mono font-semibold text-ink tabular-nums">
                           {((mlGuidance.foregroundRatio ?? 0) * 100).toFixed(1)}%
                         </span>{' '}
                         · Tepi{' '}
-                        <span className="font-mono font-semibold">
+                        <span className="font-mono font-semibold text-ink tabular-nums">
                           {((mlGuidance.edgeDensity ?? 0) * 100).toFixed(1)}%
                         </span>{' '}
                         · Sudut{' '}
-                        <span className="font-mono font-semibold">
+                        <span className="font-mono font-semibold text-ink tabular-nums">
                           {mlGuidance.cornerCountEstimate ?? 0}
                         </span>
                       </div>
-                      <div className="text-slate-700">
-                        Bentuk: <span className="font-semibold">{mlGuidance.primitiveHint ?? '-'}</span> · Saran restorasi:{' '}
-                        <span className="font-mono font-semibold">
+                      <div className="text-ink-muted">
+                        Bentuk: <span className="font-semibold text-ink">{mlGuidance.primitiveHint ?? '-'}</span> · Saran restorasi:{' '}
+                        <span className="font-mono font-semibold text-ink">
                           {mlGuidance.recommendedRestoration ?? 'off'}
                         </span>
                       </div>
@@ -1456,17 +1509,17 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               mlGuidance.recommendedRestoration!
                             )
                           }
-                          className="w-full mt-1 py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-md transition-colors cursor-pointer"
+                          className="w-full mt-1 py-2 px-3 bg-surface-1 hover:bg-surface-3 text-success border border-success/50 font-semibold rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
                         >
                           Terapkan Saran Restorasi ({mlGuidance.recommendedRestoration})
                         </button>
                       )}
-                      <p className="text-[10px] text-slate-500 leading-relaxed pt-1">
+                      <p className="text-xs text-ink-subtle leading-relaxed pt-1">
                         Catatan: model v{mlGuidance.modelVersion ?? '0.1.0'} memberi saran restorasi &amp; segmentasi awal (bukan menggambar kurva SVG secara langsung).
                       </p>
                     </>
                   ) : (
-                    <div className="text-rose-700">
+                    <div className="text-danger">
                       {mlGuidance.reason ?? 'Inferensi PyTorch tidak tersedia.'}
                     </div>
                   )}
@@ -1476,21 +1529,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
             {aiLoading && (
               <div className="space-y-2.5 animate-pulse">
-                <div className="h-4 bg-slate-200 rounded w-3/4" />
-                <div className="h-16 bg-slate-100 rounded" />
-                <div className="h-24 bg-slate-100 rounded" />
+                <div className="h-4 bg-surface-3 rounded w-3/4" />
+                <div className="h-16 bg-surface-2 rounded" />
+                <div className="h-24 bg-surface-2 rounded" />
               </div>
             )}
 
             {aiError && (
               <div
                 role="alert"
-                className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 leading-relaxed space-y-1.5"
+                className="p-3 rounded-lg bg-surface-2 border border-danger/50 text-xs text-ink leading-relaxed space-y-1.5"
               >
-                <div>{aiError}</div>
-                <div className="text-[11px] text-rose-700 border-t border-rose-200/80 pt-1.5">
+                <div className="text-danger">{aiError}</div>
+                <div className="text-xs text-ink-muted border-t border-hairline pt-1.5">
                   Catatan: Engine vektorisasi planar &amp; pemulihan gambar pecah di tab{' '}
-                  <span className="font-semibold">Parameter</span> tetap bekerja penuh
+                  <span className="font-semibold text-ink">Parameter</span> tetap bekerja penuh
                   secara lokal di browser tanpa memerlukan koneksi AI Vision.
                 </div>
               </div>
@@ -1498,30 +1551,30 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
             {aiAnalysis && !aiLoading && (
               <div className="space-y-3.5 text-xs">
-                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+                <div className="p-3 rounded-lg bg-surface-2 border border-hairline space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="font-semibold text-slate-900">
+                    <div className="font-semibold text-ink">
                       {aiAnalysis.subjectType}
                     </div>
-                    <span className="font-mono text-[11px] font-semibold tabular-nums text-blue-700">
+                    <span className="font-mono text-xs font-semibold tabular-nums text-primary-text shrink-0">
                       Skor {aiAnalysis.qualityScore}/100
                     </span>
                   </div>
-                  <p className="text-slate-700 leading-relaxed">
+                  <p className="text-ink-muted leading-relaxed">
                     {aiAnalysis.summary}
                   </p>
                   {aiAnalysis.isDegradedOrPixelated && (
-                    <div className="text-[11px] text-amber-800 font-medium pt-1 border-t border-slate-200">
+                    <div className="text-xs text-warning font-medium pt-1 border-t border-hairline">
                       Terdeteksi resolusi rendah / artefak kompresi — disarankan mengaktifkan mode pemulihan.
                     </div>
                   )}
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="font-semibold text-slate-900">
+                  <div className="font-semibold text-ink">
                     Simetri &amp; Karakteristik Tepi
                   </div>
-                  <p className="text-slate-600 leading-relaxed">
+                  <p className="text-ink-muted leading-relaxed">
                     {aiAnalysis.symmetryAssessment} ·{' '}
                     {aiAnalysis.edgeCharacteristics}
                   </p>
@@ -1529,10 +1582,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
                 {aiAnalysis.detectedPrimitives.length > 0 && (
                   <div>
-                    <div className="font-semibold text-slate-900 mb-1">
+                    <div className="font-semibold text-ink mb-1">
                       Primitif Geometris Teridentifikasi
                     </div>
-                    <div className="text-slate-600">
+                    <div className="text-ink-muted">
                       {aiAnalysis.detectedPrimitives.join(' · ')}
                     </div>
                   </div>
@@ -1540,15 +1593,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
                 {aiAnalysis.backgroundRecommendation.shouldRemove &&
                   aiAnalysis.backgroundRecommendation.targetHex && (
-                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 space-y-2">
-                      <div className="font-semibold text-amber-950">
+                    <div className="p-3 rounded-lg bg-surface-2 border border-warning/50 space-y-2">
+                      <div className="font-semibold text-warning">
                         Saran Penghapusan Latar (
                         <span className="font-mono">
                           {aiAnalysis.backgroundRecommendation.targetHex}
                         </span>
                         )
                       </div>
-                      <p className="text-amber-900 leading-relaxed">
+                      <p className="text-ink-muted leading-relaxed">
                         {aiAnalysis.backgroundRecommendation.reason}
                       </p>
                       <button
@@ -1558,18 +1611,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                             aiAnalysis.backgroundRecommendation.targetHex!
                           )
                         }
-                        className="px-3 py-1.5 bg-amber-900 text-white text-xs font-medium rounded-md hover:bg-amber-800 cursor-pointer"
+                        className="px-3 py-1.5 bg-surface-1 border border-warning/60 text-warning text-xs font-medium rounded-lg hover:bg-surface-3 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
                       >
                         Petakan ke #00000000 Transparan
                       </button>
                     </div>
                   )}
 
-                <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 space-y-2">
-                  <div className="font-semibold text-blue-950">
+                <div className="p-3 rounded-lg bg-surface-2 border border-hairline-strong space-y-2">
+                  <div className="font-semibold text-ink">
                     Rekomendasi Parameter AI
                   </div>
-                  <div className="font-mono text-[11px] text-blue-900 space-y-0.5">
+                  <div className="font-mono text-xs text-ink-muted space-y-0.5">
                     <div>
                       max_colors: {aiAnalysis.recommendedConfig.max_colors} ·
                       min_area_px: {aiAnalysis.recommendedConfig.min_area_px}
@@ -1588,7 +1641,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onApplyAIRecommendation(aiAnalysis, false)}
-                      className="w-full py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
+                      className="w-full py-2 px-3 bg-primary hover:bg-primary-hover text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
                     >
                       Terapkan Rekomendasi AI
                     </button>
@@ -1597,7 +1650,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => onApplyAIRecommendation(aiAnalysis, true)}
-                          className="w-full py-1.5 px-3 bg-white hover:bg-blue-100 text-blue-900 border border-blue-300 text-xs font-medium rounded-md transition-colors cursor-pointer"
+                          className="w-full py-1.5 px-3 bg-surface-1 hover:bg-surface-3 text-ink border border-hairline-strong text-xs font-medium rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
                         >
                           Terapkan Semua + Hapus Latar
                         </button>
@@ -1606,10 +1659,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
 
                 <div>
-                  <div className="font-semibold text-slate-900 mb-1">
+                  <div className="font-semibold text-ink mb-1">
                     Deskripsi Pemodelan Pipeline
                   </div>
-                  <p className="text-slate-600 leading-relaxed">
+                  <p className="text-ink-muted leading-relaxed">
                     {aiAnalysis.pipelineExplanation}
                   </p>
                 </div>
@@ -1621,12 +1674,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         {activeTab === 'export' && (
           <div className="flex flex-col gap-4">
             {/* Cakupan Ekspor: Dokumen Penuh vs Objek Terpilih */}
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+            <div className="p-3 rounded-lg bg-surface-2 border border-hairline space-y-1.5">
               <label
                 className={`flex items-center justify-between gap-2 text-xs font-medium ${
                   selectedLayer
-                    ? 'text-slate-800 cursor-pointer'
-                    : 'text-slate-400 cursor-not-allowed'
+                    ? 'text-ink cursor-pointer'
+                    : 'text-ink-subtle cursor-not-allowed'
                 }`}
               >
                 <span>Ekspor Hanya Objek Terpilih</span>
@@ -1635,10 +1688,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   disabled={!selectedLayer}
                   checked={effectiveSelectedOnly}
                   onChange={(e) => setExportSelectedOnly(e.target.checked)}
-                  className="rounded accent-blue-600 w-4 h-4 cursor-pointer disabled:cursor-not-allowed"
+                  className="rounded accent-primary w-4 h-4 cursor-pointer disabled:cursor-not-allowed shrink-0"
                 />
               </label>
-              <div className="text-[11px] text-slate-500 truncate">
+              <div className="text-xs text-ink-subtle truncate">
                 {selectedLayer
                   ? `Objek terpilih: ${selectedLayer.name}`
                   : 'Klik objek di kanvas atau tab Layer untuk mengekspor objek terpisah.'}
@@ -1646,16 +1699,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
 
             {/* Latar Belakang Ekspor */}
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+            <div className="p-3 rounded-lg bg-surface-2 border border-hairline space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-semibold text-slate-900">
+                <div className="text-xs font-semibold text-ink">
                   Latar Belakang Ekspor
                 </div>
                 {exportBgOverride !== 'follow' && (
                   <button
                     type="button"
                     onClick={() => setExportBgOverride('follow')}
-                    className="text-[11px] font-medium text-blue-700 hover:text-blue-900 cursor-pointer"
+                    className="text-xs font-medium text-primary-text hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 rounded"
                   >
                     Ikuti Kanvas
                   </button>
@@ -1665,10 +1718,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setExportBgOverride(null)}
-                  className={`py-1.5 px-2 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                  className={`py-1.5 px-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                     effectiveExportBg === null
-                      ? 'bg-white border-blue-500 text-slate-900 shadow-xs'
-                      : 'bg-slate-100 border-transparent text-slate-600 hover:text-slate-900'
+                      ? 'bg-surface-3 border-path text-ink'
+                      : 'bg-surface-1 border-hairline text-ink-muted hover:text-ink'
                   }`}
                 >
                   Transparan
@@ -1676,10 +1729,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setExportBgOverride('#FFFFFF')}
-                  className={`py-1.5 px-2 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                  className={`py-1.5 px-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                     effectiveExportBg === '#FFFFFF'
-                      ? 'bg-white border-blue-500 text-slate-900 shadow-xs'
-                      : 'bg-slate-100 border-transparent text-slate-600 hover:text-slate-900'
+                      ? 'bg-surface-3 border-path text-ink'
+                      : 'bg-surface-1 border-hairline text-ink-muted hover:text-ink'
                   }`}
                 >
                   Putih
@@ -1687,15 +1740,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setExportBgOverride('#0F172A')}
-                  className={`py-1.5 px-2 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                  className={`py-1.5 px-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                     effectiveExportBg === '#0F172A'
-                      ? 'bg-white border-blue-500 text-slate-900 shadow-xs'
-                      : 'bg-slate-100 border-transparent text-slate-600 hover:text-slate-900'
+                      ? 'bg-surface-3 border-path text-ink'
+                      : 'bg-surface-1 border-hairline text-ink-muted hover:text-ink'
                   }`}
                 >
                   Gelap
                 </button>
-                <label className="flex items-center justify-center gap-1.5 py-1.5 px-2 text-[11px] font-medium rounded border border-slate-200 bg-white text-slate-700 cursor-pointer">
+                <label className="flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium rounded-lg border border-hairline-strong bg-surface-1 text-ink cursor-pointer">
                   <input
                     type="color"
                     aria-label="Pilih warna latar ekspor kustom"
@@ -1710,26 +1763,26 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <span>Kustom</span>
                 </label>
               </div>
-              <div className="text-[11px] text-slate-500 font-mono">
+              <div className="text-xs text-ink-subtle font-mono">
                 Latar aktif: {effectiveExportBg ?? 'Transparan (#00000000)'}
               </div>
             </div>
 
             {/* Pengaturan Optimasi SVG */}
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
-              <label className="flex items-center justify-between gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+            <div className="p-3 rounded-lg bg-surface-2 border border-hairline space-y-2">
+              <label className="flex items-center justify-between gap-2 text-xs font-medium text-ink cursor-pointer">
                 <span>Optimasi SVG &amp; Hapus Metadata</span>
                 <input
                   type="checkbox"
                   checked={optimizeSvgEnabled}
                   onChange={(e) => setOptimizeSvgEnabled(e.target.checked)}
-                  className="rounded accent-blue-600 w-4 h-4 cursor-pointer"
+                  className="rounded accent-primary w-4 h-4 cursor-pointer shrink-0"
                 />
               </label>
 
               {optimizeSvgEnabled && (
                 <>
-                  <div className="flex items-center justify-between text-[11px] text-slate-600">
+                  <div className="flex items-center justify-between text-xs text-ink-muted">
                     <span>Presisi Koordinat</span>
                     <div className="flex items-center gap-1">
                       {([1, 2, 3] as const).map((p) => (
@@ -1737,10 +1790,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           key={p}
                           type="button"
                           onClick={() => setSvgPrecision(p)}
-                          className={`px-2 py-0.5 rounded font-mono text-[11px] cursor-pointer ${
+                          className={`px-2 py-0.5 rounded font-mono text-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                             svgPrecision === p
-                              ? 'bg-blue-600 text-white'
-                              : 'bg-white border border-slate-200 text-slate-700'
+                              ? 'bg-primary text-white'
+                              : 'bg-surface-1 border border-hairline-strong text-ink-muted hover:text-ink'
                           }`}
                         >
                           {p}d
@@ -1749,12 +1802,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     </div>
                   </div>
                   {exportArtifacts && (
-                    <div className="text-[11px] font-mono text-slate-600 pt-1 border-t border-slate-200 flex items-center justify-between">
+                    <div className="text-xs font-mono tabular-nums text-ink-muted pt-1.5 border-t border-hairline flex items-center justify-between">
                       <span>
                         {formatKb(exportArtifacts.svgResult.originalBytes)} →{' '}
                         {formatKb(exportArtifacts.svgResult.optimizedBytes)}
                       </span>
-                      <span className="text-emerald-700 font-semibold">
+                      <span className="text-success font-semibold">
                         {exportArtifacts.svgResult.savingsPercent >= 0
                           ? `-${exportArtifacts.svgResult.savingsPercent}%`
                           : `+${Math.abs(exportArtifacts.svgResult.savingsPercent)}%`}
@@ -1767,7 +1820,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
             {/* Multi-Format Vector Downloads */}
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-slate-900">
+              <div className="text-xs font-semibold text-ink">
                 {effectiveSelectedOnly
                   ? 'Ekspor Objek Terpilih'
                   : 'Ekspor Vektor Profesional'}
@@ -1788,13 +1841,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       'image/svg+xml'
                     )
                   }
-                  className="flex flex-col items-start gap-0.5 py-2 px-3 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-lg transition-colors cursor-pointer"
+                  className="flex flex-col items-start gap-0.5 py-2 px-3 bg-primary hover:bg-primary-hover disabled:bg-surface-3 disabled:text-ink-subtle disabled:cursor-not-allowed text-white rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
                 >
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     SVG
                   </span>
-                  <span className="text-[10px] font-mono opacity-90">
+                  <span className="text-xs font-mono tabular-nums opacity-90">
                     {exportArtifacts
                       ? formatKb(exportArtifacts.svgResult.optimizedBytes)
                       : '—'}
@@ -1814,13 +1867,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       'application/dxf'
                     )
                   }
-                  className="flex flex-col items-start gap-0.5 py-2 px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white rounded-lg transition-colors cursor-pointer"
+                  className="flex flex-col items-start gap-0.5 py-2 px-3 bg-surface-2 hover:bg-surface-3 border border-hairline-strong disabled:opacity-50 disabled:cursor-not-allowed text-ink rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
                 >
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     DXF ({config.output.dxf.compatibility_level})
                   </span>
-                  <span className="text-[10px] font-mono opacity-90">
+                  <span className="text-xs font-mono tabular-nums text-ink-subtle">
                     {exportArtifacts
                       ? formatKb(exportArtifacts.dxfBytes)
                       : '—'}
@@ -1840,13 +1893,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       'application/pdf'
                     )
                   }
-                  className="flex flex-col items-start gap-0.5 py-2 px-3 bg-slate-800 hover:bg-slate-700 disabled:bg-slate-300 text-white rounded-lg transition-colors cursor-pointer"
+                  className="flex flex-col items-start gap-0.5 py-2 px-3 bg-surface-2 hover:bg-surface-3 border border-hairline-strong disabled:opacity-50 disabled:cursor-not-allowed text-ink rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
                 >
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     PDF Vektor
                   </span>
-                  <span className="text-[10px] font-mono opacity-90">
+                  <span className="text-xs font-mono tabular-nums text-ink-subtle">
                     {exportArtifacts
                       ? formatKb(exportArtifacts.pdfBytes.byteLength)
                       : '—'}
@@ -1866,13 +1919,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       'application/postscript'
                     )
                   }
-                  className="flex flex-col items-start gap-0.5 py-2 px-3 bg-slate-800 hover:bg-slate-700 disabled:bg-slate-300 text-white rounded-lg transition-colors cursor-pointer"
+                  className="flex flex-col items-start gap-0.5 py-2 px-3 bg-surface-2 hover:bg-surface-3 border border-hairline-strong disabled:opacity-50 disabled:cursor-not-allowed text-ink rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
                 >
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     EPS PostScript
                   </span>
-                  <span className="text-[10px] font-mono opacity-90">
+                  <span className="text-xs font-mono tabular-nums text-ink-subtle">
                     {exportArtifacts
                       ? formatKb(exportArtifacts.epsBytes)
                       : '—'}
@@ -1882,13 +1935,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
 
             {/* High-DPI PNG Export */}
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+            <div className="p-3 rounded-lg bg-surface-2 border border-hairline space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-900">
+                <span className="font-semibold text-ink">
                   PNG High-DPI
                 </span>
                 {result && (
-                  <span className="font-mono text-[11px] text-slate-600">
+                  <span className="font-mono text-xs tabular-nums text-ink-muted">
                     {result.stats.width * pngScale}×
                     {result.stats.height * pngScale} px
                   </span>
@@ -1900,10 +1953,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     key={s}
                     type="button"
                     onClick={() => setPngScale(s)}
-                    className={`py-1 text-[11px] font-mono font-medium rounded border cursor-pointer ${
+                    className={`py-1.5 text-xs font-mono tabular-nums font-medium rounded-lg border cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
                       pngScale === s
-                        ? 'bg-white border-blue-500 text-slate-900 shadow-xs'
-                        : 'bg-slate-100 border-transparent text-slate-600 hover:text-slate-900'
+                        ? 'bg-surface-3 border-path text-ink'
+                        : 'bg-surface-1 border-hairline text-ink-muted hover:text-ink'
                     }`}
                   >
                     {s}× DPI
@@ -1914,9 +1967,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 type="button"
                 disabled={!result || pngExporting}
                 onClick={handleExportPng}
-                className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 bg-surface-1 hover:bg-surface-3 border border-hairline-strong disabled:opacity-50 disabled:cursor-not-allowed text-ink text-xs font-semibold rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
               >
-                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <Download className="w-3.5 h-3.5 text-success" aria-hidden="true" />
                 <span>
                   {pngExporting
                     ? 'Merender PNG...'
@@ -1926,7 +1979,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {exportError && (
                 <div
                   role="alert"
-                  className="text-[11px] text-rose-700 font-medium"
+                  className="text-xs text-danger font-medium"
                 >
                   {exportError}
                 </div>
@@ -1937,11 +1990,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               type="button"
               disabled={!result}
               onClick={handleCopySvg}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-lg transition-colors cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 bg-surface-2 border border-hairline-strong hover:bg-surface-3 disabled:opacity-50 disabled:cursor-not-allowed text-ink text-xs font-medium rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
             >
               {copiedSvg ? (
                 <>
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <Check className="w-3.5 h-3.5 text-success" />
                   <span>Kode SVG Disalin</span>
                 </>
               ) : (
@@ -1956,9 +2009,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               type="button"
               disabled={!result || savingHistory}
               onClick={onSaveToHistory}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-900 text-xs font-medium rounded-lg transition-colors cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 bg-surface-2 border border-hairline-strong hover:bg-surface-3 disabled:opacity-50 disabled:cursor-not-allowed text-ink text-xs font-medium rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
             >
-              <BookmarkPlus className="w-3.5 h-3.5 text-blue-600" />
+              <BookmarkPlus className="w-3.5 h-3.5 text-primary-text" />
               <span>
                 {savingHistory
                   ? 'Menyimpan ke Riwayat...'
@@ -1967,16 +2020,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </button>
 
             {historySavedFeedback && (
-              <div className="text-[11px] text-emerald-700 font-medium text-center">
+              <div className="text-xs text-success font-medium text-center">
                 {historySavedFeedback}
               </div>
             )}
 
             <div>
-              <div className="text-xs font-semibold text-slate-900 mb-1.5">
+              <div className="text-xs font-semibold text-ink mb-1.5">
                 Konfigurasi Aktif (JSON)
               </div>
-              <pre className="p-3 rounded-lg bg-slate-900 text-slate-100 font-mono text-[11px] overflow-x-auto max-h-48">
+              <pre className="p-3 rounded-lg bg-app border border-hairline text-ink-muted font-mono text-xs overflow-x-auto max-h-48">
                 {JSON.stringify(
                   {
                     processing: {
@@ -1995,12 +2048,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
             {exportArtifacts && (
               <div>
-                <div className="text-xs font-semibold text-slate-900 mb-1.5">
+                <div className="text-xs font-semibold text-ink mb-1.5">
                   Pratinjau XML SVG
                 </div>
                 <pre
                   data-testid="svg-source-preview"
-                  className="p-3 rounded-lg bg-slate-900 text-slate-200 font-mono text-[10px] overflow-x-auto max-h-56"
+                  className="p-3 rounded-lg bg-app border border-hairline text-ink-muted font-mono text-xs overflow-x-auto max-h-56"
                 >
                   {exportArtifacts.svgResult.svg}
                 </pre>

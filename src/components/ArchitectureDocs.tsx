@@ -5,14 +5,14 @@ export const ArchitectureDocs: React.FC = () => {
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-14 space-y-16">
       {/* Intro & Overview */}
       <section id="arsitektur" className="scroll-mt-20">
-        <div className="max-w-3xl mb-10">
-          <p className="text-xs font-semibold tracking-wide text-blue-600 mb-2">
+        <div className="max-w-[72ch] mb-10">
+          <p className="text-xs font-semibold tracking-wide text-primary-text mb-2">
             Arsitektur &amp; Deskripsi Teknis Engine
           </p>
-          <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight text-balance">
+          <h2 className="text-2xl sm:text-3xl font-bold text-ink tracking-tight text-balance">
             Geometri Komputasi Planar Web Worker &amp; Analisis Struktur AI Vision
           </h2>
-          <p className="mt-3 text-base text-slate-600 leading-relaxed">
+          <p className="mt-3 text-base text-ink-muted leading-relaxed">
             Berbeda dari auto-trace konvensional yang menelusuri tiap blok warna
             secara terpisah, arsitektur ini menggabungkan Web Worker
             berbasis stage-cache di browser dengan algoritme Geometri Komputasi
@@ -24,15 +24,15 @@ export const ArchitectureDocs: React.FC = () => {
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {/* Pillar 1 */}
-          <article className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-5">
+          <article className="bg-surface-2 border border-hairline rounded-xl p-6 flex flex-col justify-between gap-5">
             <div>
-              <div className="text-xs font-mono text-slate-500 mb-2">
+              <div className="text-xs font-mono text-ink-subtle mb-2">
                 01. Sub-Piksel &amp; 32-Bit ARGB
               </div>
-              <h3 className="text-lg font-semibold text-slate-900 mb-2">
+              <h3 className="text-lg font-semibold text-ink mb-2">
                 Pembacaan Warna 32-bit, Alpha, &amp; Presisi Sub-Piksel
               </h3>
-              <p className="text-sm text-slate-600 leading-relaxed">
+              <p className="text-sm text-ink-muted leading-relaxed">
                 Saluran transparansi/alfa penuh maupun parsial (anti-aliasing)
                 diproses sejak awal. Batas kurva ditempatkan pada level
                 sub-piksel berdasarkan bobot nilai piksel anti-aliasing, sehingga
@@ -40,73 +40,74 @@ export const ArchitectureDocs: React.FC = () => {
                 tangga piksel.
               </p>
             </div>
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+            <div className="bg-surface-1 border border-hairline rounded-lg p-3">
               <svg
-                viewBox="0 0 240 84"
-                className="w-full h-20"
+                viewBox="0 0 280 100"
+                className="w-full h-24"
                 aria-label="Diagram perbandingan batas piksel bergerigi vs batas kurva sub-piksel"
               >
-                <rect x="8" y="12" width="16" height="16" fill="#CBD5E1" />
-                <rect x="24" y="28" width="16" height="16" fill="#94A3B8" />
-                <rect x="40" y="44" width="16" height="16" fill="#64748B" />
-                <rect x="56" y="60" width="16" height="16" fill="#334155" />
+                <rect x="8" y="10" width="16" height="16" fill="#B4B4B4" />
+                <rect x="24" y="26" width="16" height="16" fill="#949494" />
+                <rect x="40" y="42" width="16" height="16" fill="#6B6B6B" />
+                <rect x="56" y="58" width="16" height="16" fill="#333333" />
                 <polyline
-                  points="8,12 24,12 24,28 40,28 40,44 56,44 56,60 72,60"
+                  points="8,10 24,10 24,26 40,26 40,42 56,42 56,58 72,58"
                   fill="none"
-                  stroke="#EF4444"
-                  strokeWidth="1.5"
+                  stroke="#FF7A72"
+                  strokeWidth="1.6"
                 />
-                <text x="10" y="78" fontSize="8" fill="#475569">
+                <text x="8" y="92" fontSize="12" fill="#B4B4B4">
                   Tangga Piksel
                 </text>
 
                 <line
-                  x1="104"
-                  y1="42"
-                  x2="132"
-                  y2="42"
-                  stroke="#94A3B8"
-                  strokeWidth="1.2"
-                  markerEnd="url(#arrow)"
+                  x1="108"
+                  y1="44"
+                  x2="140"
+                  y2="44"
+                  stroke="#949494"
+                  strokeWidth="1.4"
                 />
-                <rect x="148" y="12" width="16" height="16" fill="#DBEAFE" />
-                <rect x="164" y="28" width="16" height="16" fill="#93C5FD" />
-                <rect x="180" y="44" width="16" height="16" fill="#3B82F6" />
-                <rect x="196" y="60" width="16" height="16" fill="#1D4ED8" />
+                <polygon points="140,44 134,40 134,48" fill="#949494" />
+
+                <rect x="158" y="10" width="16" height="16" fill="#B4B4B4" />
+                <rect x="174" y="26" width="16" height="16" fill="#949494" />
+                <rect x="190" y="42" width="16" height="16" fill="#6B6B6B" />
+                <rect x="206" y="58" width="16" height="16" fill="#333333" />
                 <line
-                  x1="148"
-                  y1="14"
-                  x2="214"
-                  y2="74"
-                  stroke="#2563EB"
-                  strokeWidth="2.2"
+                  x1="158"
+                  y1="12"
+                  x2="224"
+                  y2="72"
+                  stroke="#FF4FA0"
+                  strokeWidth="2.4"
                 />
-                <text x="148" y="78" fontSize="8" fill="#1E40AF">
-                  Batas Sub-Piksel Halus
+                <text x="150" y="92" fontSize="12" fill="#FF7AB8">
+                  Batas Sub-Piksel
                 </text>
               </svg>
             </div>
           </article>
 
           {/* Pillar 2 */}
-          <article className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-5">
+          <article className="bg-surface-2 border border-hairline rounded-xl p-6 flex flex-col justify-between gap-5">
             <div>
-              <div className="text-xs font-mono text-slate-500 mb-2">
+              <div className="text-xs font-mono text-ink-subtle mb-2">
                 02. Segmentasi &amp; Pembersihan
               </div>
-              <h3 className="text-lg font-semibold text-slate-900 mb-2">
+              <h3 className="text-lg font-semibold text-ink mb-2">
                 Segmentasi Warna &amp; Pembersihan Noise
               </h3>
-              <ul className="text-sm text-slate-600 space-y-2 leading-relaxed">
+              <ul className="text-sm text-ink-muted space-y-2 leading-relaxed">
                 <li>
-                  <span className="font-mono text-xs text-slate-900">
+                  <span className="font-mono text-xs text-ink">
                     processing.max_colors
                   </span>
                   : Deteksi otomatis (<span className="font-mono">0</span>) atau
                   batasi hingga maksimal 256 warna.
                 </li>
                 <li>
-                  <span className="font-mono text-xs text-slate-900">
+                  <span className="font-mono text-xs text-ink">
                     processing.palette
                   </span>
                   : Kunci, gabungkan, petakan ulang warna, atau hapus latar ke{' '}
@@ -114,7 +115,7 @@ export const ArchitectureDocs: React.FC = () => {
                   jarak ARGB.
                 </li>
                 <li>
-                  <span className="font-mono text-xs text-slate-900">
+                  <span className="font-mono text-xs text-ink">
                     processing.shapes.min_area_px
                   </span>
                   : Membuang bintik kecil di bawah luas piksel minimum (default{' '}
@@ -122,22 +123,22 @@ export const ArchitectureDocs: React.FC = () => {
                 </li>
               </ul>
             </div>
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex items-center justify-between text-xs font-mono text-slate-700">
+            <div className="bg-surface-1 border border-hairline rounded-lg p-3 flex items-center justify-between text-xs font-mono text-ink-muted">
               <span>#E2E8F0FF → #00000000</span>
               <span>min_area: 0.125 px</span>
             </div>
           </article>
 
           {/* Pillar 3 */}
-          <article className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-5">
+          <article className="bg-surface-2 border border-hairline rounded-xl p-6 flex flex-col justify-between gap-5">
             <div>
-              <div className="text-xs font-mono text-slate-500 mb-2">
+              <div className="text-xs font-mono text-ink-subtle mb-2">
                 03. Topologi Planar
               </div>
-              <h3 className="text-lg font-semibold text-slate-900 mb-2">
+              <h3 className="text-lg font-semibold text-ink mb-2">
                 Representasi Vector Graph (Grafik Vektor Planar)
               </h3>
-              <p className="text-sm text-slate-600 leading-relaxed">
+              <p className="text-sm text-ink-muted leading-relaxed">
                 Bentuk-bentuk bertetangga berbagi batas setengah-tepi (half-edge)
                 yang persis sama—tanpa tumpang-tindih sembarangan dan tanpa
                 celah. Dari grafik ini dilakukan analisis sudut (tajam vs
@@ -145,36 +146,36 @@ export const ArchitectureDocs: React.FC = () => {
                 adaptif pada tepi kabur.
               </p>
             </div>
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+            <div className="bg-surface-1 border border-hairline rounded-lg p-3">
               <svg
-                viewBox="0 0 240 84"
-                className="w-full h-20"
+                viewBox="0 0 280 96"
+                className="w-full h-24"
                 aria-label="Diagram grafik vektor planar dengan batas bersama antara dua wilayah"
               >
                 <path
-                  d="M20 14 L118 14 C128 34, 108 54, 120 72 L20 72 Z"
-                  fill="#DBEAFE"
-                  stroke="#2563EB"
+                  d="M16 14 L136 14 C148 36, 126 58, 138 80 L16 80 Z"
+                  fill="#252525"
+                  stroke="#FF4FA0"
                   strokeWidth="1.5"
                 />
                 <path
-                  d="M118 14 L220 14 L220 72 L120 72 C108 54, 128 34, 118 14 Z"
-                  fill="#FEF3C7"
-                  stroke="#D97706"
+                  d="M136 14 L264 14 L264 80 L138 80 C126 58, 148 36, 136 14 Z"
+                  fill="#252525"
+                  stroke="#F0B44C"
                   strokeWidth="1.5"
                 />
                 <path
-                  d="M118 14 C128 34, 108 54, 120 72"
+                  d="M136 14 C148 36, 126 58, 138 80"
                   fill="none"
-                  stroke="#0F172A"
+                  stroke="#F2F2F2"
                   strokeWidth="2.4"
                 />
-                <rect x="115" y="11" width="6" height="6" fill="#F59E0B" stroke="#0F172A" strokeWidth="1" />
-                <rect x="117" y="69" width="6" height="6" fill="#F59E0B" stroke="#0F172A" strokeWidth="1" />
-                <text x="52" y="46" fontSize="9" fill="#1E40AF" fontWeight="600">
+                <rect x="133" y="11" width="6" height="6" fill="#FF4FA0" stroke="#141414" strokeWidth="1" />
+                <rect x="135" y="77" width="6" height="6" fill="#F0B44C" stroke="#141414" strokeWidth="1" />
+                <text x="46" y="51" fontSize="12" fill="#FF7AB8" fontWeight="600">
                   Wilayah A
                 </text>
-                <text x="150" y="46" fontSize="9" fill="#92400E" fontWeight="600">
+                <text x="172" y="51" fontSize="12" fill="#F0B44C" fontWeight="600">
                   Wilayah B
                 </text>
               </svg>
@@ -184,38 +185,38 @@ export const ArchitectureDocs: React.FC = () => {
       </section>
 
       {/* Pillar 4: Parameterized Shapes & 5 Curve Primitives */}
-      <section id="primitif" className="scroll-mt-20 border-t border-slate-200 pt-12">
+      <section id="primitif" className="scroll-mt-20 border-t border-hairline pt-12">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-5 space-y-4">
-            <div className="text-xs font-mono text-slate-500">
+          <div className="lg:col-span-5 space-y-4 max-w-[72ch]">
+            <div className="text-xs font-mono text-ink-subtle">
               04. Geometri Terparameterisasi &amp; Primitif Kurva
             </div>
-            <h2 className="text-2xl font-bold text-slate-900 tracking-tight text-balance">
+            <h2 className="text-2xl font-bold text-ink tracking-tight text-balance">
               Deteksi Bentuk Terparameterisasi &amp; 5 Jenis Primitif Kurva
             </h2>
-            <p className="text-sm text-slate-600 leading-relaxed">
+            <p className="text-sm text-ink-muted leading-relaxed">
               Engine mengenali bentuk geometris utuh beserta sudut rotasi dan
               radius sudutnya: lingkaran, elips, persegi panjang bersudut bulat,
               segitiga sama kaki, bintang, dan bentuk D. Opsi{' '}
-              <span className="font-mono text-xs text-slate-900">
+              <span className="font-mono text-xs text-ink">
                 output.parameterized_shapes.flatten=true
               </span>{' '}
               dapat meratakannya menjadi kurva standar kapan saja.
             </p>
-            <p className="text-sm text-slate-600 leading-relaxed">
+            <p className="text-sm text-ink-muted leading-relaxed">
               Selain garis lurus dan Bézier kubik, engine mendukung Bézier
               kuadrat, busur lingkaran, dan busur elips—serta pembatasan jenis
               kurva untuk Adobe Illustrator atau CAD/CNC lewat{' '}
-              <span className="font-mono text-xs text-slate-900">
+              <span className="font-mono text-xs text-ink">
                 output.dxf.compatibility_level
               </span>
               . Mode{' '}
-              <span className="font-mono text-xs text-slate-900">
+              <span className="font-mono text-xs text-ink">
                 output.draw_style=stroke_edges
               </span>{' '}
               menggores setiap batas antarbentuk tepat satu kali untuk
               pemotongan laser/cutting, sedangkan{' '}
-              <span className="font-mono text-xs text-slate-900">
+              <span className="font-mono text-xs text-ink">
                 output.draw_style=centerline
               </span>{' '}
               mengekstrak garis tengah tunggal (penipisan Zhang-Suen) untuk
@@ -224,36 +225,36 @@ export const ArchitectureDocs: React.FC = () => {
           </div>
 
           <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <h3 className="text-sm font-semibold text-slate-900 mb-3">
+            <div className="bg-surface-2 border border-hairline rounded-xl p-5">
+              <h3 className="text-sm font-semibold text-ink mb-3">
                 6 Bentuk Terparameterisasi
               </h3>
-              <div className="grid grid-cols-3 gap-3 text-center text-[11px] text-slate-700">
-                <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200 flex flex-col items-center gap-1.5">
+              <div className="grid grid-cols-3 gap-3 text-center text-xs text-ink-muted">
+                <div className="p-2.5 bg-surface-1 rounded-lg border border-hairline flex flex-col items-center gap-1.5">
                   <svg viewBox="0 0 36 36" className="w-8 h-8">
                     <circle cx="18" cy="18" r="12" fill="#2563EB" />
                   </svg>
                   <span>Lingkaran</span>
                 </div>
-                <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200 flex flex-col items-center gap-1.5">
+                <div className="p-2.5 bg-surface-1 rounded-lg border border-hairline flex flex-col items-center gap-1.5">
                   <svg viewBox="0 0 36 36" className="w-8 h-8">
                     <ellipse cx="18" cy="18" rx="14" ry="9" fill="#0D9488" />
                   </svg>
                   <span>Elips</span>
                 </div>
-                <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200 flex flex-col items-center gap-1.5">
+                <div className="p-2.5 bg-surface-1 rounded-lg border border-hairline flex flex-col items-center gap-1.5">
                   <svg viewBox="0 0 36 36" className="w-8 h-8">
-                    <rect x="5" y="7" width="26" height="22" rx="6" fill="#0F172A" />
+                    <rect x="5" y="7" width="26" height="22" rx="6" fill="#94A3B8" />
                   </svg>
                   <span>Persegi Bulat</span>
                 </div>
-                <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200 flex flex-col items-center gap-1.5">
+                <div className="p-2.5 bg-surface-1 rounded-lg border border-hairline flex flex-col items-center gap-1.5">
                   <svg viewBox="0 0 36 36" className="w-8 h-8">
                     <polygon points="18,5 31,30 5,30" fill="#D97706" />
                   </svg>
                   <span>Segitiga</span>
                 </div>
-                <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200 flex flex-col items-center gap-1.5">
+                <div className="p-2.5 bg-surface-1 rounded-lg border border-hairline flex flex-col items-center gap-1.5">
                   <svg viewBox="0 0 36 36" className="w-8 h-8">
                     <polygon
                       points="18,4 22,13 32,14 24,21 26,31 18,26 10,31 12,21 4,14 14,13"
@@ -262,39 +263,39 @@ export const ArchitectureDocs: React.FC = () => {
                   </svg>
                   <span>Bintang</span>
                 </div>
-                <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200 flex flex-col items-center gap-1.5">
+                <div className="p-2.5 bg-surface-1 rounded-lg border border-hairline flex flex-col items-center gap-1.5">
                   <svg viewBox="0 0 36 36" className="w-8 h-8">
-                    <path d="M8 6 H18 A12 12 0 0 1 18 30 H8 Z" fill="#475569" />
+                    <path d="M8 6 H18 A12 12 0 0 1 18 30 H8 Z" fill="#64748B" />
                   </svg>
                   <span>Bentuk D</span>
                 </div>
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <h3 className="text-sm font-semibold text-slate-900 mb-3">
+            <div className="bg-surface-2 border border-hairline rounded-xl p-5">
+              <h3 className="text-sm font-semibold text-ink mb-3">
                 5 Jenis Primitif Kurva
               </h3>
-              <ul className="space-y-2.5 text-xs text-slate-700">
-                <li className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+              <ul className="space-y-2.5 text-xs text-ink-muted">
+                <li className="flex items-center justify-between border-b border-hairline pb-1.5">
                   <span>1. Garis Lurus (Line)</span>
-                  <span className="font-mono text-slate-500">L x y</span>
+                  <span className="font-mono text-ink-subtle">L x y</span>
                 </li>
-                <li className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                <li className="flex items-center justify-between border-b border-hairline pb-1.5">
                   <span>2. Bézier Kubik (Cubic)</span>
-                  <span className="font-mono text-slate-500">C x1 y1 x2 y2 x y</span>
+                  <span className="font-mono text-ink-subtle">C x1 y1 x2 y2 x y</span>
                 </li>
-                <li className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                <li className="flex items-center justify-between border-b border-hairline pb-1.5">
                   <span>3. Bézier Kuadrat (Quadratic)</span>
-                  <span className="font-mono text-slate-500">Q x1 y1 x y</span>
+                  <span className="font-mono text-ink-subtle">Q x1 y1 x y</span>
                 </li>
-                <li className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                <li className="flex items-center justify-between border-b border-hairline pb-1.5">
                   <span>4. Busur Lingkaran (Circular Arc)</span>
-                  <span className="font-mono text-slate-500">A r r ...</span>
+                  <span className="font-mono text-ink-subtle">A r r ...</span>
                 </li>
                 <li className="flex items-center justify-between">
                   <span>5. Busur Elips (Elliptical Arc)</span>
-                  <span className="font-mono text-slate-500">A rx ry rot ...</span>
+                  <span className="font-mono text-ink-subtle">A rx ry rot ...</span>
                 </li>
               </ul>
             </div>
@@ -303,19 +304,19 @@ export const ArchitectureDocs: React.FC = () => {
       </section>
 
       {/* Pillar 5: Cutouts vs Stacked & Gap Filler + Parameter Reference */}
-      <section id="spesifikasi" className="scroll-mt-20 border-t border-slate-200 pt-12">
+      <section id="spesifikasi" className="scroll-mt-20 border-t border-hairline pt-12">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <div className="text-xs font-mono text-slate-500">
+          <div className="bg-surface-2 border border-hairline rounded-xl p-6 space-y-4">
+            <div className="text-xs font-mono text-ink-subtle">
               05. Penyusunan Bentuk &amp; Gap Filler
             </div>
-            <h3 className="text-xl font-bold text-slate-900">
+            <h3 className="text-xl font-bold text-ink">
               Cutouts vs Stacked &amp; Pencegahan Celah Render
             </h3>
-            <p className="text-sm text-slate-600 leading-relaxed">
+            <p className="text-sm text-ink-muted leading-relaxed max-w-[72ch]">
               Setiap bentuk terdiri dari 1 loop positif (area isi) dan opsional
               loop negatif (lubang). Pilihan{' '}
-              <span className="font-mono text-xs text-slate-900">
+              <span className="font-mono text-xs text-ink">
                 output.shape_stacking
               </span>{' '}
               menentukan apakah bentuk depan memotong bentuk di bawahnya (
@@ -324,9 +325,9 @@ export const ArchitectureDocs: React.FC = () => {
               yang lebih besar (<span className="font-mono">stacked</span>,
               ukuran file lebih kecil).
             </p>
-            <p className="text-sm text-slate-600 leading-relaxed">
+            <p className="text-sm text-ink-muted leading-relaxed max-w-[72ch]">
               Saat{' '}
-              <span className="font-mono text-xs text-slate-900">
+              <span className="font-mono text-xs text-ink">
                 output.gap_filler
               </span>{' '}
               aktif (default{' '}
@@ -339,24 +340,24 @@ export const ArchitectureDocs: React.FC = () => {
             </p>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50">
-              <h3 className="text-sm font-semibold text-slate-900">
+          <div className="bg-surface-2 border border-hairline rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-hairline bg-surface-1">
+              <h3 className="text-sm font-semibold text-ink">
                 Tabel Referensi Parameter Engine
               </h3>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50/70 text-slate-600 border-b border-slate-200">
+                <thead className="bg-surface-1 text-ink-muted border-b border-hairline">
                   <tr>
                     <th className="py-2.5 px-4 font-medium">Kunci Parameter</th>
                     <th className="py-2.5 px-4 font-medium">Default</th>
                     <th className="py-2.5 px-4 font-medium">Fungsi</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 text-slate-700">
+                <tbody className="divide-y divide-hairline text-ink-muted">
                   <tr>
-                    <td className="py-2.5 px-4 font-mono text-[11px]">
+                    <td className="py-2.5 px-4 font-mono text-xs text-ink">
                       processing.color_mode
                     </td>
                     <td className="py-2.5 px-4 font-mono">full_color</td>
@@ -365,7 +366,7 @@ export const ArchitectureDocs: React.FC = () => {
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-4 font-mono text-[11px]">
+                    <td className="py-2.5 px-4 font-mono text-xs text-ink">
                       processing.max_colors
                     </td>
                     <td className="py-2.5 px-4 font-mono tabular-nums">0</td>
@@ -374,7 +375,7 @@ export const ArchitectureDocs: React.FC = () => {
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-4 font-mono text-[11px]">
+                    <td className="py-2.5 px-4 font-mono text-xs text-ink">
                       processing.palette_tolerance
                     </td>
                     <td className="py-2.5 px-4 font-mono tabular-nums">24</td>
@@ -383,7 +384,7 @@ export const ArchitectureDocs: React.FC = () => {
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-4 font-mono text-[11px]">
+                    <td className="py-2.5 px-4 font-mono text-xs text-ink">
                       processing.auto_remove_background
                     </td>
                     <td className="py-2.5 px-4 font-mono">false</td>
@@ -392,7 +393,7 @@ export const ArchitectureDocs: React.FC = () => {
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-4 font-mono text-[11px]">
+                    <td className="py-2.5 px-4 font-mono text-xs text-ink">
                       processing.shapes.min_area_px
                     </td>
                     <td className="py-2.5 px-4 font-mono tabular-nums">0.125</td>
@@ -401,7 +402,7 @@ export const ArchitectureDocs: React.FC = () => {
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-4 font-mono text-[11px]">
+                    <td className="py-2.5 px-4 font-mono text-xs text-ink">
                       processing.restoration_mode
                     </td>
                     <td className="py-2.5 px-4 font-mono">off</td>
@@ -410,7 +411,7 @@ export const ArchitectureDocs: React.FC = () => {
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-4 font-mono text-[11px]">
+                    <td className="py-2.5 px-4 font-mono text-xs text-ink">
                       corner_threshold_deg
                     </td>
                     <td className="py-2.5 px-4 font-mono tabular-nums">42°</td>
@@ -419,7 +420,7 @@ export const ArchitectureDocs: React.FC = () => {
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-4 font-mono text-[11px]">
+                    <td className="py-2.5 px-4 font-mono text-xs text-ink">
                       curve_error_tolerance
                     </td>
                     <td className="py-2.5 px-4 font-mono tabular-nums">0.45</td>
@@ -428,7 +429,7 @@ export const ArchitectureDocs: React.FC = () => {
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-4 font-mono text-[11px]">
+                    <td className="py-2.5 px-4 font-mono text-xs text-ink">
                       output.path_optimization
                     </td>
                     <td className="py-2.5 px-4 font-mono">balanced</td>
@@ -437,7 +438,7 @@ export const ArchitectureDocs: React.FC = () => {
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-4 font-mono text-[11px]">
+                    <td className="py-2.5 px-4 font-mono text-xs text-ink">
                       output.shape_stacking
                     </td>
                     <td className="py-2.5 px-4 font-mono">cutouts</td>
@@ -446,7 +447,7 @@ export const ArchitectureDocs: React.FC = () => {
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-4 font-mono text-[11px]">
+                    <td className="py-2.5 px-4 font-mono text-xs text-ink">
                       output.gap_filler
                     </td>
                     <td className="py-2.5 px-4 font-mono tabular-nums">

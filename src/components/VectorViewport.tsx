@@ -80,6 +80,7 @@ interface VectorViewportProps {
   geometrySection?: GeometrySection;
   geometryReport?: GeometryReport;
   geometryEdit?: GeometryEditSettings;
+  pathTraceTrigger?: number;
 }
 
 export const VectorViewport: React.FC<VectorViewportProps> = ({
@@ -115,8 +116,11 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
   geometrySection = 'menu',
   geometryReport,
   geometryEdit,
+  pathTraceTrigger = 0,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const lastTraceIdRef = useRef<number>(0);
+  const [playingTraceId, setPlayingTraceId] = useState<number>(0);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
     width: 720,
     height: 480,
@@ -135,6 +139,24 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
   const [customStageBg, setCustomStageBg] = useState('#F1F5F9');
   const [splitPercent, setSplitPercent] = useState<number>(50);
   const [cornerPreview, setCornerPreview] = useState<boolean>(false);
+
+  // Trigger single path-trace outline animation after a new upload finishes
+  useEffect(() => {
+    if (!pathTraceTrigger || pathTraceTrigger === lastTraceIdRef.current) return;
+    lastTraceIdRef.current = pathTraceTrigger;
+    if (doc && doc.layers.length > 300) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    setPlayingTraceId(pathTraceTrigger);
+    const timer = window.setTimeout(() => {
+      setPlayingTraceId(0);
+    }, 760);
+    return () => window.clearTimeout(timer);
+  }, [pathTraceTrigger, doc]);
 
   // Toggle corner preview with keyboard 'P' while Sudut tab is active
   useEffect(() => {
@@ -287,30 +309,30 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
   return (
     <section
       aria-label="Viewport hasil vektorisasi"
-      className="bg-white border border-slate-200 rounded-xl flex flex-col overflow-hidden"
+      className="bg-surface-1 border border-hairline rounded-xl flex flex-col overflow-hidden lg:h-full"
     >
       {/* Viewport Toolbar */}
-      <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 bg-slate-50/70">
+      <div className="px-3 sm:px-4 py-2 border-b border-hairline flex flex-wrap items-center justify-between gap-2 bg-surface-1 shrink-0">
         {cornerModeActive ? (
           <>
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-900">
+              <span className="text-xs font-semibold text-ink">
                 Editor Sudut
               </span>
-              <span className="text-[11px] text-slate-500 hidden sm:inline">
+              <span className="text-xs text-ink-subtle hidden sm:inline">
                 {cornerPreview ? 'Pratinjau warna akhir' : 'Original + penanda sudut'}
               </span>
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              <div className="flex items-center border border-slate-200 bg-white rounded-lg overflow-hidden">
+              <div className="flex items-center border border-hairline bg-surface-2 rounded-lg overflow-hidden">
                 <button
                   type="button"
                   aria-label="Undo"
                   title="Undo (Ctrl+Z)"
                   disabled={!canUndo}
                   onClick={onUndo}
-                  className="p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-35 cursor-pointer"
+                  className="p-1.5 text-ink hover:bg-surface-3 disabled:opacity-35 cursor-pointer"
                 >
                   <Undo2 className="w-3.5 h-3.5" />
                 </button>
@@ -320,19 +342,19 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                   title="Redo (Ctrl+Shift+Z)"
                   disabled={!canRedo}
                   onClick={onRedo}
-                  className="p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-35 border-l border-slate-200 cursor-pointer"
+                  className="p-1.5 text-ink hover:bg-surface-3 disabled:opacity-35 border-l border-hairline cursor-pointer"
                 >
                   <Redo2 className="w-3.5 h-3.5" />
                 </button>
               </div>
 
-              <div className="flex items-center border border-slate-200 bg-white rounded-lg overflow-hidden">
+              <div className="flex items-center border border-hairline bg-surface-2 rounded-lg overflow-hidden">
                 <button
                   type="button"
                   aria-label="Perkecil zoom"
                   title="Perkecil"
                   onClick={() => applyZoom(zoom / 1.25)}
-                  className="p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  className="p-1.5 text-ink-muted hover:text-ink hover:bg-surface-3 cursor-pointer"
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
                 </button>
@@ -344,7 +366,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                     applyZoom(1);
                     setPan({ x: 0, y: 0 });
                   }}
-                  className="px-2 py-1 font-mono text-[11px] tabular-nums text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  className="px-2 py-1 font-mono text-xs tabular-nums text-ink hover:bg-surface-3 cursor-pointer"
                 >
                   1:1
                 </button>
@@ -353,7 +375,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                   aria-label="Perbesar zoom"
                   title="Perbesar"
                   onClick={() => applyZoom(zoom * 1.25)}
-                  className="p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  className="p-1.5 text-ink-muted hover:text-ink hover:bg-surface-3 cursor-pointer"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
@@ -362,10 +384,10 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                   aria-label="Paskan layar"
                   title="Paskan ke layar"
                   onClick={handleFitToScreen}
-                  className="px-2 py-1.5 text-slate-600 hover:bg-slate-100 border-l border-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                  className="px-2 py-1.5 text-ink-muted hover:text-ink hover:bg-surface-3 border-l border-hairline inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
-                  <span className="text-[11px] font-medium">Paskan</span>
+                  <span className="text-xs font-medium">Paskan</span>
                 </button>
               </div>
 
@@ -373,10 +395,10 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                 type="button"
                 aria-pressed={cornerPreview}
                 onClick={() => setCornerPreview((prev) => !prev)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
                   cornerPreview
-                    ? 'bg-blue-600 border-blue-600 text-white'
-                    : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                    ? 'bg-primary border-primary text-white hover:bg-primary-hover'
+                    : 'bg-surface-2 border-hairline-strong text-ink hover:bg-surface-3'
                 }`}
               >
                 <Eye className="w-3.5 h-3.5" aria-hidden="true" />
@@ -389,7 +411,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
         <div
           role="tablist"
           aria-label="Mode tampilan viewport"
-          className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg overflow-x-auto max-w-full"
+          className="flex items-center gap-1 p-1 bg-surface-2 border border-hairline rounded-lg overflow-x-auto max-w-full"
         >
           {(
             [
@@ -406,10 +428,10 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
               role="tab"
               aria-selected={viewMode === mode}
               onClick={() => onChangeViewMode(mode)}
-              className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2.5 sm:px-3 py-1.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
                 viewMode === mode
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-surface-3 text-ink border border-hairline-strong'
+                  : 'text-ink-muted hover:text-ink border border-transparent'
               }`}
             >
               {label}
@@ -419,15 +441,15 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
 
         <div className="flex items-center gap-2 flex-wrap">
           {/* Interactive Editor Tools & Undo/Redo */}
-          <div className="flex items-center gap-0.5 p-0.5 bg-slate-200/70 rounded-lg">
+          <div className="flex items-center gap-0.5 p-0.5 bg-surface-2 border border-hairline rounded-lg">
             <button
               type="button"
               title="Pilih Objek & Pan Kanvas"
               onClick={() => onChangeToolMode('select')}
-              className={`px-2 py-1 text-[11px] font-medium rounded inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              className={`px-2 py-1 text-xs font-medium rounded inline-flex items-center gap-1 transition-colors cursor-pointer ${
                 toolMode === 'select'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-surface-3 text-ink border border-hairline-strong'
+                  : 'text-ink-muted hover:text-ink border border-transparent'
               }`}
             >
               <MousePointer2 className="w-3 h-3" />
@@ -440,10 +462,10 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                 onChangeToolMode('node');
                 if (viewMode === 'raster') onChangeViewMode('vector');
               }}
-              className={`px-2 py-1 text-[11px] font-medium rounded inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              className={`px-2 py-1 text-xs font-medium rounded inline-flex items-center gap-1 transition-colors cursor-pointer ${
                 toolMode === 'node'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-primary text-white border border-primary'
+                  : 'text-ink-muted hover:text-ink border border-transparent'
               }`}
             >
               <PenTool className="w-3 h-3" />
@@ -451,14 +473,14 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center border border-slate-200 bg-white rounded-lg overflow-hidden">
+          <div className="flex items-center border border-hairline bg-surface-2 rounded-lg overflow-hidden">
             <button
               type="button"
               aria-label="Undo"
               title="Undo (Ctrl+Z)"
               disabled={!canUndo}
               onClick={onUndo}
-              className="p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-35 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 p-1.5 inline-flex items-center justify-center text-ink hover:bg-surface-3 disabled:opacity-35 cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" />
             </button>
@@ -468,13 +490,13 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
               title="Redo (Ctrl+Shift+Z)"
               disabled={!canRedo}
               onClick={onRedo}
-              className="p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-35 border-l border-slate-200 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 p-1.5 inline-flex items-center justify-center text-ink hover:bg-surface-3 disabled:opacity-35 border-l border-hairline cursor-pointer"
             >
               <Redo2 className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+          <div className="flex items-center gap-1 p-1 bg-surface-2 border border-hairline rounded-lg">
             {(
               [
                 ['checker', 'Alfa'],
@@ -489,10 +511,10 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                   setBackdrop(bg);
                   onChangeCanvasBackground(null);
                 }}
-                className={`px-2 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
                   backdrop === bg
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-surface-3 text-ink border border-hairline-strong'
+                    : 'text-ink-muted hover:text-ink border border-transparent'
                 }`}
               >
                 {label}
@@ -500,10 +522,10 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
             ))}
             <label
               title="Pilih warna latar belakang kanvas"
-              className={`px-1.5 py-0.5 rounded inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer ${
+              className={`px-1.5 py-0.5 rounded inline-flex items-center gap-1 text-xs font-medium cursor-pointer ${
                 backdrop === 'custom'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-surface-3 text-ink border border-hairline-strong'
+                  : 'text-ink-muted hover:text-ink border border-transparent'
               }`}
             >
               <input
@@ -522,13 +544,13 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
             </label>
           </div>
 
-          <div className="flex items-center border border-slate-200 bg-white rounded-lg overflow-hidden">
+          <div className="flex items-center border border-hairline bg-surface-2 rounded-lg overflow-hidden">
             <button
               type="button"
               aria-label="Perkecil zoom"
               title="Perkecil zoom"
               onClick={() => applyZoom(zoom / 1.25)}
-              className="p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 p-1.5 inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-3 cursor-pointer"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
@@ -540,7 +562,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                 applyZoom(1);
                 setPan({ x: 0, y: 0 });
               }}
-              className="px-2 py-1 font-mono text-[11px] tabular-nums text-slate-700 hover:bg-slate-100 cursor-pointer"
+              className="min-h-[44px] md:min-h-0 px-2 py-1 font-mono text-xs tabular-nums text-ink hover:bg-surface-3 cursor-pointer"
             >
               {Math.round(zoom * 100)}%
             </button>
@@ -549,7 +571,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
               aria-label="Perbesar zoom"
               title="Perbesar zoom (hingga 800%)"
               onClick={() => applyZoom(zoom * 1.25)}
-              className="p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 p-1.5 inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-3 cursor-pointer"
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
@@ -558,10 +580,10 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
               aria-label="Fit to screen"
               title="Sesuaikan ke ukuran layar (Fit to Screen)"
               onClick={handleFitToScreen}
-              className="p-1.5 text-slate-600 hover:bg-slate-100 border-l border-slate-200 inline-flex items-center gap-1 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 p-1.5 text-ink-muted hover:text-ink hover:bg-surface-3 border-l border-hairline inline-flex items-center justify-center gap-1 cursor-pointer"
             >
               <Maximize2 className="w-3.5 h-3.5" />
-              <span className="text-[11px] font-medium pr-0.5 hidden sm:inline">Fit</span>
+              <span className="text-xs font-medium pr-0.5 hidden sm:inline">Fit</span>
             </button>
           </div>
         </div>
@@ -571,17 +593,18 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
 
       {/* Active Selected Object Quick Bar */}
       {!cornerModeActive && selectedLayer && (
-        <div className="px-3 sm:px-4 py-1.5 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="px-3 sm:px-4 py-1.5 bg-surface-2 border-b border-path/50 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
           <div className="flex items-center gap-2 min-w-0">
+            <span className="w-1.5 h-1.5 bg-path shrink-0" aria-hidden="true" />
             <span
-              className="w-3 h-3 rounded-xs border border-slate-300 shrink-0"
+              className="w-3 h-3 rounded-xs border border-hairline-strong shrink-0"
               style={{ backgroundColor: selectedLayer.colorHex.slice(0, 7) }}
             />
-            <span className="font-medium text-blue-950 truncate">
+            <span className="font-medium text-ink truncate">
               Terpilih: {selectedLayer.name}
             </span>
             {selectedLayer.locked && (
-              <span className="text-[11px] text-amber-800 font-medium">
+              <span className="text-xs text-warning font-medium">
                 (Terkunci)
               </span>
             )}
@@ -592,7 +615,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
               onClick={() =>
                 onChangeToolMode(toolMode === 'node' ? 'select' : 'node')
               }
-              className="px-2 py-0.5 rounded bg-white border border-blue-200 text-blue-900 text-[11px] font-medium hover:bg-blue-100 cursor-pointer"
+              className="px-2 py-0.5 rounded-lg bg-surface-1 border border-hairline-strong text-ink text-xs font-medium hover:bg-surface-3 cursor-pointer"
             >
               {toolMode === 'node' ? 'Mode Pilih' : 'Edit Node'}
             </button>
@@ -600,7 +623,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
               type="button"
               disabled={selectedLayer.locked}
               onClick={onDeleteSelected}
-              className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 text-white text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+              className="px-2 py-0.5 rounded-lg bg-surface-1 border border-danger/50 hover:bg-danger/15 disabled:opacity-40 text-danger text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
             >
               <Trash2 className="w-3 h-3" />
               <span>Hapus</span>
@@ -609,7 +632,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
               type="button"
               aria-label="Bersihkan seleksi"
               onClick={() => onSelectLayer(null)}
-              className="p-1 text-blue-700 hover:text-blue-950 cursor-pointer"
+              className="p-1 text-ink-subtle hover:text-ink cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -632,22 +655,22 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
             ? { backgroundColor: customStageBg }
             : undefined
         }
-        className={`relative min-h-[320px] sm:min-h-[440px] lg:min-h-[500px] flex items-center justify-center overflow-hidden select-none touch-none ${
+        className={`relative min-h-[55dvh] md:min-h-[440px] lg:min-h-0 lg:flex-1 flex items-center justify-center overflow-hidden select-none touch-none ${
           isDragging ? 'cursor-grabbing' : 'cursor-grab'
         } ${cornerModeActive ? 'checkerboard-bg' : backdropClass}`}
       >
         {isProcessing && (
-          <div className="absolute top-3 right-3 z-20 px-3 py-2 rounded-lg bg-slate-900/95 text-white text-xs shadow-sm min-w-[200px] pointer-events-none">
+          <div className="absolute top-3 right-3 z-20 px-3 py-2 rounded-lg bg-surface-1 border border-hairline text-ink text-xs shadow-[0_12px_32px_rgb(0_0_0/0.45)] min-w-[200px] pointer-events-none">
             <div className="flex items-center justify-between gap-3 font-medium">
               <span>{progress?.label ?? 'Memproses grafik planar...'}</span>
-              <span className="font-mono tabular-nums text-[11px] text-blue-300">
+              <span className="font-mono tabular-nums text-xs text-primary-text">
                 {progress ? `${Math.round(progress.percent)}%` : ''}
               </span>
             </div>
             {progress && (
-              <div className="mt-1.5 h-1.5 w-full bg-slate-700 rounded-full overflow-hidden">
+              <div className="mt-1.5 h-1.5 w-full bg-surface-3 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-blue-400 transition-all duration-150"
+                  className="h-full bg-primary transition-all duration-150"
                   style={{ width: `${Math.max(4, Math.min(100, progress.percent))}%` }}
                 />
               </div>
@@ -655,20 +678,20 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
           </div>
         )}
 
-        <div className="absolute bottom-2.5 right-3 z-10 pointer-events-none hidden sm:flex items-center gap-1.5 px-2 py-1 rounded bg-white/85 backdrop-blur border border-slate-200 text-[10px] text-slate-600">
+        <div className="absolute bottom-2.5 right-3 z-10 pointer-events-none hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-1/95 border border-hairline text-xs text-ink-muted shadow-[0_12px_32px_rgb(0_0_0/0.45)]">
           <Move className="w-3 h-3" aria-hidden="true" />
           <span>Seret untuk pan · Ctrl+Scroll zoom · Klik ganda Fit</span>
         </div>
 
         {!doc || !result || !rasterDataUrl ? (
-          <div className="text-center text-sm text-slate-500 px-6">
-            <ScanSearch className="w-6 h-6 mx-auto mb-2 text-slate-400" />
+          <div className="text-center text-sm text-ink-subtle bg-surface-1/90 border border-hairline rounded-xl px-6 py-4">
+            <ScanSearch className="w-6 h-6 mx-auto mb-2 text-ink-subtle" />
             Pilih contoh atau unggah gambar raster untuk memulai vektorisasi.
           </div>
         ) : (
           <div
             data-testid="zoomed-canvas-wrapper"
-            className="relative shadow-sm border border-slate-300/60 shrink-0"
+            className="relative shadow-[0_12px_32px_rgb(0_0_0/0.35)] border border-hairline-strong/60 shrink-0"
             style={{
               width: `${zoomedSize.width}px`,
               height: `${zoomedSize.height}px`,
@@ -679,7 +702,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
             {cornerModeActive && !cornerPreview && (
               <div
                 aria-hidden="true"
-                className="absolute -top-6 left-0 text-[11px] font-semibold text-slate-700 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200 pointer-events-none whitespace-nowrap"
+                className="absolute -top-7 left-0 text-xs font-semibold text-ink bg-surface-1 px-2 py-0.5 rounded border border-hairline pointer-events-none whitespace-nowrap"
               >
                 Original
               </div>
@@ -688,7 +711,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
             {cornerModeActive && (
               <div
                 aria-hidden="true"
-                className="absolute -bottom-6 left-0 text-[11px] font-mono tabular-nums text-slate-600 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200 pointer-events-none whitespace-nowrap"
+                className="absolute -bottom-7 left-0 text-xs font-mono tabular-nums text-ink-muted bg-surface-1 px-2 py-0.5 rounded border border-hairline pointer-events-none whitespace-nowrap"
               >
                 {w} × {h} px
               </div>
@@ -734,7 +757,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                           key={edge.id}
                           d={d}
                           fill="none"
-                          stroke="#0F172A"
+                          stroke="#141414"
                           strokeWidth={1.15}
                           vectorEffect="non-scaling-stroke"
                         />
@@ -754,7 +777,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
               )
             ) : backgroundModeActive ? (
               <div className="relative w-full h-full checkerboard-bg" data-testid="background-preview">
-                <div className="absolute -top-6 left-0 text-[11px] font-semibold text-slate-700 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200 pointer-events-none whitespace-nowrap">
+                <div className="absolute -top-7 left-0 text-xs font-semibold text-ink bg-surface-1 px-2 py-0.5 rounded border border-hairline pointer-events-none whitespace-nowrap">
                   Pratinjau hapus latar
                 </div>
                 <BackgroundPreview doc={doc} edit={backgroundEdit} onPick={onPickBackground ?? (() => {})} />
@@ -788,6 +811,34 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                   onMoveNode={onMoveNode}
                   onEndNodeDrag={onEndNodeDrag}
                 />
+                {playingTraceId > 0 && doc.layers.length <= 300 && (
+                  <svg
+                    key={`trace-${playingTraceId}`}
+                    viewBox={`0 0 ${w} ${h}`}
+                    aria-hidden="true"
+                    data-testid="path-trace-overlay"
+                    className="absolute inset-0 w-full h-full pointer-events-none"
+                  >
+                    {doc.layers.map((layer) => {
+                      if (!layer.visible) return null;
+                      const d = getLayerSvgPathD(layer, 1);
+                      if (!d) return null;
+                      return (
+                        <path
+                          key={layer.id}
+                          d={d}
+                          pathLength={1}
+                          fill="none"
+                          stroke="var(--color-path)"
+                          strokeWidth={1.6}
+                          vectorEffect="non-scaling-stroke"
+                          strokeDasharray="1"
+                          className="path-trace-stroke"
+                        />
+                      );
+                    })}
+                  </svg>
+                )}
                 {geometryModeActive && (
                   <GeometryOverlay
                     width={w}
@@ -837,14 +888,14 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                   />
                 </div>
                 <div
-                  className="absolute top-0 bottom-0 w-0.5 bg-blue-600 pointer-events-none"
+                  className="absolute top-0 bottom-0 w-0.5 bg-path pointer-events-none"
                   style={{ left: `${splitPercent}%` }}
                 />
                 <div
                   onPointerDown={(e) => e.stopPropagation()}
-                  className="absolute bottom-3 left-3 right-3 z-10 flex items-center gap-3 bg-white/95 backdrop-blur px-3 py-1.5 rounded-lg border border-slate-200 cursor-default"
+                  className="absolute bottom-3 left-3 right-3 z-10 flex items-center gap-3 bg-surface-1/95 px-3 py-1.5 rounded-lg border border-hairline shadow-[0_12px_32px_rgb(0_0_0/0.45)] cursor-default"
                 >
-                  <span className="text-[11px] font-medium text-slate-700 whitespace-nowrap">
+                  <span className="text-xs font-medium text-ink-muted whitespace-nowrap">
                     Raster Asli
                   </span>
                   <input
@@ -854,9 +905,9 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                     max={100}
                     value={splitPercent}
                     onChange={(e) => setSplitPercent(Number(e.target.value))}
-                    className="w-full accent-blue-600 cursor-pointer"
+                    className="w-full accent-primary cursor-pointer"
                   />
-                  <span className="text-[11px] font-medium text-blue-700 whitespace-nowrap">
+                  <span className="text-xs font-medium text-primary-text whitespace-nowrap">
                     Vektor
                   </span>
                 </div>
@@ -865,7 +916,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
 
             {viewMode === 'outline' && (
               <div className="relative w-full h-full" data-testid="outline-preview">
-                <div className="absolute -top-6 left-0 text-[11px] font-semibold text-slate-700 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200 pointer-events-none whitespace-nowrap">
+                <div className="absolute -top-7 left-0 text-xs font-semibold text-ink bg-surface-1 px-2 py-0.5 rounded border border-hairline pointer-events-none whitespace-nowrap">
                   Asli dengan garis vektor
                 </div>
                 <img
@@ -885,7 +936,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                         key={layer.id}
                         d={getLayerSvgPathD(layer)}
                         fill="none"
-                        stroke="#22D3EE"
+                        stroke="var(--color-path)"
                         strokeWidth={1.25}
                         vectorEffect="non-scaling-stroke"
                       />
@@ -930,7 +981,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                         key={edge.id}
                         d={d}
                         fill="none"
-                        stroke={isInterior ? '#2563EB' : '#0F172A'}
+                        stroke={isInterior ? 'var(--color-path)' : '#333333'}
                         strokeWidth={isInterior ? 1.15 : 0.9}
                         strokeDasharray={isInterior ? undefined : '2 1.5'}
                       />
@@ -955,8 +1006,8 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                             y={pt.y - 1.6}
                             width={3.2}
                             height={3.2}
-                            fill="#F59E0B"
-                            stroke="#0F172A"
+                            fill="var(--color-warning)"
+                            stroke="#141414"
                             strokeWidth={0.5}
                           />
                         );
@@ -968,7 +1019,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                           cy={pt.y}
                           r={1.1}
                           fill="#FFFFFF"
-                          stroke="#2563EB"
+                          stroke="var(--color-path)"
                           strokeWidth={0.6}
                         />
                       );
@@ -987,7 +1038,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                             cy={p.cy}
                             r={2.5}
                             fill="none"
-                            stroke="#10B981"
+                            stroke="var(--color-success)"
                             strokeWidth={0.9}
                           />
                           <line
@@ -995,7 +1046,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                             y1={p.cy}
                             x2={p.cx + 4}
                             y2={p.cy}
-                            stroke="#10B981"
+                            stroke="var(--color-success)"
                             strokeWidth={0.7}
                           />
                           <line
@@ -1003,7 +1054,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                             y1={p.cy - 4}
                             x2={p.cx}
                             y2={p.cy + 4}
-                            stroke="#10B981"
+                            stroke="var(--color-success)"
                             strokeWidth={0.7}
                           />
                         </g>
@@ -1020,21 +1071,21 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
 
       {/* Non-overlapping Planar Graph Legend Bar */}
       {!cornerModeActive && viewMode === 'planar' && result && (
-        <div className="border-t border-slate-200 px-4 py-2 bg-white flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[11px] text-slate-700">
+        <div className="border-t border-hairline px-4 py-2 bg-surface-1 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-ink-muted shrink-0">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-blue-600 inline-block" aria-hidden="true" />
+            <span className="w-3 h-0.5 bg-path inline-block" aria-hidden="true" />
             <span>Batas Bersama Planar</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 bg-amber-500 border border-slate-900 inline-block" aria-hidden="true" />
+            <span className="w-2.5 h-2.5 bg-warning border border-app inline-block" aria-hidden="true" />
             <span>Sudut Tajam</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-white border-2 border-blue-600 inline-block" aria-hidden="true" />
+            <span className="w-2.5 h-2.5 rounded-full bg-white border-2 border-path inline-block" aria-hidden="true" />
             <span>Simpul Kurva Halus</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full border-2 border-emerald-500 inline-block" aria-hidden="true" />
+            <span className="w-2.5 h-2.5 rounded-full border-2 border-success inline-block" aria-hidden="true" />
             <span>Bentuk Terparameterisasi</span>
           </span>
         </div>
@@ -1042,22 +1093,22 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
 
       {/* Quantitative Tabular Readout Strip */}
       {stats && (
-        <div className="border-t border-slate-200 px-4 py-3 bg-slate-50 grid grid-cols-2 sm:grid-cols-4 gap-x-5 gap-y-2.5 text-xs">
+        <div className="border-t border-hairline px-4 py-2.5 bg-surface-2 grid grid-cols-2 sm:grid-cols-4 gap-x-5 gap-y-2 text-xs shrink-0">
           <div>
-            <div className="text-slate-500">Dimensi</div>
-            <div className="font-mono font-semibold tabular-nums text-slate-900">
+            <div className="text-ink-subtle">Dimensi</div>
+            <div className="font-mono font-semibold tabular-nums text-ink">
               {stats.width}×{stats.height} px
             </div>
           </div>
           <div>
-            <div className="text-slate-500">Bentuk Output</div>
-            <div className="font-mono font-semibold tabular-nums text-slate-900">
+            <div className="text-ink-subtle">Bentuk Output</div>
+            <div className="font-mono font-semibold tabular-nums text-ink">
               {stats.outputShapes} ({stats.holeLoops} lubang)
             </div>
           </div>
           <div>
-            <div className="text-slate-500">Tepi &amp; Simpul Planar</div>
-            <div className="font-mono font-semibold tabular-nums text-slate-900">
+            <div className="text-ink-subtle">Tepi &amp; Simpul Planar</div>
+            <div className="font-mono font-semibold tabular-nums text-ink">
               {stats.planarEdges} tepi
               {result?.topologyReport
                 ? ` (${result.topologyReport.sharedEdgeCount} bersama)`
@@ -1066,8 +1117,8 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
             </div>
           </div>
           <div>
-            <div className="text-slate-500">Primitif &amp; Output</div>
-            <div className="font-mono font-semibold tabular-nums text-slate-900">
+            <div className="text-ink-subtle">Primitif &amp; Output</div>
+            <div className="font-mono font-semibold tabular-nums text-ink">
               {stats.parameterizedCount} bentuk · {(stats.svgByteSize / 1024).toFixed(1)} KB ({stats.processingTimeMs} ms)
             </div>
           </div>

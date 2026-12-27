@@ -50,3 +50,22 @@ test('color mode flips every shape of that color', () => {
   assert.ok(red.length > 0 && red.every((l) => !l.visible));
   assert.ok(!serializeDocumentToSvg(next).includes('fill="#C80000"'));
 });
+
+test('transparent canvas keeps foreground shapes visible when background removal is on', () => {
+  const size = 80;
+  const data = new Uint8ClampedArray(size * size * 4);
+  for (let y = 16; y < 64; y++) {
+    for (let x = 16; x < 64; x++) {
+      data.set([22, 57, 46, 255], (y * size + x) * 4);
+    }
+  }
+  const result = vectorizeImageData(data, size, size, DEFAULT_CONFIG);
+  assert.equal(result.shapes.filter((s) => s.isBackgroundCandidate).length, 0);
+  const doc = createVectorDocumentFromResult(
+    result,
+    withBackground({ ...EMPTY_BACKGROUND, remove: true })
+  );
+  assert.ok(doc.layers.length > 0);
+  assert.ok(doc.layers.every((l) => l.visible));
+});
+

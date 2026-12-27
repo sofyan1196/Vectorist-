@@ -1,40 +1,170 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
-  --font-sans: "DM Sans", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --color-app: #141414;
+  --color-surface-1: #1C1C1C;
+  --color-surface-2: #252525;
+  --color-surface-3: #2E2E2E;
+  --color-hairline: #333333;
+  --color-hairline-strong: #6B6B6B;
+  --color-ink: #F2F2F2;
+  --color-ink-muted: #B4B4B4;
+  --color-ink-subtle: #949494;
+  --color-primary: #C4186C;
+  --color-primary-hover: #A9125B;
+  --color-primary-text: #FF7AB8;
+  --color-path: #FF4FA0;
+  --color-success: #4CC38A;
+  --color-warning: #F0B44C;
+  --color-danger: #FF7A72;
+  --font-sans: "Geist", system-ui, sans-serif;
+  --font-display: "Geist", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
 }
 
 @layer base {
   html {
+    color-scheme: dark;
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-primary-text);
+    outline-offset: 2px;
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+    min-height: 28px;
+  }
+
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 9999px;
+    background: var(--color-hairline-strong);
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border-radius: 2px;
+    background: var(--color-primary);
+    border: 1.5px solid var(--color-ink);
+  }
+
+  input[type="range"]::-moz-range-track {
+    height: 4px;
+    border-radius: 9999px;
+    background: var(--color-hairline-strong);
+  }
+
+  input[type="range"]::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    background: var(--color-primary);
+    border: 1.5px solid var(--color-ink);
+  }
+
+  @media (max-width: 767px) {
+    input[type="range"] {
+      min-height: 44px;
+    }
   }
 }
 
 .checkerboard-bg {
   background-color: #ffffff;
   background-image:
-    linear-gradient(45deg, #f1f5f9 25%, transparent 25%),
-    linear-gradient(-45deg, #f1f5f9 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #f1f5f9 75%),
-    linear-gradient(-45deg, transparent 75%, #f1f5f9 75%);
+    linear-gradient(45deg, #e6e6e6 25%, transparent 25%),
+    linear-gradient(-45deg, #e6e6e6 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e6e6e6 75%),
+    linear-gradient(-45deg, transparent 75%, #e6e6e6 75%);
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
 }
 
 .checkerboard-dark {
-  background-color: #0f172a;
+  background-color: #1c1c1c;
   background-image:
-    linear-gradient(45deg, #1e293b 25%, transparent 25%),
-    linear-gradient(-45deg, #1e293b 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #1e293b 75%),
-    linear-gradient(-45deg, transparent 75%, #1e293b 75%);
+    linear-gradient(45deg, #262626 25%, transparent 25%),
+    linear-gradient(-45deg, #262626 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #262626 75%),
+    linear-gradient(-45deg, transparent 75%, #262626 75%);
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
 }
+
+@keyframes path-trace-anim {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 1;
+  }
+  72% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+
+.path-trace-stroke {
+  stroke-dashoffset: 1;
+  animation: path-trace-anim 700ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes surface-sheet-enter {
+  0% {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes surface-sheet-exit {
+  0% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+}
+
+.surface-enter {
+  animation: surface-sheet-enter 220ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+
+.surface-exit {
+  animation: surface-sheet-exit 150ms ease-in forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .path-trace-stroke,
+  .surface-enter,
+  .surface-exit {
+    animation: none !important;
+  }
+}
+
