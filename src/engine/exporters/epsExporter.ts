@@ -14,6 +14,7 @@ import {
   getLoopCurveSegments,
   LineOrCubicSegment,
   parseHexRgba,
+  rotateLineOrCubicSegments,
   segmentToLinesAndCubics,
 } from './geometryMath';
 
@@ -215,7 +216,12 @@ export function generateEpsVector(
           lines.push('np');
           emitPostScriptPath(
             lines,
-            buildEllipseCubics(p.cx, p.cy, p.rx, p.ry),
+            rotateLineOrCubicSegments(
+              buildEllipseCubics(p.cx, p.cy, p.rx, p.ry),
+              p.cx,
+              p.cy,
+              p.rotationDeg
+            ),
             height,
             true
           );
@@ -226,12 +232,17 @@ export function generateEpsVector(
           lines.push('np');
           emitPostScriptPath(
             lines,
-            buildRoundedRectSegments(
-              p.cx - p.width * 0.5,
-              p.cy - p.height * 0.5,
-              p.width,
-              p.height,
-              p.cornerRadius ?? 0
+            rotateLineOrCubicSegments(
+              buildRoundedRectSegments(
+                p.cx - p.width * 0.5,
+                p.cy - p.height * 0.5,
+                p.width,
+                p.height,
+                p.cornerRadius ?? 0
+              ),
+              p.cx,
+              p.cy,
+              p.rotationDeg
             ),
             height,
             true

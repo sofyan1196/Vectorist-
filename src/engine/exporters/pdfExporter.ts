@@ -13,6 +13,7 @@ import {
   getLoopCurveSegments,
   LineOrCubicSegment,
   parseHexRgba,
+  rotateLineOrCubicSegments,
   segmentToLinesAndCubics,
 } from './geometryMath';
 
@@ -220,7 +221,12 @@ export function generatePdfVectorString(
         if (p.kind === 'ellipse') {
           emitLineOrCubicOps(
             streamCmds,
-            buildEllipseCubics(p.cx, p.cy, p.rx, p.ry),
+            rotateLineOrCubicSegments(
+              buildEllipseCubics(p.cx, p.cy, p.rx, p.ry),
+              p.cx,
+              p.cy,
+              p.rotationDeg
+            ),
             height,
             true
           );
@@ -229,12 +235,17 @@ export function generatePdfVectorString(
           continue;
         }
         if (p.kind === 'rounded_rect' && p.width && p.height) {
-          const segs = buildRoundedRectSegments(
-            p.cx - p.width * 0.5,
-            p.cy - p.height * 0.5,
-            p.width,
-            p.height,
-            p.cornerRadius ?? 0
+          const segs = rotateLineOrCubicSegments(
+            buildRoundedRectSegments(
+              p.cx - p.width * 0.5,
+              p.cy - p.height * 0.5,
+              p.width,
+              p.height,
+              p.cornerRadius ?? 0
+            ),
+            p.cx,
+            p.cy,
+            p.rotationDeg
           );
           emitLineOrCubicOps(streamCmds, segs, height, true);
           streamCmds.push(isPureOutline ? 'S' : 'f');

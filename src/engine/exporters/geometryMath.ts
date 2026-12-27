@@ -397,3 +397,33 @@ export function buildRoundedRectSegments(
     },
   ];
 }
+
+export function rotateLineOrCubicSegments(
+  segs: LineOrCubicSegment[],
+  cx: number,
+  cy: number,
+  rotationDeg: number
+): LineOrCubicSegment[] {
+  if (!Number.isFinite(rotationDeg) || Math.abs(rotationDeg) < 0.25) {
+    return segs;
+  }
+  const rad = (rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const rotPt = (pt: Point2D): Point2D => {
+    const dx = pt.x - cx;
+    const dy = pt.y - cy;
+    return {
+      x: cx + dx * cos - dy * sin,
+      y: cy + dx * sin + dy * cos,
+    };
+  };
+  return segs.map((s) => ({
+    ...s,
+    p0: rotPt(s.p0),
+    p1: rotPt(s.p1),
+    ...(s.p2 ? { p2: rotPt(s.p2) } : {}),
+    ...(s.p3 ? { p3: rotPt(s.p3) } : {}),
+  }));
+}
+

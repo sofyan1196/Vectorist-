@@ -173,6 +173,10 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         );
       }
       if (p.kind === 'ellipse') {
+        const rotTransform =
+          Math.abs(p.rotationDeg) >= 0.25
+            ? `rotate(${p.rotationDeg} ${p.cx} ${p.cy})`
+            : undefined;
         return (
           <ellipse
             key={layer.id}
@@ -180,12 +184,17 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
             cy={p.cy}
             rx={p.rx}
             ry={p.ry}
+            transform={rotTransform}
             {...(paintProps as React.SVGProps<SVGEllipseElement>)}
             {...commonProps}
           />
         );
       }
       if (p.kind === 'rounded_rect' && p.width && p.height) {
+        const rotTransform =
+          Math.abs(p.rotationDeg) >= 0.25
+            ? `rotate(${p.rotationDeg} ${p.cx} ${p.cy})`
+            : undefined;
         return (
           <rect
             key={layer.id}
@@ -195,6 +204,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
             height={p.height}
             rx={p.cornerRadius && p.cornerRadius > 0.5 ? p.cornerRadius : undefined}
             ry={p.cornerRadius && p.cornerRadius > 0.5 ? p.cornerRadius : undefined}
+            transform={rotTransform}
             {...(paintProps as React.SVGProps<SVGRectElement>)}
             {...commonProps}
           />

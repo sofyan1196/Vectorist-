@@ -120,6 +120,36 @@ test('PCA detects rotated ellipse and rotated rectangle primitives with accurate
   assert.ok(Math.abs(rotatedRect!.rotationDeg) > 12, `expected tilted rect rotationDeg, got ${rotatedRect!.rotationDeg}`);
 
   assert.ok(res.svg.includes('transform="rotate('), 'SVG output must include rotate transform for tilted primitives');
+
+  // PDF & EPS exports must emit rotated vertices (not unrotated horizontal top/bottom edges)
+  const pdfStr = new TextDecoder().decode(generatePdfVector(res, cfg));
+  const epsStr = generateEpsVector(res, cfg);
+  const unrotatedTopY = (h - (rotatedRect!.cy - rotatedRect!.height! * 0.5)).toFixed(1);
+  assert.ok(
+    !pdfStr.includes(` ${unrotatedTopY} l`),
+    'PDF rotated rounded_rect must not emit unrotated horizontal top edge'
+  );
+  assert.ok(
+    !epsStr.includes(` ${unrotatedTopY} l`),
+    'EPS rotated rounded_rect must not emit unrotated horizontal top edge'
+  );
+  const rad = (rotatedRect!.rotationDeg * Math.PI) / 180;
+  const hw = rotatedRect!.width! * 0.5;
+  const hh = rotatedRect!.height! * 0.5;
+  const rotCornerX = rotatedRect!.cx + (-hw) * Math.cos(rad) - (-hh) * Math.sin(rad);
+  const rotCornerY = h - (rotatedRect!.cy + (-hw) * Math.sin(rad) + (-hh) * Math.cos(rad));
+  const hasApproxVertex = (text: string, tx: number, ty: number) =>
+    Array.from(text.matchAll(/(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+[ml]/g)).some(
+      (m) => Math.hypot(Number(m[1]) - tx, Number(m[2]) - ty) < 1.5
+    );
+  assert.ok(
+    hasApproxVertex(pdfStr, rotCornerX, rotCornerY),
+    'PDF output must include rotated corner vertex for tilted rounded_rect'
+  );
+  assert.ok(
+    hasApproxVertex(epsStr, rotCornerX, rotCornerY),
+    'EPS output must include rotated corner vertex for tilted rounded_rect'
+  );
 });
 
 test('Optional symmetry_snap centers near-symmetric primitive onto mirror axis without distorting asymmetric art', () => {
