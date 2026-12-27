@@ -1655,8 +1655,8 @@ function addStraightRunCorners(
   isClosed: boolean,
   sampleScale = 1
 ): number[] {
-  const n = raw.length;
-  const len = isClosed ? n - 1 : n;
+  // raw tidak pernah memuat titik penutup ganda; pts loop tertutup memuatnya di indeks len
+  const len = raw.length;
   const sc = Math.max(1, sampleScale);
   const K = 3 * Math.round(sc);
   if (len < 2 * K + 2) return corners;
@@ -1679,6 +1679,8 @@ function addStraightRunCorners(
     const back = run(i, -1);
     const fwd = run(i, 1);
     // cos sudut belok; di bawah 0.57 berarti belok lebih dari 55 derajat
+    // indeks harus juga sah di pts (tanpa subpixel, pts tidak punya titik penutup)
+    if (isClosed && i >= pts.length - 1) continue;
     if (back && fwd && -(back.x * fwd.x + back.y * fwd.y) < 0.57) found.push(i);
   }
   if (!found.length) return corners;
@@ -1686,16 +1688,16 @@ function addStraightRunCorners(
   const near = (a: number, b: number) =>
     (isClosed ? Math.min(Math.abs(a - b), len - Math.abs(a - b)) : Math.abs(a - b)) <= 2;
   const kept = corners.filter(
-    (c) => (!isClosed && (c === 0 || c === n - 1)) || !found.some((f) => near(c, f))
+    (c) => (!isClosed && (c === 0 || c === len - 1)) || !found.some((f) => near(c, f))
   );
   for (const i of found) {
     for (let s = -K; s <= K; s++) {
       const j = at(i + s);
-      if (!isClosed && (j === 0 || j === n - 1)) continue;
+      if (!isClosed && (j === 0 || j === len - 1)) continue;
       pts[j] = { ...raw[j] };
     }
   }
-  if (isClosed) pts[n - 1] = { ...pts[0] };
+  if (isClosed && pts.length > len) pts[len] = { ...pts[0] };
   return [...new Set([...kept, ...found])].sort((a, b) => a - b);
 }
 
