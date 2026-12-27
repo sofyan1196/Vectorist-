@@ -108,7 +108,7 @@ export function applyQualityPreset(
         ...config.processing,
         quality_preset: presetId,
         detail_level: 'high',
-        palette_tolerance: 18,
+        palette_tolerance: 22,
         shapes: { min_area_px: 0.125 },
       },
       output: {

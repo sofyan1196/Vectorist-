@@ -1083,6 +1083,12 @@ function computeSubpixelAaRing(
       }
     }
 
+    const regionAt = (x: number, y: number) =>
+      x >= 0 && x < width && y >= 0 && y < height ? regionMap[y * width + x] : -1;
+    if (shift > 0 && rightRegion >= 0 &&
+        regionAt(Math.floor(mx - nx * 1.5), Math.floor(my - ny * 1.5)) !== rightRegion) shift *= 0.5;
+    if (shift < 0 && leftRegion >= 0 &&
+        regionAt(Math.floor(mx + nx * 1.5), Math.floor(my + ny * 1.5)) !== leftRegion) shift *= 0.5;
     wallShiftX[k] = -nx * shift;
     wallShiftY[k] = -ny * shift;
   }
@@ -1538,6 +1544,18 @@ function taubinSmoothRing(
     return isClosed && ringLen >= 2
       ? [...aaRing.map((p) => ({ ...p })), { ...aaRing[0] }]
       : aaRing.map((p) => ({ ...p }));
+  }
+
+  if (isClosed) {
+    let area2 = 0, per = 0;
+    for (let i = 0; i < ringLen; i++) {
+      const u = aaRing[i], v = aaRing[(i + 1) % ringLen];
+      area2 += u.x * v.y - v.x * u.y;
+      per += Math.hypot(v.x - u.x, v.y - u.y);
+    }
+    if (per > 0 && Math.abs(area2) / per < 2.5) {
+      return [...aaRing.map((q) => ({ ...q })), { ...aaRing[0] }];
+    }
   }
 
   // Pin true macro-corners (staircase-immune detection so jagged steps remain free to smooth)
@@ -2239,6 +2257,83 @@ function fitCurvesToChain(
         updatedCorners = [0, spanRes.overrideRing.length - 1];
       }
     }
+  } else if (
+    isClosed &&
+    spans.length === 2 &&
+    allowed.line &&
+    spanSubSlices.length === 2 &&
+    spanSubSlices[0].length >= 20 &&
+    spanSubSlices[1].length >= 20
+  ) {
+    // 2-corner closed thin diagonal ribbon (e.g. 1px-2px anti-aliased line where corners sit on opposite ends):
+    // collapse each side onto its own offset PCA line connected by crisp end caps — never onto the shared chord!
+    const s0 = spanSubSlices[0];
+    const s1 = spanSubSlices[1];
+    const pca0 = fitLinePca(s0);
+    const pca1 = fitLinePca(s1);
+    const stairMaxTol = Math.min(0.72, Math.max(0.58, errorTol * 1.55));
+    const stairRmsTol = Math.min(0.38, Math.max(0.30, errorTol * 0.80));
+    if (pca0 && pca1) {
+      const st0 = measureLineResiduals(s0, 0, s0.length - 1, pca0);
+      const st1 = measureLineResiduals(s1, 0, s1.length - 1, pca1);
+      const dot = Math.abs(pca0.ux * pca1.ux + pca0.uy * pca1.uy);
+      if (
+        dot > 0.999 &&
+        st0.chordLen >= 28 &&
+        st1.chordLen >= 28 &&
+        st0.zeroCrossings >= 4 &&
+        st1.zeroCrossings >= 4 &&
+        st0.maxPerp <= stairMaxTol &&
+        st1.maxPerp <= stairMaxTol &&
+        st0.rmsPerp <= stairRmsTol &&
+        st1.rmsPerp <= stairRmsTol
+      ) {
+        const a0 = projectPointOntoLine(s0[0], pca0);
+        const a1 = projectPointOntoLine(s0[s0.length - 1], pca0);
+        const b0 = projectPointOntoLine(s1[0], pca1);
+        const b1 = projectPointOntoLine(s1[s1.length - 1], pca1);
+        const ribbonSegs: CurveSegment[] = [
+          { type: 'line', p0: a0, p1: a1 },
+          { type: 'line', p0: a1, p1: b0 },
+          { type: 'line', p0: b0, p1: b1 },
+          { type: 'line', p0: b1, p1: a0 },
+        ];
+        // Ensure minimum visible non-crossing separation for ultra-thin ribbons
+        const sep = Math.abs(-(pca1.mx - pca0.mx) * pca0.uy + (pca1.my - pca0.my) * pca0.ux);
+        if (sep >= 0.35) {
+          const rebuiltPts = ribbonSegs.map((s) => ({ ...s.p0, isCorner: true }));
+          rebuiltPts.push({ ...a0, isCorner: true });
+          const rebuiltCorners = [0, 1, 2, 3];
+          return { segments: ribbonSegs, simplifiedPoints: rebuiltPts, cornerIndices: rebuiltCorners };
+        }
+      }
+    }
+    const rebuiltPts: Point2D[] = [];
+    const rebuiltCorners: number[] = [];
+    for (let sIdx = 0; sIdx < spans.length; sIdx++) {
+      const span = spans[sIdx];
+      const subSlice = spanSubSlices[sIdx] ?? span;
+      const idxMap = spanIdxMaps[sIdx] ?? span.map((_, k) => k);
+      const spanRes = fitSmoothSpan(span, subSlice, idxMap, allowed, errorTol);
+      segments.push(...spanRes.segments);
+      rebuiltCorners.push(rebuiltPts.length);
+      if (spanRes.segments.length > 0) {
+        for (let k = 0; k < spanRes.segments.length; k++) {
+          rebuiltPts.push({ ...spanRes.segments[k].p0, isCorner: k === 0 });
+        }
+      } else {
+        for (let k = 0; k < span.length - 1; k++) {
+          rebuiltPts.push({ ...span[k], isCorner: k === 0 });
+        }
+      }
+    }
+    if (rebuiltPts.length > 0) {
+      rebuiltPts.push({ ...rebuiltPts[0], isCorner: true });
+    }
+    if (rebuiltPts.length >= 2) {
+      updatedSimp = rebuiltPts;
+      updatedCorners = rebuiltCorners;
+    }
   } else {
     const rebuiltPts: Point2D[] = [];
     const rebuiltCorners: number[] = [];
@@ -2281,6 +2376,631 @@ function fitCurvesToChain(
   }
 
   return { segments, simplifiedPoints: updatedSimp, cornerIndices: updatedCorners };
+}
+
+interface LineResidualStats {
+  chordLen: number;
+  maxPerp: number;
+  rmsPerp: number;
+  zeroCrossings: number;
+}
+
+function measureLineResiduals(
+  pts: Point2D[],
+  lo: number,
+  hi: number,
+  line: { mx: number; my: number; ux: number; uy: number }
+): LineResidualStats {
+  const count = hi - lo + 1;
+  if (count <= 0) {
+    return { chordLen: 0, maxPerp: 0, rmsPerp: 0, zeroCrossings: 0 };
+  }
+  const chordLen = Math.hypot(pts[hi].x - pts[lo].x, pts[hi].y - pts[lo].y);
+  let maxPerp = 0;
+  let sumSq = 0;
+  let lastSign = 0;
+  let zeroCrossings = 0;
+  const hyst = 0.06;
+  for (let i = lo; i <= hi; i++) {
+    const sd = -(pts[i].x - line.mx) * line.uy + (pts[i].y - line.my) * line.ux;
+    const a = Math.abs(sd);
+    if (a > maxPerp) maxPerp = a;
+    sumSq += sd * sd;
+    if (sd >= hyst) {
+      if (lastSign === -1) zeroCrossings++;
+      lastSign = 1;
+    } else if (sd <= -hyst) {
+      if (lastSign === 1) zeroCrossings++;
+      lastSign = -1;
+    }
+  }
+  return {
+    chordLen,
+    maxPerp,
+    rmsPerp: Math.sqrt(sumSq / count),
+    zeroCrossings,
+  };
+}
+
+interface SubpixelStraightRun {
+  start: number;
+  end: number; // inclusive index into ring array
+  mx: number;
+  my: number;
+  ux: number; // oriented from start -> end
+  uy: number;
+  kind: 'flat' | 'staircase';
+}
+
+function findSubpixelStraightRuns(
+  ring: Point2D[],
+  isClosed: boolean,
+  errorTol: number
+): SubpixelStraightRun[] {
+  const n = ring.length;
+  if (n < 8) return [];
+
+  const at = (i: number) => (isClosed ? ((i % n) + n) % n : i);
+  const used = new Uint8Array(n);
+  const runs: SubpixelStraightRun[] = [];
+
+  const orientLine = (
+    lo: number,
+    hi: number,
+    line: { mx: number; my: number; ux: number; uy: number }
+  ) => {
+    const p0 = ring[at(lo)];
+    const p1 = ring[at(hi)];
+    let ux = line.ux;
+    let uy = line.uy;
+    if ((p1.x - p0.x) * ux + (p1.y - p0.y) * uy < 0) {
+      ux = -ux;
+      uy = -uy;
+    }
+    return { mx: line.mx, my: line.my, ux, uy };
+  };
+
+  const fitSlicePca = (lo: number, hi: number) => {
+    const slice: Point2D[] = [];
+    for (let i = lo; i <= hi; i++) slice.push(ring[at(i)]);
+    return fitLinePca(slice);
+  };
+
+  const perpDist = (
+    p: Point2D,
+    line: { mx: number; my: number; ux: number; uy: number }
+  ) => -(p.x - line.mx) * line.uy + (p.y - line.my) * line.ux;
+
+  const isRunAvailable = (lo: number, hi: number) => {
+    for (let i = lo; i <= hi; i++) {
+      if (used[at(i)]) return false;
+    }
+    return true;
+  };
+
+  const markRunUsed = (lo: number, hi: number) => {
+    for (let i = lo; i <= hi; i++) used[at(i)] = 1;
+  };
+
+  const computeStatsWrap = (
+    lo: number,
+    hi: number,
+    line: { mx: number; my: number; ux: number; uy: number }
+  ): LineResidualStats => {
+    const count = hi - lo + 1;
+    const p0 = ring[at(lo)];
+    const p1 = ring[at(hi)];
+    const chordLen = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+    let maxPerp = 0;
+    let sumSq = 0;
+    let lastSign = 0;
+    let zeroCrossings = 0;
+    const hyst = 0.06;
+    for (let i = lo; i <= hi; i++) {
+      const sd = perpDist(ring[at(i)], line);
+      const a = Math.abs(sd);
+      if (a > maxPerp) maxPerp = a;
+      sumSq += sd * sd;
+      if (sd >= hyst) {
+        if (lastSign === -1) zeroCrossings++;
+        lastSign = 1;
+      } else if (sd <= -hyst) {
+        if (lastSign === 1) zeroCrossings++;
+        lastSign = -1;
+      }
+    }
+    return { chordLen, maxPerp, rmsPerp: Math.sqrt(sumSq / count), zeroCrossings };
+  };
+
+  const stairMaxTol = Math.min(0.72, Math.max(0.58, errorTol * 1.55));
+  const stairRmsTol = Math.min(0.38, Math.max(0.30, errorTol * 0.80));
+
+  // Pass A: Long shallow staircase-straight runs (e.g. 1px-2px anti-aliased diagonal lines)
+  const stairSeedLen = Math.min(48, n);
+  if (n >= 28) {
+    let i = 0;
+    const maxStart = isClosed ? n : n - stairSeedLen;
+    while (i <= maxStart - (isClosed ? 1 : 0)) {
+      if (used[at(i)]) {
+        i++;
+        continue;
+      }
+      const hiSeed = i + stairSeedLen - 1;
+      if (!isClosed && hiSeed >= n) break;
+      if (!isRunAvailable(i, hiSeed)) {
+        i++;
+        continue;
+      }
+      const seedLine = fitSlicePca(i, hiSeed);
+      if (!seedLine) {
+        i++;
+        continue;
+      }
+      const seedStats = computeStatsWrap(i, hiSeed, seedLine);
+      if (
+        seedStats.chordLen < 24 ||
+        seedStats.maxPerp > stairMaxTol ||
+        seedStats.rmsPerp > stairRmsTol
+      ) {
+        i += 2;
+        continue;
+      }
+
+      // Extend symmetrically while points remain inside the staircase band
+      let lo = i;
+      let hi = hiSeed;
+      let line = seedLine;
+      const minLo = isClosed ? i - (n - stairSeedLen) : 0;
+      const maxHi = isClosed ? i + n - 1 : n - 1;
+      for (let pass = 0; pass < 2; pass++) {
+        while (hi < maxHi && !used[at(hi + 1)]) {
+          const d = Math.abs(perpDist(ring[at(hi + 1)], line));
+          if (d <= stairMaxTol) {
+            hi++;
+          } else {
+            break;
+          }
+        }
+        while (lo > minLo && !used[at(lo - 1)]) {
+          const d = Math.abs(perpDist(ring[at(lo - 1)], line));
+          if (d <= stairMaxTol) {
+            lo--;
+          } else {
+            break;
+          }
+        }
+        const refit = fitSlicePca(lo, hi);
+        if (!refit) break;
+        line = refit;
+      }
+
+      // Trim end-cap overshoot points where distance from the fitted line strictly spikes near ends
+      while (hi - lo > 24 && Math.abs(perpDist(ring[at(hi)], line)) > stairMaxTol * 0.92) hi--;
+      while (hi - lo > 24 && Math.abs(perpDist(ring[at(lo)], line)) > stairMaxTol * 0.92) lo++;
+
+      const finalLine = fitSlicePca(lo, hi);
+      if (finalLine) {
+        const finalStats = computeStatsWrap(lo, hi, finalLine);
+        if (
+          finalStats.chordLen >= 28 &&
+          finalStats.zeroCrossings >= 4 &&
+          finalStats.maxPerp <= stairMaxTol &&
+          finalStats.rmsPerp <= stairRmsTol
+        ) {
+          const o = orientLine(lo, hi, finalLine);
+          runs.push({
+            start: at(lo),
+            end: at(hi),
+            mx: o.mx,
+            my: o.my,
+            ux: o.ux,
+            uy: o.uy,
+            kind: 'staircase',
+          });
+          markRunUsed(lo, hi);
+          i = Math.max(i + 1, hi + 1);
+          continue;
+        }
+      }
+      i += 2;
+    }
+  }
+
+  // Pass B: Exact flat straight walls (preserves exact tangent points on rounded rectangles, capsules, stems)
+  // Strict sub-0.06px residual guarantees gentle superellipses, circles, and organic inflection points stay smooth Cubics.
+  const flatSeedLen = 7;
+  if (n >= flatSeedLen + 2) {
+    let i = 0;
+    const maxStart = isClosed ? n - 1 : n - flatSeedLen;
+    while (i <= maxStart) {
+      if (used[at(i)]) {
+        i++;
+        continue;
+      }
+      const hiSeed = i + flatSeedLen - 1;
+      if (!isClosed && hiSeed >= n) break;
+      if (!isRunAvailable(i, hiSeed)) {
+        i++;
+        continue;
+      }
+      const seedLine = fitSlicePca(i, hiSeed);
+      if (!seedLine) {
+        i++;
+        continue;
+      }
+      const seedStats = computeStatsWrap(i, hiSeed, seedLine);
+      if (seedStats.chordLen < 4.5 || seedStats.maxPerp > 0.025) {
+        i++;
+        continue;
+      }
+
+      let lo = i;
+      let hi = hiSeed;
+      let line = seedLine;
+      const minLo = isClosed ? i - (n - flatSeedLen) : 0;
+      const maxHi = isClosed ? i + n - 1 : n - 1;
+
+      const canExtend = (idx: number, nextIdx: number, curLine: typeof line): boolean => {
+        if (used[at(idx)]) return false;
+        const d = perpDist(ring[at(idx)], curLine);
+        const ad = Math.abs(d);
+        if (ad <= 0.045) return true;
+        if (ad <= 0.085) {
+          // Stop strictly at the tangent point if the following point curves farther out the same side
+          const inBounds = nextIdx >= minLo && nextIdx <= maxHi && !used[at(nextIdx)];
+          if (!inBounds) return false;
+          const dNext = perpDist(ring[at(nextIdx)], curLine);
+          if (d * dNext > 0 && Math.abs(dNext) > ad + 0.015) return false;
+          return true;
+        }
+        return false;
+      };
+
+      for (let pass = 0; pass < 2; pass++) {
+        while (hi < maxHi && canExtend(hi + 1, hi + 2, line)) {
+          hi++;
+        }
+        while (lo > minLo && canExtend(lo - 1, lo - 2, line)) {
+          lo--;
+        }
+        const refit = fitSlicePca(lo, hi);
+        if (!refit) break;
+        line = refit;
+      }
+
+      // Trim any curving shoulder point at the ends so tangent points sit crisply on the flat wall
+      while (hi - lo > 6 && Math.abs(perpDist(ring[at(hi)], line)) > 0.05) hi--;
+      while (hi - lo > 6 && Math.abs(perpDist(ring[at(lo)], line)) > 0.05) lo++;
+
+      let finalLine = fitSlicePca(lo, hi);
+      if (finalLine) {
+        let finalStats = computeStatsWrap(lo, hi, finalLine);
+        if (finalStats.chordLen < 22 && finalStats.maxPerp > 0.025) {
+          // For shorter walls (12-22px), trim shoulder points tighter to avoid rejecting a dead-flat wall
+          // because of 1 curving tangent-entry point that crept within 0.045px.
+          while (hi - lo > 10 && Math.abs(perpDist(ring[at(hi)], finalLine)) > 0.025) hi--;
+          while (hi - lo > 10 && Math.abs(perpDist(ring[at(lo)], finalLine)) > 0.025) lo++;
+          const tighter = fitSlicePca(lo, hi);
+          if (tighter) {
+            finalLine = tighter;
+            finalStats = computeStatsWrap(lo, hi, finalLine);
+          }
+        }
+        const okShort =
+          finalStats.chordLen >= 12 &&
+          finalStats.maxPerp <= 0.025 &&
+          finalStats.rmsPerp <= 0.012;
+        const okLong =
+          finalStats.chordLen >= 22 &&
+          finalStats.maxPerp <= 0.06 &&
+          finalStats.rmsPerp <= 0.025;
+        if (okShort || okLong) {
+          const o = orientLine(lo, hi, finalLine);
+          runs.push({
+            start: at(lo),
+            end: at(hi),
+            mx: o.mx,
+            my: o.my,
+            ux: o.ux,
+            uy: o.uy,
+            kind: 'flat',
+          });
+          markRunUsed(lo, hi);
+          i = Math.max(i + 1, hi + 1);
+          continue;
+        }
+      }
+      i++;
+    }
+  }
+
+  if (runs.length === 0) return runs;
+
+  // Sort runs in contour order and merge adjacent collinear flat walls split by a single tiny jitter point
+  runs.sort((a, b) => a.start - b.start);
+  const merged: SubpixelStraightRun[] = [runs[0]];
+  for (let k = 1; k < runs.length; k++) {
+    const prev = merged[merged.length - 1];
+    const curr = runs[k];
+    const gap = curr.start - prev.end;
+    if (
+      prev.kind === 'flat' &&
+      curr.kind === 'flat' &&
+      gap >= 0 &&
+      gap <= 3 &&
+      prev.ux * curr.ux + prev.uy * curr.uy > 0.999
+    ) {
+      const combLine = fitSlicePca(prev.start, curr.end);
+      if (combLine) {
+        const cs = computeStatsWrap(prev.start, curr.end, combLine);
+        if (cs.maxPerp <= 0.06 && cs.rmsPerp <= 0.025) {
+          const o = orientLine(prev.start, curr.end, combLine);
+          merged[merged.length - 1] = {
+            start: prev.start,
+            end: curr.end,
+            mx: o.mx,
+            my: o.my,
+            ux: o.ux,
+            uy: o.uy,
+            kind: 'flat',
+          };
+          continue;
+        }
+      }
+    }
+    merged.push(curr);
+  }
+  if (isClosed && merged.length >= 2) {
+    const first = merged[0];
+    const last = merged[merged.length - 1];
+    const gap = (first.start + n) - last.end;
+    if (
+      first.kind === 'flat' &&
+      last.kind === 'flat' &&
+      gap >= 0 &&
+      gap <= 3 &&
+      last.ux * first.ux + last.uy * first.uy > 0.999
+    ) {
+      const combLine = fitSlicePca(last.start, first.end + n);
+      if (combLine) {
+        const cs = computeStatsWrap(last.start, first.end + n, combLine);
+        if (cs.maxPerp <= 0.06 && cs.rmsPerp <= 0.025) {
+          const o = orientLine(last.start, first.end + n, combLine);
+          merged[0] = {
+            start: last.start,
+            end: first.end,
+            mx: o.mx,
+            my: o.my,
+            ux: o.ux,
+            uy: o.uy,
+            kind: 'flat',
+          };
+          merged.pop();
+        }
+      }
+    }
+  }
+  return merged;
+}
+
+function projectPointOntoLine(
+  p: Point2D,
+  line: { mx: number; my: number; ux: number; uy: number }
+): Point2D {
+  const t = (p.x - line.mx) * line.ux + (p.y - line.my) * line.uy;
+  return { x: line.mx + t * line.ux, y: line.my + t * line.uy };
+}
+
+function fitWithAnchoredStraightWalls(
+  subSlice: Point2D[],
+  isSpanClosed: boolean,
+  allowed: Record<CurvePrimitiveType, boolean>,
+  errorTol: number
+): { segments: CurveSegment[]; overrideRing: Point2D[] } | null {
+  if (!allowed.line || (!allowed.cubic && !allowed.circular_arc)) return null;
+  const ring = isSpanClosed ? subSlice.slice(0, -1) : subSlice;
+  const n = ring.length;
+  if (n < 16) return null;
+
+  const runs = findSubpixelStraightRuns(ring, isSpanClosed, errorTol);
+  if (runs.length === 0) return null;
+
+  // Require a meaningful straight wall structure before overriding the default fit
+  const hasStaircase = runs.some((r) => r.kind === 'staircase');
+  if (!hasStaircase && runs.length < (isSpanClosed ? 2 : 1)) return null;
+
+  const out: CurveSegment[] = [];
+  const fitTol = Math.max(0.24, errorTol * 0.90);
+
+  const buildArcPts = (fromIdx: number, toIdx: number): Point2D[] => {
+    const pts: Point2D[] = [];
+    let cur = fromIdx;
+    while (true) {
+      pts.push(ring[cur]);
+      if (cur === toIdx) break;
+      cur = (cur + 1) % n;
+      if (pts.length > n + 2) break;
+    }
+    return pts;
+  };
+
+  const emitGap = (
+    fromIdx: number,
+    toIdx: number,
+    pStart: Point2D,
+    pEnd: Point2D,
+    prevWall: SubpixelStraightRun | null,
+    nextWall: SubpixelStraightRun | null
+  ) => {
+    if (fromIdx === toIdx && Math.hypot(pEnd.x - pStart.x, pEnd.y - pStart.y) < 1e-3) {
+      return;
+    }
+    const rawGap = buildArcPts(fromIdx, toIdx);
+    const denseSub = rawGap.map((p) => ({ ...p }));
+    if (denseSub.length >= 1) denseSub[0] = { ...pStart };
+    if (denseSub.length >= 2) denseSub[denseSub.length - 1] = { ...pEnd };
+    const chord = Math.hypot(pEnd.x - pStart.x, pEnd.y - pStart.y);
+
+    if (chord < 0.01) return;
+
+    if (prevWall && nextWall && denseSub.length >= 4 && chord > 2.5) {
+      const cornerArcTol = Math.min(0.42, Math.max(0.28, errorTol * 0.85));
+      const candidateArc = tryFitCircularArc(denseSub, pStart, pEnd, cornerArcTol, chord);
+      if (candidateArc && candidateArc.type === 'circular_arc') {
+        const { cx, cy, r, sweep } = candidateArc;
+        const dx0 = pStart.x - cx;
+        const dy0 = pStart.y - cy;
+        const dx1 = pEnd.x - cx;
+        const dy1 = pEnd.y - cy;
+        const arcT0x = (sweep === 1 ? -dy0 : dy0) / r;
+        const arcT0y = (sweep === 1 ? dx0 : -dx0) / r;
+        const arcT1x = (sweep === 1 ? -dy1 : dy1) / r;
+        const arcT1y = (sweep === 1 ? dx1 : -dx1) / r;
+        if (
+          arcT0x * prevWall.ux + arcT0y * prevWall.uy > 0.985 &&
+          arcT1x * nextWall.ux + arcT1y * nextWall.uy > 0.985
+        ) {
+          if (allowed.circular_arc) {
+            out.push(candidateArc);
+          } else {
+            out.push(...circularArcToCubics(candidateArc));
+          }
+          return;
+        }
+      }
+
+      if (allowed.cubic) {
+        const singleCubic = tryFitSingleG1Cubic(
+          denseSub,
+          pStart,
+          pEnd,
+          prevWall.ux,
+          prevWall.uy,
+          nextWall.ux,
+          nextWall.uy,
+          Math.max(0.48, errorTol * 1.1)
+        );
+        if (singleCubic) {
+          out.push(singleCubic);
+          return;
+        }
+      }
+    }
+
+    if (allowed.cubic) {
+      const tStartOpt = prevWall ? { x: prevWall.ux, y: prevWall.uy } : undefined;
+      const tEndOpt = nextWall ? { x: -nextWall.ux, y: -nextWall.uy } : undefined;
+      if (denseSub.length <= 2) {
+        out.push({ type: 'line', p0: pStart, p1: pEnd });
+      } else if (
+        prevWall &&
+        nextWall &&
+        Math.hypot(pEnd.x - pStart.x, pEnd.y - pStart.y) < 3.5 &&
+        denseSub.length <= 4
+      ) {
+        out.push({ type: 'line', p0: pStart, p1: pEnd });
+      } else {
+        const fitted = fitCubicSplineSchneider(denseSub, fitTol, tStartOpt, tEndOpt);
+        if (fitted.length > 0) {
+          out.push(...fitted);
+        } else {
+          out.push({ type: 'line', p0: pStart, p1: pEnd });
+        }
+      }
+    } else if (allowed.circular_arc) {
+      if (denseSub.length >= 4 && chord > 2) {
+        const arc = tryFitCircularArc(
+          denseSub,
+          pStart,
+          pEnd,
+          Math.max(0.45, errorTol * 1.8),
+          chord
+        );
+        if (arc) {
+          out.push(arc);
+          return;
+        }
+      }
+      for (let k = 0; k < denseSub.length - 1; k++) {
+        out.push({ type: 'line', p0: denseSub[k], p1: denseSub[k + 1] });
+      }
+    }
+  };
+
+  // Snap wall endpoints onto their PCA lines (never moving fixed endpoints of open spans!)
+  const wallStartPts = runs.map((r) => {
+    if (!isSpanClosed && r.start === 0) return { ...ring[0] };
+    return projectPointOntoLine(ring[r.start], r);
+  });
+  const wallEndPts = runs.map((r) => {
+    if (!isSpanClosed && r.end === n - 1) return { ...ring[n - 1] };
+    return projectPointOntoLine(ring[r.end], r);
+  });
+
+  if (isSpanClosed) {
+    for (let k = 0; k < runs.length; k++) {
+      const r = runs[k];
+      out.push({ type: 'line', p0: wallStartPts[k], p1: wallEndPts[k] });
+      const nextK = (k + 1) % runs.length;
+      emitGap(
+        r.end,
+        runs[nextK].start,
+        wallEndPts[k],
+        wallStartPts[nextK],
+        r,
+        runs[nextK]
+      );
+    }
+  } else {
+    if (runs[0].start > 0) {
+      emitGap(0, runs[0].start, { ...ring[0] }, wallStartPts[0], null, runs[0]);
+    }
+    for (let k = 0; k < runs.length; k++) {
+      const r = runs[k];
+      out.push({ type: 'line', p0: wallStartPts[k], p1: wallEndPts[k] });
+      if (k + 1 < runs.length) {
+        emitGap(
+          r.end,
+          runs[k + 1].start,
+          wallEndPts[k],
+          wallStartPts[k + 1],
+          r,
+          runs[k + 1]
+        );
+      }
+    }
+    const lastR = runs[runs.length - 1];
+    if (lastR.end < n - 1) {
+      emitGap(
+        lastR.end,
+        n - 1,
+        wallEndPts[runs.length - 1],
+        { ...ring[n - 1] },
+        lastR,
+        null
+      );
+    }
+  }
+
+  if (out.length === 0) return null;
+
+  const overrideRing = out.map((s) => ({ ...s.p0 }));
+  if (isSpanClosed) {
+    overrideRing.push({ ...out[0].p0 });
+  } else {
+    const last = out[out.length - 1];
+    const endPt =
+      last.type === 'line'
+        ? last.p1
+        : last.type === 'cubic'
+          ? last.p3
+          : last.type === 'quadratic'
+            ? last.p2
+            : last.p1;
+    overrideRing.push({ ...endPt });
+  }
+
+  return { segments: out, overrideRing };
 }
 
 function fitSmoothSpan(
@@ -2525,6 +3245,13 @@ function fitSmoothSpan(
     if (err <= errorTol * 1.15 && ctrlOffset <= chordLen * 0.65) {
       return { segments: [{ type: 'quadratic', p0, p1: ctrl, p2: pLast }] };
     }
+  }
+
+  // Anchor exact straight walls & shallow staircase runs directly from dense subpixel contour
+  // so Douglas-Peucker splits never break vertical/horizontal walls or skew rounded-corner tangents.
+  if (allowed.line && (allowed.cubic || allowed.circular_arc) && subSlice.length >= 16) {
+    const anchored = fitWithAnchoredStraightWalls(subSlice, isSpanClosed, allowed, errorTol);
+    if (anchored) return anchored;
   }
 
   // Analyze chord lengths & genuinely flat straight walls inside compound smooth spans

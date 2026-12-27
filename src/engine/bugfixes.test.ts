@@ -402,3 +402,112 @@ test('quantize oklab keeps thin anti-aliased #143C2D strokes uniformly green nea
     `Expected thin dark line to be ${res.palette[darkIdx].hex}, got ${JSON.stringify(Object.fromEntries(darkLineLabels))}`
   );
 });
+
+test('shallow thin anti-aliased diagonal line vectorizes as compact straight continuous ribbon without sawtooth', () => {
+  const w = 600;
+  const h = 120;
+  const data = new Uint8ClampedArray(w * h * 4);
+  data.fill(255);
+
+  const dark: [number, number, number] = [0x12, 0x12, 0x12];
+  // Top thin (~1.15px), middle (~1.5px), and bottom (~3.0px) shallow diagonal lines (~1.6 deg slope)
+  drawAntiAliasedStroke(data, w, h, 40, 26, 560, 40.8, 1.15, dark);
+  drawAntiAliasedStroke(data, w, h, 40, 58, 560, 72.8, 1.5, dark);
+  drawAntiAliasedStroke(data, w, h, 40, 90, 560, 104.8, 3.0, dark);
+
+  const res = vectorizeImageData(data, w, h, {
+    ...DEFAULT_CONFIG,
+    processing: { ...DEFAULT_CONFIG.processing, color_space: 'oklab' },
+  });
+
+  const darkShapes = res.shapes.filter((s) => !s.colorHex.toUpperCase().startsWith('#FFFFFF'));
+  assert.equal(darkShapes.length, 3, `Expected 3 continuous diagonal line shapes, got ${darkShapes.length}`);
+
+  for (const s of darkShapes) {
+    const edge = res.edges[s.outerLoop.edgeRefs[0].edgeId];
+    assert.ok(
+      edge.segments.length <= 8,
+      `Expected compact straight-sided line (<= 8 segments), got ${edge.segments.length}`
+    );
+    const lineSegs = edge.segments.filter((seg) => seg.type === 'line');
+    assert.ok(lineSegs.length >= 2, `Expected at least 2 straight line segments, got ${lineSegs.length}`);
+    // Ensure non-zero enclosed area (ribbon must not collapse onto a shared chord)
+    assert.ok(
+      Math.abs(s.outerLoop.areaSigned) >= 120,
+      `Expected non-collapsed ribbon area >= 120 px^2, got ${Math.abs(s.outerLoop.areaSigned).toFixed(1)}`
+    );
+  }
+});
+
+test('rounded rectangle ring preserves all 4 straight walls and circular arcs on both outer and inner loops', () => {
+  const w = 260;
+  const h = 120;
+  const data = new Uint8ClampedArray(w * h * 4);
+  data.fill(255);
+
+  const blue: [number, number, number] = [0x1d, 0x59, 0xc8];
+  const roundedRectSdf = (px: number, py: number, x0: number, y0: number, x1: number, y1: number, r: number) => {
+    const cx = (x0 + x1) * 0.5;
+    const cy = (y0 + y1) * 0.5;
+    const hx = (x1 - x0) * 0.5 - r;
+    const hy = (y1 - y0) * 0.5 - r;
+    const dx = Math.max(Math.abs(px - cx) - hx, 0);
+    const dy = Math.max(Math.abs(py - cy) - hy, 0);
+    return Math.hypot(dx, dy) + Math.min(Math.max(Math.abs(px - cx) - hx, Math.abs(py - cy) - hy), 0) - r;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let cov = 0;
+      for (let sy = 0; sy < 4; sy++) {
+        for (let sx = 0; sx < 4; sx++) {
+          const px = x + (sx + 0.5) / 4;
+          const py = y + (sy + 0.5) / 4;
+          const dOut = roundedRectSdf(px, py, 30, 30, 230, 90, 20);
+          const dIn = roundedRectSdf(px, py, 38, 38, 222, 82, 12);
+          if (dOut <= 0 && dIn >= 0) cov += 1 / 16;
+        }
+      }
+      if (cov <= 0) continue;
+      const o = (y * w + x) * 4;
+      data[o] = Math.round(blue[0] * cov + 255 * (1 - cov));
+      data[o + 1] = Math.round(blue[1] * cov + 255 * (1 - cov));
+      data[o + 2] = Math.round(blue[2] * cov + 255 * (1 - cov));
+      data[o + 3] = 255;
+    }
+  }
+
+  const res = vectorizeImageData(data, w, h, {
+    ...DEFAULT_CONFIG,
+    processing: { ...DEFAULT_CONFIG.processing, color_space: 'oklab' },
+  });
+
+  const ring = res.shapes.find((s) => !s.colorHex.toUpperCase().startsWith('#FFFFFF'));
+  assert.ok(ring, 'Expected rounded rectangle ring shape');
+  assert.equal(ring.holeLoops.length, 1, 'Expected 1 inner hole loop');
+
+  const outerEdge = res.edges[ring.outerLoop.edgeRefs[0].edgeId];
+  const innerEdge = res.edges[ring.holeLoops[0].edgeRefs[0].edgeId];
+
+  assert.equal(
+    outerEdge.segments.filter((s) => s.type === 'line').length,
+    4,
+    `Expected 4 straight outer walls, got ${JSON.stringify(outerEdge.segments.map((s) => s.type))}`
+  );
+  assert.equal(
+    outerEdge.segments.filter((s) => s.type === 'circular_arc').length,
+    4,
+    `Expected 4 outer circular arcs, got ${JSON.stringify(outerEdge.segments.map((s) => s.type))}`
+  );
+  assert.equal(
+    innerEdge.segments.filter((s) => s.type === 'line').length,
+    4,
+    `Expected 4 straight inner walls, got ${JSON.stringify(innerEdge.segments.map((s) => s.type))}`
+  );
+  assert.equal(
+    innerEdge.segments.filter((s) => s.type === 'circular_arc').length,
+    4,
+    `Expected 4 inner circular arcs, got ${JSON.stringify(innerEdge.segments.map((s) => s.type))}`
+  );
+});
+
