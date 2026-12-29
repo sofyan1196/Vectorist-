@@ -792,9 +792,12 @@ export function assembleShapesAndExport(
   const isPureOutline = config.processing.color_mode === 'pure_outline';
   const outlineStrokeWidth = Math.max(0.5, config.output.outline_stroke_width ?? 1.5);
 
-  // Collect gap filler edges & blended colors
+  // Collect gap filler edges & blended colors, grouped by (strokeHex, opacity)
+  // to avoid repeating verbose stroke boilerplate on every shared seam edge.
   const gapFillerColorsSet = new Set<string>();
-  const gapFillerLines: string[] = [];
+  const gapFillerGroups = new Map<string, string[]>();
+  const gapFillerStrokeWidth = fmt(config.output.gap_filler.stroke_width, decimals);
+  const gapFillerDecimals = Math.min(decimals, 1);
 
   if (
     !isPureOutline &&
@@ -809,14 +812,18 @@ export function assembleShapesAndExport(
       ) {
         const rgba = hexToRgba(edge.avgGapColorHex);
         if (rgba.a === 0) continue;
-        const d = edgeToSvgPathD(edge, decimals);
+        const d = edgeToSvgPathD(edge, gapFillerDecimals);
         if (!d) continue;
         const fillHex = edge.avgGapColorHex.slice(0, 7);
-        const opacity = rgba.a < 255 ? ` stroke-opacity="${fmt(rgba.a / 255, decimals)}"` : '';
+        const opacity = rgba.a < 255 ? fmt(rgba.a / 255, decimals) : '';
+        const groupKey = `${fillHex}|${opacity}`;
         gapFillerColorsSet.add(edge.avgGapColorHex);
-        gapFillerLines.push(
-          `    <path d="${d}" fill="none" stroke="${fillHex}"${opacity} stroke-width="${fmt(config.output.gap_filler.stroke_width, decimals)}" stroke-linecap="round" stroke-linejoin="round" />`
-        );
+        let group = gapFillerGroups.get(groupKey);
+        if (!group) {
+          group = [];
+          gapFillerGroups.set(groupKey, group);
+        }
+        group.push(d);
       }
     }
   }
@@ -836,9 +843,19 @@ export function assembleShapesAndExport(
     }
     svgLines.push(`  </g>`);
   } else {
-    if (gapFillerLines.length > 0) {
-      svgLines.push(`  <g id="gap-filler">`);
-      svgLines.push(...gapFillerLines);
+    if (gapFillerGroups.size > 0) {
+      svgLines.push(
+        `  <g id="gap-filler" fill="none" stroke-width="${gapFillerStrokeWidth}" stroke-linecap="round" stroke-linejoin="round">`
+      );
+      for (const [key, subpaths] of gapFillerGroups.entries()) {
+        const sepIdx = key.indexOf('|');
+        const fillHex = key.slice(0, sepIdx);
+        const opacity = key.slice(sepIdx + 1);
+        const opacityAttr = opacity ? ` stroke-opacity="${opacity}"` : '';
+        svgLines.push(
+          `    <path stroke="${fillHex}"${opacityAttr} d="${subpaths.join(' ')}" />`
+        );
+      }
       svgLines.push(`  </g>`);
     }
 

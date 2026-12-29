@@ -748,21 +748,40 @@ export function serializeDocumentToSvg(
     lines.push(`  </g>`);
   } else {
     if (!selectedSet && doc.gapFillers.length > 0) {
-      lines.push(`  <g id="gap-filler">`);
+      const gfGroups = new Map<string, string[]>();
+      const gfDecimals = Math.min(decimals, 1);
+      let gfStrokeWidth = '';
       for (const gf of doc.gapFillers) {
         const rgba = parseHexRgba(gf.colorHex);
         if (rgba.a === 0) continue;
-        const d = segmentsToPathD(gf.segments, decimals, gf.isClosedLoop);
+        const d = segmentsToPathD(gf.segments, gfDecimals, gf.isClosedLoop);
         if (!d) continue;
+        if (!gfStrokeWidth) gfStrokeWidth = formatCoord(gf.strokeWidth, decimals);
         const opacity =
-          rgba.a < 255
-            ? ` stroke-opacity="${formatCoord(rgba.a / 255, decimals)}"`
-            : '';
-        lines.push(
-          `    <path d="${d}" fill="none" stroke="${gf.colorHex.slice(0, 7)}"${opacity} stroke-width="${formatCoord(gf.strokeWidth, decimals)}" stroke-linecap="round" stroke-linejoin="round" />`
-        );
+          rgba.a < 255 ? formatCoord(rgba.a / 255, decimals) : '';
+        const key = `${gf.colorHex.slice(0, 7)}|${opacity}`;
+        let group = gfGroups.get(key);
+        if (!group) {
+          group = [];
+          gfGroups.set(key, group);
+        }
+        group.push(d);
       }
-      lines.push(`  </g>`);
+      if (gfGroups.size > 0) {
+        lines.push(
+          `  <g id="gap-filler" fill="none" stroke-width="${gfStrokeWidth}" stroke-linecap="round" stroke-linejoin="round">`
+        );
+        for (const [key, subpaths] of gfGroups.entries()) {
+          const sepIdx = key.indexOf('|');
+          const fillHex = key.slice(0, sepIdx);
+          const opacity = key.slice(sepIdx + 1);
+          const opacityAttr = opacity ? ` stroke-opacity="${opacity}"` : '';
+          lines.push(
+            `    <path stroke="${fillHex}"${opacityAttr} d="${subpaths.join(' ')}" />`
+          );
+        }
+        lines.push(`  </g>`);
+      }
     }
 
     lines.push(`  <g id="vector-shapes">`);

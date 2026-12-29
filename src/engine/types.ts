@@ -470,7 +470,7 @@ export interface AIAnalysisResult {
 export const DEFAULT_CONFIG: VectorizerConfig = {
   processing: {
     max_colors: 0,
-    palette_tolerance: 24,
+    palette_tolerance: 18,
     restoration_mode: 'off',
     color_mode: 'full_color',
     detail_level: 'high',
@@ -478,7 +478,7 @@ export const DEFAULT_CONFIG: VectorizerConfig = {
     monochrome_threshold: -1,
     palette: [],
     shapes: {
-      min_area_px: 0.125,
+      min_area_px: 1.5,
     },
   },
   output: {

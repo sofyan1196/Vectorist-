@@ -76,20 +76,20 @@ async function writePngFromSvg(svg: string, outPath: string, transparent = false
   await pipe.png().toFile(outPath);
 }
 
-test('empty production manifest loads cleanly and reports CONDITIONAL — INSUFFICIENT REAL-WORLD DATASET', async () => {
+test('production manifest loads cleanly with 25 validated pairs and zero invalid entries', async () => {
   const manifestPath = path.resolve('bench/datasets/real-world/manifest.json');
   const report = await validateManifest(manifestPath);
-  assert.equal(report.total_samples, 0);
-  assert.equal(report.valid_count, 0);
+  assert.equal(report.total_samples, 25);
+  assert.equal(report.valid_count, 25);
   assert.equal(report.needs_review_count, 0);
   assert.equal(report.invalid_count, 0);
-  assert.equal(report.phase11_status, 'CONDITIONAL');
-  assert.equal(report.phase11_status_label, 'CONDITIONAL — INSUFFICIENT REAL-WORLD DATASET');
-  assert.equal(report.category_distribution.logos.total, 0);
-  assert.equal(report.category_distribution.typography.total, 0);
-  assert.equal(report.category_distribution.dtf.total, 0);
-  assert.equal(report.category_distribution.illustrations.total, 0);
-  assert.equal(report.category_distribution['difficult-inputs'].total, 0);
+  assert.equal(report.duplicates.length, 0);
+  assert.equal(report.phase11_status, 'PASS');
+  assert.equal(report.category_distribution.logos.valid, 6);
+  assert.equal(report.category_distribution.typography.valid, 5);
+  assert.equal(report.category_distribution.dtf.valid, 7);
+  assert.equal(report.category_distribution.illustrations.valid, 6);
+  assert.equal(report.category_distribution['difficult-inputs'].valid, 1);
 });
 
 test('readiness classification requires at least 20 valid pairs for PASS', () => {
