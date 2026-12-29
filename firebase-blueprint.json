@@ -85,7 +85,7 @@
         },
         "configSnapshot": {
           "type": "object",
-          "description": "Structured native map of VectorizerConfig settings."
+          "description": "Structured native map of VectorizerConfig settings (restoration_mode: 'off' | 'light' | 'strong' | 'flat')."
         },
         "createdAt": {
           "type": "string",
@@ -118,6 +118,271 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserSubscription": {
+      "title": "UserSubscription",
+      "description": "Owner-scoped subscription plan and monthly credit balance. Client creation is locked to free tier (10 credits); updates can only decrement creditsRemaining monotonically.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "plan": {
+          "type": "string",
+          "description": "Current subscription plan tier.",
+          "enum": ["free", "pro", "studio"],
+          "maxLength": 16
+        },
+        "billingCycle": {
+          "type": "string",
+          "description": "Billing cadence.",
+          "enum": ["monthly", "annual"],
+          "maxLength": 16
+        },
+        "status": {
+          "type": "string",
+          "description": "Subscription status.",
+          "enum": ["active", "cancelled"],
+          "maxLength": 16
+        },
+        "creditsRemaining": {
+          "type": "integer",
+          "description": "Remaining AI/GPU credits for the current billing period."
+        },
+        "creditsLimit": {
+          "type": "integer",
+          "description": "Total credit allowance for the current billing period."
+        },
+        "periodStart": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the current billing period started."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last credit update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "plan",
+        "billingCycle",
+        "status",
+        "creditsRemaining",
+        "creditsLimit",
+        "periodStart",
+        "updatedAt"
+      ]
+    },
+    "CreditUsageEvent": {
+      "title": "CreditUsageEvent",
+      "description": "Append-only ledger record created atomically alongside a subscription credit decrement.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the user who spent credits.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "description": "Metered AI/GPU operation.",
+          "enum": ["ai_analyze", "ml_segment", "ml_upscale", "ml_remove_bg", "ml_restore_face", "ml_scribble", "ml_image_to_3d"],
+          "maxLength": 24
+        },
+        "cost": {
+          "type": "integer",
+          "description": "Number of credits deducted (1 to 5)."
+        },
+        "label": {
+          "type": "string",
+          "description": "Short description of the processed artwork.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the credit was consumed."
+        }
+      },
+      "required": ["ownerId", "action", "cost", "label", "createdAt"]
+    },
+    "UpgradeRequest": {
+      "title": "UpgradeRequest",
+      "description": "Immutable owner-scoped request expressing intent to upgrade to Pro or Studio before payment gateway activation.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the requester.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requestedPlan": {
+          "type": "string",
+          "description": "Desired paid tier.",
+          "enum": ["pro", "studio"],
+          "maxLength": 16
+        },
+        "billingCycle": {
+          "type": "string",
+          "description": "Preferred billing cycle.",
+          "enum": ["monthly", "annual"],
+          "maxLength": 16
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional business usage note.",
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "description": "Review status of the upgrade request.",
+          "enum": ["pending", "reviewed"],
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the request was submitted."
+        }
+      },
+      "required": ["ownerId", "requestedPlan", "billingCycle", "note", "status", "createdAt"]
+    },
+    "AccessGrant": {
+      "title": "AccessGrant",
+      "description": "Owner-managed complimentary or unlimited account access grant keyed by SHA-256 hash of the normalized lowercase email.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Normalized lowercase Google account email address granted special access (strictly PII-isolated to owner and matching verified user).",
+          "minLength": 3,
+          "maxLength": 120,
+          "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+        },
+        "tier": {
+          "type": "string",
+          "description": "Granted access tier.",
+          "enum": ["unlimited", "studio", "pro"],
+          "maxLength": 16
+        },
+        "unlimitedCredits": {
+          "type": "boolean",
+          "description": "Whether AI/GPU credit checks and deductions are bypassed."
+        },
+        "maxCloudHistory": {
+          "type": "integer",
+          "description": "Custom cloud history quota (5 to 10000)."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional owner note describing the grant recipient.",
+          "maxLength": 240
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the grant is currently active."
+        },
+        "grantedBy": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the owner admin who created or updated the grant.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "email",
+        "tier",
+        "unlimitedCredits",
+        "maxCloudHistory",
+        "note",
+        "active",
+        "grantedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Immutable unique invitation code owned by a verified user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "code", "createdAt"]
+    },
+    "ReferralClaim": {
+      "title": "ReferralClaim",
+      "description": "One-time referral claim keyed by the invited user's UID to prevent duplicates or self-referral.",
+      "type": "object",
+      "properties": {
+        "referredUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referrerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "bonusCredits": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "credited"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["referredUid", "referrerUid", "code", "bonusCredits", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -126,6 +391,42 @@
         "$ref": "#/entities/ConversionHistoryItem"
       },
       "description": "Owner-scoped saved vectorization history records."
+    },
+    "/subscriptions/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserSubscription"
+      },
+      "description": "Owner-scoped plan and monthly credit balance document keyed by Firebase UID."
+    },
+    "/usage_events/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/CreditUsageEvent"
+      },
+      "description": "Append-only credit deduction history linked atomically to subscription balance updates."
+    },
+    "/upgrade_requests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/UpgradeRequest"
+      },
+      "description": "Immutable owner-scoped upgrade requests submitted prior to payment gateway activation."
+    },
+    "/access_grants/{grantId}": {
+      "schema": {
+        "$ref": "#/entities/AccessGrant"
+      },
+      "description": "Owner-managed complimentary Pro, Studio, or Unlimited access grants (readable only by owner admin or the matching verified email)."
+    },
+    "/referral_codes/{code}": {
+      "schema": {
+        "$ref": "#/entities/ReferralCode"
+      },
+      "description": "Unique invitation codes owned by verified users."
+    },
+    "/referrals/{referredUid}": {
+      "schema": {
+        "$ref": "#/entities/ReferralClaim"
+      },
+      "description": "One-time referral redemption records reviewed by the owner admin."
     }
   }
 }

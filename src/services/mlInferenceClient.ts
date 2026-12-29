@@ -1,13 +1,12 @@
-export interface MlServiceStatus {
-  configured: boolean;
-  available: boolean;
-  checkpointLoaded: boolean;
-  version: string | null;
-  arch: string | null;
-  device: string | null;
-  fallbackEngine: 'typescript_planar_worker';
-  message: string;
-}
+import { getFirebaseAuthHeaders } from './authToken';
+import {
+  createFallbackMlStatus,
+  MlServiceStatus,
+  validateMlInferenceBaseUrl,
+} from './mlStatusHelpers';
+
+export { createFallbackMlStatus, validateMlInferenceBaseUrl };
+export type { MlServiceStatus };
 
 export interface MlInferenceGuidance {
   active: boolean;
@@ -22,35 +21,58 @@ export interface MlInferenceGuidance {
   reason?: string;
 }
 
-/**
- * Validates server-side ML_INFERENCE_URL ensuring strictly http:/https: scheme.
- */
-export function validateMlInferenceBaseUrl(rawUrl: string | undefined | null): URL | null {
-  if (!rawUrl || typeof rawUrl !== 'string') return null;
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
+export interface MlUpscaleResult {
+  active: boolean;
+  fallbackEngine: 'typescript_upscaler';
+  imageBase64?: string;
+  width?: number;
+  height?: number;
+  scale?: 2 | 4;
+  engine?: string;
+  modelVersion?: string;
+  reason?: string;
 }
 
-export function createFallbackMlStatus(message: string): MlServiceStatus {
-  return {
-    configured: false,
-    available: false,
-    checkpointLoaded: false,
-    version: null,
-    arch: null,
-    device: null,
-    fallbackEngine: 'typescript_planar_worker',
-    message,
-  };
+export interface MlRemoveBgResult {
+  active: boolean;
+  fallbackEngine: 'local_flood_fill';
+  imageBase64?: string;
+  width?: number;
+  height?: number;
+  engine?: string;
+  modelVersion?: string;
+  reason?: string;
+}
+
+export interface MlRestoreFaceResult {
+  active: boolean;
+  fallbackEngine: 'local_clarity';
+  imageBase64?: string;
+  width?: number;
+  height?: number;
+  fidelity?: number;
+  upscale?: 1 | 2;
+  engine?: string;
+  modelVersion?: string;
+  reason?: string;
+}
+
+export interface MlScribbleResult {
+  active: boolean;
+  fallbackEngine: 'local_sketch_stylizer';
+  imageBase64?: string;
+  width?: number;
+  height?: number;
+  engine?: string;
+  reason?: string;
+}
+
+export interface MlImageTo3dResult {
+  active: boolean;
+  fallbackEngine: 'local_relief_3d';
+  glbBase64?: string;
+  engine?: string;
+  reason?: string;
 }
 
 export async function fetchMlServiceStatus(): Promise<MlServiceStatus> {
@@ -77,12 +99,14 @@ export async function runMlSegmentAnalysis(
   imageBase64: string
 ): Promise<MlInferenceGuidance> {
   try {
+    const authHeaders = await getFirebaseAuthHeaders();
     const res = await fetch('/api/ml/segment', {
       method: 'POST',
       credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        ...authHeaders,
       },
       body: JSON.stringify({ imageBase64 }),
     });
@@ -91,7 +115,10 @@ export async function runMlSegmentAnalysis(
       return {
         active: false,
         fallbackEngine: 'typescript_planar_worker',
-        reason: raw.error ?? `HTTP ${res.status}`,
+        reason:
+          res.status === 401
+            ? raw.error ?? 'Silakan masuk dengan akun Google terlebih dahulu untuk memakai analisis ML.'
+            : raw.error ?? `HTTP ${res.status}`,
       };
     }
     return raw;
@@ -100,6 +127,187 @@ export async function runMlSegmentAnalysis(
       active: false,
       fallbackEngine: 'typescript_planar_worker',
       reason: 'Gagal menghubungi endpoint /api/ml/segment.',
+    };
+  }
+}
+
+export async function runMlUpscale(
+  imageBase64: string,
+  scale: 2 | 4
+): Promise<MlUpscaleResult> {
+  try {
+    const authHeaders = await getFirebaseAuthHeaders();
+    const res = await fetch('/api/ml/upscale', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...authHeaders,
+      },
+      body: JSON.stringify({ imageBase64, scale }),
+    });
+    const raw = (await res.json()) as MlUpscaleResult & { error?: string };
+    if (!res.ok) {
+      return {
+        active: false,
+        fallbackEngine: 'typescript_upscaler',
+        reason:
+          res.status === 401
+            ? raw.error ?? 'Silakan masuk dengan akun Google terlebih dahulu untuk memakai Upscale GPU; otomatis beralih ke mesin Lokal.'
+            : raw.error ?? `HTTP ${res.status}`,
+      };
+    }
+    return raw;
+  } catch {
+    return {
+      active: false,
+      fallbackEngine: 'typescript_upscaler',
+      reason: 'Gagal menghubungi endpoint /api/ml/upscale.',
+    };
+  }
+}
+
+export async function runMlRemoveBg(
+  imageBase64: string
+): Promise<MlRemoveBgResult> {
+  try {
+    const authHeaders = await getFirebaseAuthHeaders();
+    const res = await fetch('/api/ml/remove-bg', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...authHeaders,
+      },
+      body: JSON.stringify({ imageBase64 }),
+    });
+    const raw = (await res.json()) as MlRemoveBgResult & { error?: string };
+    if (!res.ok) {
+      return {
+        active: false,
+        fallbackEngine: 'local_flood_fill',
+        reason:
+          res.status === 401
+            ? raw.error ??
+              'Silakan masuk dengan akun Google terlebih dahulu untuk memakai Hapus Background AI; otomatis beralih ke mesin Lokal.'
+            : raw.error ?? `HTTP ${res.status}`,
+      };
+    }
+    return raw;
+  } catch {
+    return {
+      active: false,
+      fallbackEngine: 'local_flood_fill',
+      reason: 'Gagal menghubungi endpoint /api/ml/remove-bg.',
+    };
+  }
+}
+
+export async function runMlRestoreFace(
+  imageBase64: string,
+  fidelity = 0.7,
+  upscale: 1 | 2 = 1
+): Promise<MlRestoreFaceResult> {
+  try {
+    const authHeaders = await getFirebaseAuthHeaders();
+    const res = await fetch('/api/ml/restore-face', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...authHeaders,
+      },
+      body: JSON.stringify({ imageBase64, fidelity, upscale }),
+    });
+    const raw = (await res.json()) as MlRestoreFaceResult & { error?: string };
+    if (!res.ok) {
+      return {
+        active: false,
+        fallbackEngine: 'local_clarity',
+        reason:
+          res.status === 401
+            ? raw.error ??
+              'Silakan masuk dengan akun Google terlebih dahulu untuk memakai Restorasi Wajah AI; otomatis beralih ke mesin Lokal.'
+            : raw.error ?? `HTTP ${res.status}`,
+      };
+    }
+    return raw;
+  } catch {
+    return {
+      active: false,
+      fallbackEngine: 'local_clarity',
+      reason: 'Gagal menghubungi endpoint /api/ml/restore-face.',
+    };
+  }
+}
+
+export async function runMlScribble(
+  imageBase64: string,
+  prompt: string,
+  style: string
+): Promise<MlScribbleResult> {
+  try {
+    const authHeaders = await getFirebaseAuthHeaders();
+    const res = await fetch('/api/ml/scribble', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...authHeaders,
+      },
+      body: JSON.stringify({ imageBase64, prompt, style }),
+    });
+    const raw = (await res.json()) as MlScribbleResult & { error?: string };
+    if (!res.ok) {
+      return {
+        active: false,
+        fallbackEngine: 'local_sketch_stylizer',
+        reason: raw.error ?? `HTTP ${res.status}`,
+      };
+    }
+    return raw;
+  } catch {
+    return {
+      active: false,
+      fallbackEngine: 'local_sketch_stylizer',
+      reason: 'Gagal menghubungi endpoint /api/ml/scribble.',
+    };
+  }
+}
+
+export async function runMlImageTo3d(
+  imageBase64: string
+): Promise<MlImageTo3dResult> {
+  try {
+    const authHeaders = await getFirebaseAuthHeaders();
+    const res = await fetch('/api/ml/image-to-3d', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...authHeaders,
+      },
+      body: JSON.stringify({ imageBase64 }),
+    });
+    const raw = (await res.json()) as MlImageTo3dResult & { error?: string };
+    if (!res.ok) {
+      return {
+        active: false,
+        fallbackEngine: 'local_relief_3d',
+        reason: raw.error ?? `HTTP ${res.status}`,
+      };
+    }
+    return raw;
+  } catch {
+    return {
+      active: false,
+      fallbackEngine: 'local_relief_3d',
+      reason: 'Gagal menghubungi endpoint /api/ml/image-to-3d.',
     };
   }
 }

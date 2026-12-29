@@ -30,6 +30,20 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isOwnerAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'sofyanandreas1234@gmail.com';
+    }
+
+    function isValidGrantEmail(email) {
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 120 &&
+        email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+        email == email.lower();
+    }
+
     function isValidHexOrEmpty(val, maxLen) {
       return val is string &&
         val.size() <= maxLen &&
@@ -112,7 +126,7 @@ service cloud.firestore {
         cfg.palette_tolerance <= 96 &&
         cfg.restoration_mode is string &&
         cfg.restoration_mode.size() <= 16 &&
-        cfg.restoration_mode in ['off', 'light', 'strong'] &&
+        cfg.restoration_mode in ['off', 'light', 'strong', 'flat'] &&
         cfg.curve_error_tolerance is number &&
         cfg.curve_error_tolerance >= 0.2 &&
         cfg.curve_error_tolerance <= 1.5 &&
@@ -268,6 +282,380 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() &&
         isValidId(conversionId) &&
         existing().ownerId == request.auth.uid;
+    }
+
+    function isValidSubscriptionShape(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'plan',
+          'billingCycle',
+          'status',
+          'creditsRemaining',
+          'creditsLimit',
+          'periodStart',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'plan',
+          'billingCycle',
+          'status',
+          'creditsRemaining',
+          'creditsLimit',
+          'periodStart',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.plan is string &&
+        data.plan.size() <= 16 &&
+        data.plan in ['free', 'pro', 'studio'] &&
+        data.billingCycle is string &&
+        data.billingCycle.size() <= 16 &&
+        data.billingCycle in ['monthly', 'annual'] &&
+        data.status is string &&
+        data.status.size() <= 16 &&
+        data.status in ['active', 'cancelled'] &&
+        data.creditsRemaining is int &&
+        data.creditsRemaining >= 0 &&
+        data.creditsRemaining <= 600 &&
+        data.creditsLimit is int &&
+        data.creditsLimit >= 0 &&
+        data.creditsLimit <= 600 &&
+        data.periodStart is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNewFreeSubscription(data) {
+      return isValidSubscriptionShape(data) &&
+        data.plan == 'free' &&
+        data.billingCycle == 'monthly' &&
+        data.status == 'active' &&
+        data.creditsRemaining == 10 &&
+        data.creditsLimit == 10;
+    }
+
+    function isValidUsageEvent(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'action',
+          'cost',
+          'label',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'action',
+          'cost',
+          'label',
+          'createdAt'
+        ]) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.action is string &&
+        data.action.size() <= 24 &&
+        data.action in ['ai_analyze', 'ml_segment', 'ml_upscale', 'ml_remove_bg', 'ml_restore_face', 'ml_scribble', 'ml_image_to_3d'] &&
+        data.cost is int &&
+        data.cost >= 1 &&
+        data.cost <= 5 &&
+        data.label is string &&
+        data.label.size() >= 1 &&
+        data.label.size() <= 80 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUpgradeRequest(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'requestedPlan',
+          'billingCycle',
+          'note',
+          'status',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'requestedPlan',
+          'billingCycle',
+          'note',
+          'status',
+          'createdAt'
+        ]) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.requestedPlan is string &&
+        data.requestedPlan.size() <= 16 &&
+        data.requestedPlan in ['pro', 'studio'] &&
+        data.billingCycle is string &&
+        data.billingCycle.size() <= 16 &&
+        data.billingCycle in ['monthly', 'annual'] &&
+        data.note is string &&
+        data.note.size() <= 240 &&
+        data.status is string &&
+        data.status.size() <= 16 &&
+        data.status == 'pending' &&
+        data.createdAt is timestamp;
+    }
+
+    match /subscriptions/{userId} {
+      allow get: if isSignedIn() &&
+        isValidId(userId) &&
+        userId == request.auth.uid;
+
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidNewFreeSubscription(incoming()) &&
+        incoming().periodStart == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidSubscriptionShape(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().plan == existing().plan &&
+        incoming().billingCycle == existing().billingCycle &&
+        incoming().status == existing().status &&
+        incoming().creditsLimit == existing().creditsLimit &&
+        incoming().periodStart == existing().periodStart &&
+        incoming().creditsRemaining < existing().creditsRemaining &&
+        existing().creditsRemaining - incoming().creditsRemaining <= 5 &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['creditsRemaining', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    match /usage_events/{eventId} {
+      allow get: if isSignedIn() &&
+        isValidId(eventId) &&
+        existing().ownerId == request.auth.uid;
+
+      allow list: if isSignedIn() &&
+        resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(eventId) &&
+        isValidUsageEvent(incoming()) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/subscriptions/$(request.auth.uid)).data.creditsRemaining ==
+          get(/databases/$(database)/documents/subscriptions/$(request.auth.uid)).data.creditsRemaining - incoming().cost;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    function isValidAccessGrant(data) {
+      return data.keys().hasAll([
+          'email',
+          'tier',
+          'unlimitedCredits',
+          'maxCloudHistory',
+          'note',
+          'active',
+          'grantedBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'email',
+          'tier',
+          'unlimitedCredits',
+          'maxCloudHistory',
+          'note',
+          'active',
+          'grantedBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidGrantEmail(data.email) &&
+        data.tier is string &&
+        data.tier.size() <= 16 &&
+        data.tier in ['unlimited', 'studio', 'pro'] &&
+        data.unlimitedCredits is bool &&
+        (data.tier != 'unlimited' || data.unlimitedCredits == true) &&
+        data.maxCloudHistory is int &&
+        data.maxCloudHistory >= 5 &&
+        data.maxCloudHistory <= 10000 &&
+        data.note is string &&
+        data.note.size() <= 240 &&
+        data.active is bool &&
+        data.grantedBy is string &&
+        isValidId(data.grantedBy) &&
+        data.grantedBy == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /access_grants/{grantId} {
+      allow get: if isOwnerAdmin() || (
+        isVerifiedUser() &&
+        isValidId(grantId) &&
+        resource != null &&
+        existing().email == request.auth.token.email.lower()
+      );
+
+      allow list: if isOwnerAdmin() || (
+        isVerifiedUser() &&
+        resource.data.email == request.auth.token.email.lower()
+      );
+
+      allow create: if isOwnerAdmin() &&
+        isValidId(grantId) &&
+        isValidAccessGrant(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwnerAdmin() &&
+        isValidId(grantId) &&
+        isValidAccessGrant(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'email',
+          'tier',
+          'unlimitedCredits',
+          'maxCloudHistory',
+          'note',
+          'active',
+          'grantedBy',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwnerAdmin() &&
+        isValidId(grantId);
+    }
+
+    match /upgrade_requests/{requestId} {
+      allow get: if isSignedIn() &&
+        isValidId(requestId) &&
+        (existing().ownerId == request.auth.uid || isOwnerAdmin());
+
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isOwnerAdmin());
+
+      allow create: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        isValidUpgradeRequest(incoming()) &&
+        incoming().createdAt == request.time;
+
+      allow update: if isOwnerAdmin() &&
+        isValidId(requestId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().requestedPlan == existing().requestedPlan &&
+        incoming().billingCycle == existing().billingCycle &&
+        incoming().note == existing().note &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().status is string &&
+        incoming().status.size() <= 16 &&
+        incoming().status in ['pending', 'reviewed'] &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if false;
+    }
+
+    function isValidRefCode(code) {
+      return code is string &&
+        code.size() >= 6 &&
+        code.size() <= 12 &&
+        code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidReferralCodeDoc(data, code) {
+      return data.keys().hasAll(['ownerId', 'code', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'code', 'createdAt']) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.code is string &&
+        data.code == code &&
+        isValidRefCode(data.code) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReferralClaim(data, referredUid) {
+      return data.keys().hasAll([
+          'referredUid',
+          'referrerUid',
+          'code',
+          'bonusCredits',
+          'status',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'referredUid',
+          'referrerUid',
+          'code',
+          'bonusCredits',
+          'status',
+          'createdAt'
+        ]) &&
+        data.referredUid is string &&
+        isValidId(data.referredUid) &&
+        data.referredUid == referredUid &&
+        data.referredUid == request.auth.uid &&
+        data.referrerUid is string &&
+        isValidId(data.referrerUid) &&
+        data.referrerUid != request.auth.uid &&
+        isValidRefCode(data.code) &&
+        data.bonusCredits is int &&
+        data.bonusCredits == 5 &&
+        data.status is string &&
+        data.status == 'pending' &&
+        data.createdAt is timestamp &&
+        exists(/databases/$(database)/documents/referral_codes/$(data.code)) &&
+        get(/databases/$(database)/documents/referral_codes/$(data.code)).data.ownerId == data.referrerUid;
+    }
+
+    match /referral_codes/{code} {
+      allow get: if isVerifiedUser() &&
+        isValidRefCode(code);
+
+      allow list: if isSignedIn() &&
+        resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser() &&
+        isValidRefCode(code) &&
+        isValidReferralCodeDoc(incoming(), code) &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /referrals/{referredUid} {
+      allow get: if isSignedIn() &&
+        isValidId(referredUid) &&
+        (referredUid == request.auth.uid || existing().referrerUid == request.auth.uid || isOwnerAdmin());
+
+      allow list: if isSignedIn() &&
+        (resource.data.referrerUid == request.auth.uid || resource.data.referredUid == request.auth.uid || isOwnerAdmin());
+
+      allow create: if isVerifiedUser() &&
+        isValidId(referredUid) &&
+        isValidReferralClaim(incoming(), referredUid) &&
+        incoming().createdAt == request.time;
+
+      allow update: if isOwnerAdmin() &&
+        isValidId(referredUid) &&
+        incoming().referredUid == existing().referredUid &&
+        incoming().referrerUid == existing().referrerUid &&
+        incoming().code == existing().code &&
+        incoming().bonusCredits == existing().bonusCredits &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().status is string &&
+        incoming().status in ['pending', 'credited'] &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if false;
     }
   }
 }

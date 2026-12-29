@@ -383,7 +383,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       ? 'Analisis AI'
                       : activeTab === 'sudut'
                         ? 'Sudut'
-                        : 'Pengaturan'}
+                        : 'Alat'}
             </span>
           </div>
           <button
@@ -399,7 +399,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       {/* Tab Selector */}
       <div
         role="tablist"
-        aria-label="Panel inspeksi, sudut, layer, dan ekspor"
+        aria-label="Panel parameter, sudut, layer, dan ekspor"
         className={`grid ${palettePanel ? 'grid-cols-6 lg:grid-cols-5' : 'grid-cols-5'} border-b border-hairline bg-surface-1 p-1 gap-0.5 shrink-0`}
       >
         {palettePanel && (
@@ -418,13 +418,22 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             <span>Warna</span>
           </button>
         )}
+
         <button
           type="button"
           role="tab"
-          aria-selected={activeTab === 'parameters'}
+          aria-selected={
+            activeTab === 'parameters' ||
+            activeTab === 'latar' ||
+            activeTab === 'palet' ||
+            activeTab === 'geometri'
+          }
           onClick={() => setActiveTab('parameters')}
           className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
-            activeTab === 'parameters'
+            activeTab === 'parameters' ||
+            activeTab === 'latar' ||
+            activeTab === 'palet' ||
+            activeTab === 'geometri'
               ? 'bg-surface-3 text-ink'
               : 'text-ink-muted hover:text-ink hover:bg-surface-2'
           }`}
@@ -433,66 +442,66 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           <span>Alat</span>
         </button>
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'sudut'}
-          onClick={() => setActiveTab('sudut')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
-            activeTab === 'sudut'
-              ? 'bg-surface-3 text-ink'
-              : 'text-ink-muted hover:text-ink hover:bg-surface-2'
-          }`}
-        >
-          <SplinePointer className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>Sudut</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'sudut'}
+            onClick={() => setActiveTab('sudut')}
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
+              activeTab === 'sudut'
+                ? 'bg-surface-3 text-ink'
+                : 'text-ink-muted hover:text-ink hover:bg-surface-2'
+            }`}
+          >
+            <SplinePointer className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Sudut</span>
+          </button>
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'layers'}
-          onClick={() => setActiveTab('layers')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
-            activeTab === 'layers'
-              ? 'bg-surface-3 text-ink'
-              : 'text-ink-muted hover:text-ink hover:bg-surface-2'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>Layer</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'layers'}
+            onClick={() => setActiveTab('layers')}
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
+              activeTab === 'layers'
+                ? 'bg-surface-3 text-ink'
+                : 'text-ink-muted hover:text-ink hover:bg-surface-2'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Layer</span>
+          </button>
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'ai'}
-          onClick={() => setActiveTab('ai')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
-            activeTab === 'ai'
-              ? 'bg-surface-3 text-ink'
-              : 'text-ink-muted hover:text-ink hover:bg-surface-2'
-          }`}
-        >
-          <BrainCircuit className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>AI</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'ai'}
+            onClick={() => setActiveTab('ai')}
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
+              activeTab === 'ai'
+                ? 'bg-surface-3 text-ink'
+                : 'text-ink-muted hover:text-ink hover:bg-surface-2'
+            }`}
+          >
+            <BrainCircuit className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>AI</span>
+          </button>
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'export'}
-          onClick={() => setActiveTab('export')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
-            activeTab === 'export'
-              ? 'bg-surface-3 text-ink'
-              : 'text-ink-muted hover:text-ink hover:bg-surface-2'
-          }`}
-        >
-          <Code2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>Ekspor</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'export'}
+            onClick={() => setActiveTab('export')}
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[44px] md:min-h-0 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
+              activeTab === 'export'
+                ? 'bg-surface-3 text-ink'
+                : 'text-ink-muted hover:text-ink hover:bg-surface-2'
+            }`}
+          >
+            <Code2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Ekspor</span>
+          </button>
+        </div>
 
       <div className="p-4 flex flex-col gap-5">
         {activeTab === 'warna' && palettePanel}
@@ -544,67 +553,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         )}
         {activeTab === 'parameters' && (
           <>
-            {/* Klasifikasi Tipe Gambar & Preset Kualitas */}
-            {result?.imageClassification && (
-              <div
-                className={`p-2.5 rounded-lg border text-xs space-y-1.5 ${
-                  result.imageClassification.isPhotoStylizedWarning
-                    ? 'bg-surface-2 border-warning/50 text-ink'
-                    : 'bg-surface-2 border-hairline text-ink-muted'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-ink">
-                    Tipe: {result.imageClassification.label}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChangeConfig(
-                        applyQualityPreset(
-                          config,
-                          result.imageClassification!.recommendedPreset
-                        )
-                      )
-                    }
-                    className="text-xs font-semibold text-primary-text hover:underline cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 rounded"
-                  >
-                    Pakai Preset
-                  </button>
-                </div>
-                <p className="leading-snug text-xs text-ink-muted">
-                  {result.imageClassification.advisory}
-                </p>
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              <div className="text-xs font-semibold text-ink">
-                Preset Kualitas Rekonstruksi
-              </div>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-surface-2 rounded-lg">
-                {QUALITY_PRESET_LIST.map((preset) => {
-                  const active = config.processing.quality_preset === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      title={preset.description}
-                      onClick={() =>
-                        onChangeConfig(applyQualityPreset(config, preset.id))
-                      }
-                      className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
-                        active
-                          ? 'bg-surface-3 text-ink'
-                          : 'text-ink-muted hover:text-ink'
-                      }`}
-                    >
-                      {preset.shortLabel}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
             {/* 1. Segmentasi Warna & Pembersihan Noise */}
             <div>
               <div className="flex items-center justify-between mb-2">
@@ -1138,6 +1086,68 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </div>
             </div>
 
+            <div className="space-y-4">
+              {result?.imageClassification && (
+                <div
+                  className={`p-3 rounded-lg border text-xs space-y-1.5 ${
+                    result.imageClassification.isPhotoStylizedWarning
+                      ? 'bg-surface-2 border-warning/50 text-ink'
+                      : 'bg-surface-2 border-hairline text-ink-muted'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-ink">
+                      Tipe: {result.imageClassification.label}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeConfig(
+                          applyQualityPreset(
+                            config,
+                            result.imageClassification!.recommendedPreset
+                          )
+                        )
+                      }
+                      className="text-xs font-semibold text-primary-text hover:underline cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 rounded"
+                    >
+                      Pakai Preset
+                    </button>
+                  </div>
+                  <p className="leading-snug text-xs text-ink-muted">
+                    {result.imageClassification.advisory}
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-ink">
+                  Preset Kualitas Rekonstruksi
+                </div>
+                <div className="grid grid-cols-2 gap-1 p-1 bg-surface-2 rounded-lg">
+                  {QUALITY_PRESET_LIST.map((preset) => {
+                    const active = config.processing.quality_preset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        title={preset.description}
+                        onClick={() =>
+                          onChangeConfig(applyQualityPreset(config, preset.id))
+                        }
+                        className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
+                          active
+                            ? 'bg-surface-3 text-ink'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        {preset.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
             {/* 2. Bentuk Terparameterisasi & 5 Primitif Kurva */}
             <div className="border-t border-hairline pt-4">
               <h3 className="text-xs font-semibold text-ink mb-2.5">
@@ -1416,6 +1426,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <option value="R2018">R2018 (AC1032 · CAD Modern)</option>
                 </select>
               </div>
+            </div>
             </div>
           </>
         )}

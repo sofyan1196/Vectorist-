@@ -7,11 +7,18 @@ import {
 import { Download, Layers, Palette, Sliders, Upload } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutModal } from './components/AboutModal';
+import { AiPhotoWorkspace } from './components/AiPhotoWorkspace';
 import { ArchitectureDocs } from './components/ArchitectureDocs';
+import { BatchWorkspace } from './components/BatchWorkspace';
 import { EditorToolMode } from './components/EditorCanvas';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { InspectorPanel, InspectorTab } from './components/InspectorPanel';
+import { LegalModal, LegalTab } from './components/LegalWorkspace';
+import { OwnerWorkspace } from './components/OwnerWorkspace';
 import { PalettePanel } from './components/PalettePanel';
+import { PricingWorkspace } from './components/PricingWorkspace';
+import { Studio3DWorkspace } from './components/Studio3DWorkspace';
+import { UpscaleWorkspace } from './components/UpscaleWorkspace';
 import { TopBar } from './components/TopBar';
 import { VectorViewport, ViewportMode } from './components/VectorViewport';
 import { hydrateVectorDocumentFromSvg } from './editor/svgHydrator';
@@ -85,6 +92,39 @@ import {
   MlServiceStatus,
   runMlSegmentAnalysis,
 } from './services/mlInferenceClient';
+import {
+  consumeUserCredit,
+  ensureUserSubscription,
+  listUpgradeRequests,
+  listUsageEvents,
+  submitUpgradeRequest,
+} from './services/billingService';
+import { getFirebaseAuthHeaders } from './services/authToken';
+import {
+  AccessGrantRecord,
+  GrantTier,
+  isOwnerAccount,
+  resolveEffectiveEntitlement,
+} from './services/accessGrants';
+import {
+  deleteAccessGrant,
+  getMyActiveAccessGrant,
+  listAllAccessGrants,
+  listAllUpgradeRequestsForOwner,
+  setUpgradeRequestStatus,
+  toggleAccessGrantActive,
+  upsertAccessGrant,
+} from './services/accessGrantService';
+import {
+  BillingCycle,
+  CREDIT_COSTS,
+  CreditAction,
+  CreditUsageEventRecord,
+  getPlanDefinition,
+  hasEnoughCredits,
+  UpgradeRequestRecord,
+  UserSubscriptionRecord,
+} from './services/plans';
 import { VectorJobClient } from './services/vectorJobClient';
 
 interface EditorSnapshot {
@@ -128,6 +168,40 @@ function renderScaledCanvasVariant(
     dataUrl: canvas.toDataURL('image/png'),
     sourceKey: computeRasterSignature(imageData.data, w, h),
   };
+}
+
+function imageDataToVariant(
+  data: Uint8ClampedArray,
+  w: number,
+  h: number
+): RasterVariant | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const imageData = new ImageData(new Uint8ClampedArray(data), w, h);
+  ctx.putImageData(imageData, 0, 0);
+  return {
+    imageData,
+    dataUrl: canvas.toDataURL('image/png'),
+    sourceKey: computeRasterSignature(imageData.data, w, h),
+  };
+}
+
+function renderVariantFromDataUrl(
+  dataUrl: string,
+  targetW: number,
+  targetH: number
+): Promise<RasterVariant | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      resolve(renderScaledCanvasVariant(img, targetW, targetH));
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
 }
 
 const AUTO_REMOVE_KEY = 'vectorist:auto-remove-bg';
@@ -197,7 +271,14 @@ export default function App() {
 
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
+  const [legalOpen, setLegalOpen] = useState(false);
+  const [legalTab, setLegalTab] = useState<LegalTab>('privacy');
+  const openLegal = useCallback((tab: LegalTab) => {
+    setLegalTab(tab);
+    setLegalOpen(true);
+  }, []);
   const [toolMode, setToolMode] = useState<EditorToolMode>('select');
+  const [activeWorkspace, setActiveWorkspace] = useState<'studio' | 'upscale' | 'batch' | 'aiphoto' | 'studio3d' | 'pricing' | 'owner'>('studio');
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('parameters');
   const [geometrySection, setGeometrySection] = useState<GeometrySection>('menu');
   const [cornerConfirmOpen, setCornerConfirmOpen] = useState(false);
@@ -298,6 +379,28 @@ export default function App() {
   const [historySavedFeedback, setHistorySavedFeedback] = useState<string | null>(
     null
   );
+  const [subscription, setSubscription] =
+    useState<UserSubscriptionRecord | null>(null);
+  const [usageEvents, setUsageEvents] = useState<CreditUsageEventRecord[]>([]);
+  const [upgradeRequests, setUpgradeRequests] = useState<UpgradeRequestRecord[]>([]);
+  const [billingLoading, setBillingLoading] = useState(false);
+  const [billingError, setBillingError] = useState<string | null>(null);
+  const [myAccessGrant, setMyAccessGrant] = useState<AccessGrantRecord | null>(null);
+  const [ownerGrants, setOwnerGrants] = useState<AccessGrantRecord[]>([]);
+  const [ownerUpgradeRequests, setOwnerUpgradeRequests] = useState<UpgradeRequestRecord[]>([]);
+  const [ownerLoading, setOwnerLoading] = useState(false);
+  const [ownerError, setOwnerError] = useState<string | null>(null);
+
+  const isOwner = useMemo(() => isOwnerAccount(user), [user]);
+  const entitlement = useMemo(
+    () =>
+      resolveEffectiveEntitlement({
+        subscription,
+        activeGrant: myAccessGrant,
+        isOwner,
+      }),
+    [subscription, myAccessGrant, isOwner]
+  );
 
   // Initialize persistent Web Worker client
   useEffect(() => {
@@ -363,6 +466,212 @@ export default function App() {
       cancelled = true;
     };
   }, [authReady, user?.uid]);
+
+  // Fetch subscription, credit usage ledger, and upgrade requests once upon sign-in
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user?.uid) {
+      setSubscription(null);
+      setMyAccessGrant(null);
+      setUsageEvents([]);
+      setUpgradeRequests([]);
+      setOwnerGrants([]);
+      setOwnerUpgradeRequests([]);
+      setOwnerLoading(false);
+      setOwnerError(null);
+      setBillingLoading(false);
+      setBillingError(null);
+      return;
+    }
+    let cancelled = false;
+    setBillingLoading(true);
+    setBillingError(null);
+    Promise.all([
+      ensureUserSubscription(user.uid),
+      listUsageEvents(user.uid, 20),
+      listUpgradeRequests(user.uid, 10),
+      user.emailVerified && user.email
+        ? getMyActiveAccessGrant(user.email)
+        : Promise.resolve(null),
+    ])
+      .then(([sub, events, reqs, grant]) => {
+        if (cancelled) return;
+        setSubscription(sub);
+        setUsageEvents(events);
+        setUpgradeRequests(reqs);
+        setMyAccessGrant(grant);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const raw = err instanceof Error ? err.message : String(err);
+        try {
+          const parsed = JSON.parse(raw) as { error?: string };
+          setBillingError(
+            parsed.error ?? 'Gagal memuat informasi paket dan kuota kredit.'
+          );
+        } catch {
+          setBillingError(raw);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setBillingLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user?.uid, user?.email, user?.emailVerified]);
+
+  const loadOwnerPanelData = useCallback(async () => {
+    if (!isOwner) return;
+    setOwnerLoading(true);
+    setOwnerError(null);
+    try {
+      const [grants, allReqs] = await Promise.all([
+        listAllAccessGrants(100),
+        listAllUpgradeRequestsForOwner(50),
+      ]);
+      setOwnerGrants(grants);
+      setOwnerUpgradeRequests(allReqs);
+    } catch (err: unknown) {
+      const raw = err instanceof Error ? err.message : String(err);
+      try {
+        const parsed = JSON.parse(raw) as { error?: string };
+        setOwnerError(parsed.error ?? 'Gagal memuat data Panel Pemilik.');
+      } catch {
+        setOwnerError(raw);
+      }
+    } finally {
+      setOwnerLoading(false);
+    }
+  }, [isOwner]);
+
+  useEffect(() => {
+    if (!authReady || !isOwner) return;
+    void loadOwnerPanelData();
+  }, [authReady, isOwner, loadOwnerPanelData]);
+
+  useEffect(() => {
+    if (activeWorkspace === 'owner' && authReady && !isOwner) {
+      setActiveWorkspace('studio');
+    }
+  }, [activeWorkspace, authReady, isOwner]);
+
+  const handleActivateFreePlan = useCallback(async () => {
+    if (!user?.uid) return;
+    setBillingLoading(true);
+    setBillingError(null);
+    try {
+      const sub = await ensureUserSubscription(user.uid);
+      setSubscription(sub);
+    } catch (err: unknown) {
+      setBillingError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengaktifkan paket gratis.'
+      );
+    } finally {
+      setBillingLoading(false);
+    }
+  }, [user?.uid]);
+
+  const handleConsumeCredit = useCallback(
+    async (action: CreditAction, label: string) => {
+      if (entitlement.isUnlimited || !subscription) return;
+      try {
+        const res = await consumeUserCredit({ subscription, action, label });
+        if (res) {
+          setSubscription(res.subscription);
+          setUsageEvents((prev) => [res.event, ...prev].slice(0, 20));
+        }
+      } catch {
+        // Do not discard a completed result if ledger sync fails transiently
+      }
+    },
+    [entitlement.isUnlimited, subscription]
+  );
+
+  const handleSaveAccessGrant = useCallback(
+    async (params: {
+      email: string;
+      tier: GrantTier;
+      maxCloudHistory: number;
+      note: string;
+    }): Promise<AccessGrantRecord> => {
+      if (!user?.uid || !isOwner) {
+        throw new Error('Hanya pemilik terverifikasi yang dapat mengelola akses.');
+      }
+      const existing = ownerGrants.find(
+        (g) => g.email.toLowerCase() === params.email.trim().toLowerCase()
+      );
+      const saved = await upsertAccessGrant({
+        email: params.email,
+        tier: params.tier,
+        maxCloudHistory: params.maxCloudHistory,
+        note: params.note,
+        active: existing ? existing.active : true,
+        grantedByUid: user.uid,
+        existingCreatedAtMs: existing?.createdAtMs ?? null,
+      });
+      setOwnerGrants((prev) => {
+        const filtered = prev.filter((g) => g.id !== saved.id);
+        return [saved, ...filtered];
+      });
+      return saved;
+    },
+    [isOwner, ownerGrants, user?.uid]
+  );
+
+  const handleToggleGrantActive = useCallback(
+    async (grant: AccessGrantRecord, nextActive: boolean) => {
+      if (!user?.uid || !isOwner) return;
+      const updated = await toggleAccessGrantActive({
+        grant,
+        active: nextActive,
+        grantedByUid: user.uid,
+      });
+      setOwnerGrants((prev) => prev.map((g) => (g.id === updated.id ? updated : g)));
+    },
+    [isOwner, user?.uid]
+  );
+
+  const handleDeleteAccessGrant = useCallback(
+    async (grantId: string) => {
+      if (!isOwner) return;
+      await deleteAccessGrant(grantId);
+      setOwnerGrants((prev) => prev.filter((g) => g.id !== grantId));
+    },
+    [isOwner]
+  );
+
+  const handleUpdateUpgradeStatus = useCallback(
+    async (requestId: string, status: 'pending' | 'reviewed') => {
+      if (!isOwner) return;
+      await setUpgradeRequestStatus(requestId, status);
+      setOwnerUpgradeRequests((prev) =>
+        prev.map((r) => (r.id === requestId ? { ...r, status } : r))
+      );
+    },
+    [isOwner]
+  );
+
+  const handleSubmitUpgradeRequest = useCallback(
+    async (params: {
+      requestedPlan: 'pro' | 'studio';
+      billingCycle: BillingCycle;
+      note: string;
+    }): Promise<UpgradeRequestRecord | null> => {
+      if (!user?.uid) return null;
+      const created = await submitUpgradeRequest({
+        ownerId: user.uid,
+        requestedPlan: params.requestedPlan,
+        billingCycle: params.billingCycle,
+        note: params.note,
+      });
+      setUpgradeRequests((prev) => [created, ...prev].slice(0, 10));
+      return created;
+    },
+    [user?.uid]
+  );
 
   const loadSample = useCallback(
     (sample: SampleRasterItem, overrideConfig?: VectorizerConfig) => {
@@ -657,10 +966,29 @@ export default function App() {
 
   const handleRunMlInference = async () => {
     if (!source?.aiThumbnailDataUrl) return;
+    if (
+      user?.uid &&
+      !entitlement.isUnlimited &&
+      subscription &&
+      !hasEnoughCredits(subscription, 'ml_segment')
+    ) {
+      setMlGuidance({
+        active: false,
+        fallbackEngine: 'typescript_planar_worker',
+        reason: `Kredit tidak cukup untuk Segmentasi ML (butuh ${CREDIT_COSTS.ml_segment} kredit, tersisa ${subscription.creditsRemaining}). Buka tab Harga untuk melihat paket.`,
+      });
+      return;
+    }
     setMlLoading(true);
     try {
       const guidance = await runMlSegmentAnalysis(source.aiThumbnailDataUrl);
       setMlGuidance(guidance);
+      if (guidance.active) {
+        await handleConsumeCredit(
+          'ml_segment',
+          source.fileName || source.sampleId || 'Segmentasi ML'
+        );
+      }
     } finally {
       setMlLoading(false);
     }
@@ -672,8 +1000,91 @@ export default function App() {
     setConfig((prev) => applyRestorationMode(prev, mode));
   };
 
+  const handleSendUpscaledToStudio = useCallback(
+    async (payload: {
+      dataUrl: string;
+      imageData: ImageData;
+      fileName: string;
+    }) => {
+      const w = payload.imageData.width;
+      const h = payload.imageData.height;
+      const variant =
+        imageDataToVariant(payload.imageData.data, w, h) ?? {
+          imageData: payload.imageData,
+          dataUrl: payload.dataUrl,
+          sourceKey: computeRasterSignature(payload.imageData.data, w, h),
+        };
+      const assessment = assessInputResolution(w, h);
+      const fastVariant = assessment.hasSeparateFastPreview
+        ? await renderVariantFromDataUrl(
+            variant.dataUrl,
+            assessment.fastPreviewWidth,
+            assessment.fastPreviewHeight
+          )
+        : null;
+      const aiScale = Math.min(1, 1024 / Math.max(w, h));
+      const aiThumb =
+        aiScale < 1
+          ? await renderVariantFromDataUrl(
+              variant.dataUrl,
+              Math.max(8, Math.round(w * aiScale)),
+              Math.max(8, Math.round(h * aiScale))
+            )
+          : null;
+
+      pendingUploadTraceRef.current = true;
+      setSource({
+        highQuality: variant,
+        fastPreview: fastVariant,
+        aiThumbnailDataUrl: aiThumb?.dataUrl ?? variant.dataUrl,
+        assessment,
+        sampleId: null,
+        fileName: payload.fileName,
+      });
+      setResolutionMode('high_quality');
+      const nextRev = ++nextConfigRevRef.current;
+      reset({
+        config: {
+          ...config,
+          corner_edit: undefined,
+          geometry_edit: undefined,
+          background: initialBackground(),
+          processing: {
+            ...config.processing,
+            palette: [],
+          },
+        },
+        doc: null,
+        configRev: nextRev,
+        docSyncedRev: 0,
+      });
+      setSelectedLayerId(null);
+      setToolMode('select');
+      setDegradedReport(null);
+      setAiAnalysis(null);
+      setAiError(null);
+      setUploadError(null);
+      setActiveWorkspace('studio');
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [config, reset]
+  );
+
   const handleRunAIAnalysis = async () => {
     if (!source || !activeVariant || !result) return;
+    if (
+      user?.uid &&
+      !entitlement.isUnlimited &&
+      subscription &&
+      !hasEnoughCredits(subscription, 'ai_analyze')
+    ) {
+      setAiError(
+        `Kredit tidak cukup untuk AI Vision (butuh ${CREDIT_COSTS.ai_analyze} kredit, tersisa ${subscription.creditsRemaining}). Buka tab Harga untuk melihat pilihan paket.`
+      );
+      return;
+    }
     setAiLoading(true);
     setAiError(null);
 
@@ -684,12 +1095,14 @@ export default function App() {
     );
 
     try {
+      const authHeaders = await getFirebaseAuthHeaders();
       const response = await fetch('/api/ai/analyze', {
         method: 'POST',
         credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
+          ...authHeaders,
         },
         body: JSON.stringify({
           imageBase64: source.aiThumbnailDataUrl,
@@ -718,7 +1131,7 @@ export default function App() {
         if (rawText.trim().startsWith('<')) {
           if (response.status === 403) {
             throw new Error(
-              'Akses endpoint AI diblokir oleh proxy pratinjau (HTTP 403 HTML). Buka pratinjau di tab browser baru atau periksa kunci GEMINI_API_KEY pada panel Settings > Secrets AI Studio.'
+              'Akses endpoint AI sementara dibatasi. Coba muat ulang halaman atau coba lagi beberapa saat.'
             );
           }
           throw new Error(
@@ -733,10 +1146,16 @@ export default function App() {
       if (!response.ok) {
         throw new Error(
           payload?.error ||
-            `Gagal menjalankan analisis AI (HTTP ${response.status}).`
+            (response.status === 401
+              ? 'Silakan masuk dengan akun Google terlebih dahulu untuk memakai analisis AI.'
+              : `Gagal menjalankan analisis AI (HTTP ${response.status}).`)
         );
       }
       setAiAnalysis(payload.analysis as AIAnalysisResult);
+      await handleConsumeCredit(
+        'ai_analyze',
+        source.fileName || source.sampleId || 'Analisis AI Vision'
+      );
     } catch (err: unknown) {
       setAiError(
         err instanceof Error
@@ -927,6 +1346,14 @@ export default function App() {
       return;
     }
     if (!result) return;
+    const maxHistory = entitlement.maxCloudHistory;
+    if (historyItems.length >= maxHistory) {
+      setHistoryError(
+        `Batas ${maxHistory} riwayat cloud untuk Paket ${getPlanDefinition(entitlement.plan).name} telah tercapai. Hapus riwayat lama atau buka tab Harga untuk upgrade.`
+      );
+      setHistoryOpen(true);
+      return;
+    }
     setHistorySaving(true);
     setHistoryError(null);
     setHistorySavedFeedback(null);
@@ -1404,6 +1831,7 @@ export default function App() {
     <div
       className="min-h-screen flex flex-col bg-app text-ink relative pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0"
       onDragEnter={(e) => {
+        if (activeWorkspace !== 'studio') return;
         if (e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();
           dragDepthRef.current += 1;
@@ -1411,6 +1839,7 @@ export default function App() {
         }
       }}
       onDragLeave={(e) => {
+        if (activeWorkspace !== 'studio') return;
         if (e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();
           dragDepthRef.current -= 1;
@@ -1422,6 +1851,7 @@ export default function App() {
       }}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
+        if (activeWorkspace !== 'studio') return;
         e.preventDefault();
         dragDepthRef.current = 0;
         setIsDraggingFile(false);
@@ -1462,7 +1892,18 @@ export default function App() {
       />
 
       <TopBar
-        onTriggerUpload={() => fileInputRef.current?.click()}
+        activeWorkspace={activeWorkspace}
+        isOwner={isOwner}
+        onChangeWorkspace={(ws) => {
+          setActiveWorkspace(ws);
+          if (typeof window !== 'undefined') {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        }}
+        onTriggerUpload={() => {
+          setActiveWorkspace('studio');
+          fileInputRef.current?.click();
+        }}
         onOpenHistory={() => setHistoryOpen(true)}
         onOpenAbout={() => setIsAboutOpen(true)}
         historyCount={historyItems.length}
@@ -1473,10 +1914,167 @@ export default function App() {
       />
 
       <main className="flex-1">
-        {/* Interactive Vectorization Studio */}
+        {/* Owner-Only Admin Panel */}
+        {isOwner && (
+          <div className={activeWorkspace === 'owner' ? 'block' : 'hidden'}>
+            <OwnerWorkspace
+              isOwner={isOwner}
+              ownerEmail={user?.email ?? null}
+              loading={ownerLoading}
+              error={ownerError}
+              grants={ownerGrants}
+              upgradeRequests={ownerUpgradeRequests}
+              onRefresh={loadOwnerPanelData}
+              onSaveGrant={handleSaveAccessGrant}
+              onToggleGrantActive={handleToggleGrantActive}
+              onDeleteGrant={handleDeleteAccessGrant}
+              onUpdateUpgradeStatus={handleUpdateUpgradeStatus}
+              onBackToStudio={() => setActiveWorkspace('studio')}
+            />
+          </div>
+        )}
+
+        {/* Dedicated Pricing & Credits Workspace */}
+        <div className={activeWorkspace === 'pricing' ? 'block' : 'hidden'}>
+          <PricingWorkspace
+            isSignedIn={Boolean(user)}
+            loadingBilling={billingLoading}
+            billingError={billingError}
+            subscription={subscription}
+            entitlement={entitlement}
+            usageEvents={usageEvents}
+            upgradeRequests={upgradeRequests}
+            onSignIn={() => void handleSignIn()}
+            onActivateFreePlan={handleActivateFreePlan}
+            onSubmitUpgradeRequest={handleSubmitUpgradeRequest}
+            onNavigateWorkspace={(ws) => {
+              setActiveWorkspace(ws);
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+            onOpenLegal={openLegal}
+          />
+        </div>
+
+        {/* Standalone Batch -> ZIP Tool */}
+        <div className={activeWorkspace === 'batch' ? 'block' : 'hidden'}>
+          <BatchWorkspace
+            planId={entitlement.plan}
+            isUnlimited={entitlement.isUnlimited}
+            onOpenPricing={() => {
+              setActiveWorkspace('pricing');
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+          />
+        </div>
+
+        {/* Standalone AI Foto Studio (BiRefNet/RMBG & GFPGAN/CodeFormer) */}
+        <div className={activeWorkspace === 'aiphoto' ? 'block' : 'hidden'}>
+          <AiPhotoWorkspace
+            mlStatus={mlStatus}
+            isSignedIn={Boolean(user)}
+            isUnlimited={entitlement.isUnlimited}
+            creditsRemaining={subscription?.creditsRemaining ?? null}
+            onOpenPricing={() => {
+              setActiveWorkspace('pricing');
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+            onConsumeRemoveBgCredit={(label) =>
+              handleConsumeCredit('ml_remove_bg', label)
+            }
+            onConsumeRestoreFaceCredit={(label) =>
+              handleConsumeCredit('ml_restore_face', label)
+            }
+            onConsumeScribbleCredit={(label) =>
+              handleConsumeCredit('ml_scribble', label)
+            }
+            studioImage={
+              source?.highQuality
+                ? {
+                    dataUrl: source.highQuality.dataUrl,
+                    imageData: source.highQuality.imageData,
+                    fileName: source.fileName || source.sampleId || 'gambar.png',
+                  }
+                : null
+            }
+            onSendToTraceVector={(payload) =>
+              void handleSendUpscaledToStudio(payload)
+            }
+            onSendToUpscale={async (payload) => {
+              await handleSendUpscaledToStudio(payload);
+              setActiveWorkspace('upscale');
+            }}
+          />
+        </div>
+
+        {/* Standalone Interactive 3D Studio (mounted on demand so WebGL disposes cleanly) */}
+        {activeWorkspace === 'studio3d' && (
+          <Studio3DWorkspace
+            mlStatus={mlStatus}
+            isSignedIn={Boolean(user)}
+            isUnlimited={entitlement.isUnlimited}
+            creditsRemaining={subscription?.creditsRemaining ?? null}
+            onOpenPricing={() => {
+              setActiveWorkspace('pricing');
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+            onConsume3dCredit={(label) =>
+              handleConsumeCredit('ml_image_to_3d', label)
+            }
+            studioImage={
+              source?.highQuality
+                ? {
+                    dataUrl: source.highQuality.dataUrl,
+                    imageData: source.highQuality.imageData,
+                    fileName: source.fileName || source.sampleId || 'gambar.png',
+                  }
+                : null
+            }
+          />
+        )}
+
+        {/* Standalone Upscale Gambar Tool (kept completely separate from Trace Vector) */}
+        <div className={activeWorkspace === 'upscale' ? 'block' : 'hidden'}>
+          <UpscaleWorkspace
+            mlStatus={mlStatus}
+            isSignedIn={Boolean(user)}
+            isUnlimited={entitlement.isUnlimited}
+            creditsRemaining={subscription?.creditsRemaining ?? null}
+            onOpenPricing={() => {
+              setActiveWorkspace('pricing');
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+            onConsumeGpuCredit={(label) => handleConsumeCredit('ml_upscale', label)}
+            studioImage={
+              source?.highQuality
+                ? {
+                    dataUrl: source.highQuality.dataUrl,
+                    imageData: source.highQuality.imageData,
+                    fileName: source.fileName || source.sampleId || 'gambar.png',
+                  }
+                : null
+            }
+            onSendToTraceVector={(payload) => void handleSendUpscaledToStudio(payload)}
+          />
+        </div>
+
+        {/* Interactive Trace Vector Studio (kept mounted so switching Trace Vector <-> Upscale preserves pan/zoom) */}
         <section
           id="studio"
-          className="max-w-[1440px] lg:max-w-none mx-auto px-4 sm:px-6 lg:px-3 pt-3 pb-6 lg:pb-3 lg:h-[calc(100dvh-52px)] lg:flex lg:flex-col"
+          className={
+            activeWorkspace === 'studio'
+              ? 'max-w-[1440px] lg:max-w-none mx-auto px-4 sm:px-6 lg:px-3 pt-3 pb-6 lg:pb-3 lg:h-[calc(100dvh-52px)] lg:flex lg:flex-col'
+              : 'hidden'
+          }
         >
           <h1 className="sr-only">Naysoft Tracing Vectori</h1>
           {result && (
@@ -1778,14 +2376,7 @@ export default function App() {
                 const isActive =
                   mobileSheetOpen &&
                   !mobileSheetClosing &&
-                  (id === 'parameters'
-                    ? inspectorTab === 'parameters' ||
-                      inspectorTab === 'sudut' ||
-                      inspectorTab === 'latar' ||
-                      inspectorTab === 'palet' ||
-                      inspectorTab === 'geometri' ||
-                      inspectorTab === 'ai'
-                    : inspectorTab === id);
+                  inspectorTab === id;
                 return (
                   <button
                     key={id}
@@ -1799,7 +2390,7 @@ export default function App() {
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>{label}</span>
+                    <span>{label === 'Atur' ? 'Alat' : label}</span>
                   </button>
                 );
               })}
@@ -1826,15 +2417,24 @@ export default function App() {
           onDeleteItem={(id) => void handleDeleteHistoryItem(id)}
         />
 
-        {/* Full Technical Description & Engine Architecture */}
-        <div className="bg-surface-1 border-t border-hairline">
-          <ArchitectureDocs />
-        </div>
+        {/* Full Technical Description & Engine Architecture (Studio only) */}
+        {activeWorkspace === 'studio' && (
+          <div className="bg-surface-1 border-t border-hairline">
+            <ArchitectureDocs />
+          </div>
+        )}
       </main>
 
       <AboutModal
         isOpen={isAboutOpen}
         onClose={() => setIsAboutOpen(false)}
+      />
+
+      <LegalModal
+        open={legalOpen}
+        activeTab={legalTab}
+        onChangeTab={setLegalTab}
+        onClose={() => setLegalOpen(false)}
       />
 
       {cornerConfirmOpen && (
@@ -1881,16 +2481,73 @@ export default function App() {
       <footer className="border-t border-hairline bg-app py-6">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-ink-subtle">
           <span>Naysoft Tracing Vectori</span>
-          <div className="flex items-center gap-5">
-            <a href="#studio" className="hover:text-ink">
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+            <a
+              href="#studio"
+              onClick={() => setActiveWorkspace('studio')}
+              className="hover:text-ink"
+            >
               Studio
             </a>
-            <a href="#arsitektur" className="hover:text-ink">
-              Arsitektur
-            </a>
-            <a href="#spesifikasi" className="hover:text-ink">
-              Spesifikasi
-            </a>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveWorkspace('batch');
+                if (typeof window !== 'undefined') {
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              }}
+              className="hover:text-ink cursor-pointer"
+            >
+              Batch
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveWorkspace('pricing');
+                if (typeof window !== 'undefined') {
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              }}
+              className="hover:text-ink cursor-pointer"
+            >
+              Harga
+            </button>
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveWorkspace('owner');
+                  if (typeof window !== 'undefined') {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                }}
+                className="text-primary-text hover:underline cursor-pointer"
+              >
+                Panel Pemilik
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => openLegal('privacy')}
+              className="hover:text-ink cursor-pointer"
+            >
+              Privasi
+            </button>
+            <button
+              type="button"
+              onClick={() => openLegal('terms')}
+              className="hover:text-ink cursor-pointer"
+            >
+              Syarat Layanan
+            </button>
+            <button
+              type="button"
+              onClick={() => openLegal('refund')}
+              className="hover:text-ink cursor-pointer"
+            >
+              Pengembalian Dana
+            </button>
             <button
               type="button"
               onClick={() => setIsAboutOpen(true)}

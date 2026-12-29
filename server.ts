@@ -4,10 +4,26 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import helmet from 'helmet';
 import {
   createFallbackMlStatus,
   validateMlInferenceBaseUrl,
-} from './src/services/mlInferenceClient.ts';
+} from './src/services/mlStatusHelpers.ts';
+import {
+  createMidtransOrderId,
+  getMidtransSnapEndpoint,
+  isSafeMidtransRedirectUrl,
+  mapMidtransTransactionStatus,
+  resolveCheckoutAmountIdr,
+  verifyMidtransSignature,
+} from './src/services/paymentHelpers.ts';
+import {
+  buildRobotsTxt,
+  buildSitemapXml,
+  resolvePublicBaseUrl,
+} from './src/services/seoHelpers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,17 +50,103 @@ async function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function loadFirebaseProjectId(): string | null {
+  const candidates = [
+    path.resolve(__dirname, 'firebase-applet-config.json'),
+    path.resolve(__dirname, '../firebase-applet-config.json'),
+  ];
+  for (const filePath of candidates) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const raw = fs.readFileSync(filePath, 'utf8');
+        const parsed = JSON.parse(raw) as { projectId?: unknown };
+        if (typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
+          return parsed.projectId.trim();
+        }
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return process.env.FIREBASE_PROJECT_ID?.trim() || null;
+}
+
+function getFirebaseAdminAuth() {
+  const projectId = loadFirebaseProjectId();
+  if (!projectId || projectId === 'remixed-project-id') {
+    return null;
+  }
+  const adminApp = getApps().length ? getApp() : initializeApp({ projectId });
+  return getAuth(adminApp);
+}
+
+async function requireFirebaseAuth(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+): Promise<void> {
+  const authHeader = req.headers.authorization;
+  const match =
+    typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(.+)$/i) : null;
+  const idToken = match?.[1]?.trim();
+
+  if (!idToken) {
+    res.status(401).type('application/json').json({
+      errorCode: 'AUTH_REQUIRED',
+      error: 'Silakan masuk dengan akun Google terlebih dahulu untuk menggunakan fitur ini.',
+    });
+    return;
+  }
+
+  const adminAuth = getFirebaseAdminAuth();
+  if (!adminAuth) {
+    res.status(503).type('application/json').json({
+      errorCode: 'AUTH_NOT_CONFIGURED',
+      error: 'Layanan autentikasi belum tersedia saat ini. Silakan coba lagi nanti.',
+    });
+    return;
+  }
+
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    res.locals.uid = decoded.uid;
+    next();
+  } catch {
+    res.status(401).type('application/json').json({
+      errorCode: 'AUTH_REQUIRED',
+      error: 'Sesi masuk tidak valid atau telah berakhir. Silakan masuk ulang.',
+    });
+  }
+}
+
+function buildMlUpstreamHeaders(
+  extra?: Record<string, string>
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...extra,
+  };
+  const mlSecret = process.env.ML_INFERENCE_SECRET?.trim();
+  if (mlSecret) {
+    headers.Authorization = `Bearer ${mlSecret}`;
+  }
+  return headers;
+}
+
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 10;
 
-function createIpRateLimiter(maxRequests: number, windowMs: number): express.RequestHandler {
+function createRateLimiter(maxRequests: number, windowMs: number): express.RequestHandler {
   const buckets = new Map<string, number[]>();
 
   return (req, res, next) => {
     const now = Date.now();
     const cutoff = now - windowMs;
-    const ip = req.ip || req.socket.remoteAddress || 'unknown';
-    const key = `${ip}:${req.path}`;
+    const uid = typeof res.locals.uid === 'string' ? res.locals.uid : '';
+    const principal = uid
+      ? `uid:${uid}`
+      : `ip:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+    const key = `${principal}:${req.path}`;
 
     if (buckets.size > 5000) {
       for (const [k, stamps] of buckets) {
@@ -80,8 +182,17 @@ function createIpRateLimiter(maxRequests: number, windowMs: number): express.Req
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+      crossOriginEmbedderPolicy: false,
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+      frameguard: false,
+    })
+  );
   app.use(express.json({ limit: '15mb' }));
-  const heavyApiRateLimiter = createIpRateLimiter(
+  const heavyApiRateLimiter = createRateLimiter(
     RATE_LIMIT_MAX_REQUESTS,
     RATE_LIMIT_WINDOW_MS
   );
@@ -93,35 +204,82 @@ async function startServer() {
     res.type('application/json').json({ ok: true, hasApiKey: hasKey, hasMlInference: hasMlUrl });
   });
 
+  const probeOptional3dSpace = async (): Promise<{
+    scribbleAvailable: boolean;
+    imageTo3dAvailable: boolean;
+  }> => {
+    const url3d = validateMlInferenceBaseUrl(process.env.ML_3D_URL);
+    if (!url3d) {
+      return { scribbleAvailable: false, imageTo3dAvailable: false };
+    }
+    try {
+      const target = new URL('/health', url3d);
+      const res3d = await fetch(target.toString(), {
+        method: 'GET',
+        signal: AbortSignal.timeout(3000),
+        headers: buildMlUpstreamHeaders(),
+      });
+      if (!res3d.ok) {
+        return { scribbleAvailable: false, imageTo3dAvailable: false };
+      }
+      const d = (await res3d.json()) as {
+        scribble_loaded?: boolean;
+        image_to_3d_loaded?: boolean;
+      };
+      return {
+        scribbleAvailable: Boolean(d.scribble_loaded),
+        imageTo3dAvailable: Boolean(d.image_to_3d_loaded),
+      };
+    } catch {
+      return { scribbleAvailable: false, imageTo3dAvailable: false };
+    }
+  };
+
   app.get('/api/ml/status', async (_req, res) => {
     const baseUrl = validateMlInferenceBaseUrl(process.env.ML_INFERENCE_URL);
+    const extra3dPromise = probeOptional3dSpace();
     if (!baseUrl) {
-      res.type('application/json').json(
-        createFallbackMlStatus(
+      const extra3d = await extra3dPromise;
+      res.type('application/json').json({
+        ...createFallbackMlStatus(
           'ML_INFERENCE_URL belum diatur. Menggunakan engine Geometri Komputasi TypeScript di Web Worker.'
-        )
-      );
+        ),
+        scribbleAvailable: extra3d.scribbleAvailable,
+        imageTo3dAvailable: extra3d.imageTo3dAvailable,
+      });
       return;
     }
 
     try {
       const target = new URL('/health', baseUrl);
-      const upstream = await fetch(target.toString(), {
-        method: 'GET',
-        signal: AbortSignal.timeout(8000),
-        headers: { Accept: 'application/json' },
-      });
+      const [upstream, extra3d] = await Promise.all([
+        fetch(target.toString(), {
+          method: 'GET',
+          signal: AbortSignal.timeout(8000),
+          headers: buildMlUpstreamHeaders(),
+        }),
+        extra3dPromise,
+      ]);
       if (!upstream.ok) {
         res.type('application/json').json({
           ...createFallbackMlStatus(
             `Layanan ML merespons HTTP ${upstream.status}; fallback ke engine TypeScript lokal.`
           ),
           configured: true,
+          scribbleAvailable: extra3d.scribbleAvailable,
+          imageTo3dAvailable: extra3d.imageTo3dAvailable,
         });
         return;
       }
       const data = (await upstream.json()) as {
         checkpoint_loaded?: boolean;
+        upscale_loaded?: boolean;
+        remove_bg_loaded?: boolean;
+        remove_bg_model?: string | null;
+        restore_face_loaded?: boolean;
+        restore_face_model?: string | null;
+        scribble_loaded?: boolean;
+        image_to_3d_loaded?: boolean;
         version?: string;
         arch?: string;
         device?: string;
@@ -130,6 +288,15 @@ async function startServer() {
         configured: true,
         available: true,
         checkpointLoaded: Boolean(data.checkpoint_loaded),
+        upscaleAvailable: Boolean(data.upscale_loaded),
+        removeBgAvailable: Boolean(data.remove_bg_loaded),
+        removeBgModel:
+          typeof data.remove_bg_model === 'string' ? data.remove_bg_model : null,
+        restoreFaceAvailable: Boolean(data.restore_face_loaded),
+        restoreFaceModel:
+          typeof data.restore_face_model === 'string' ? data.restore_face_model : null,
+        scribbleAvailable: Boolean(data.scribble_loaded) || extra3d.scribbleAvailable,
+        imageTo3dAvailable: Boolean(data.image_to_3d_loaded) || extra3d.imageTo3dAvailable,
         version: data.version ?? null,
         arch: data.arch ?? null,
         device: data.device ?? null,
@@ -139,16 +306,19 @@ async function startServer() {
           : 'Server FastAPI aktif namun checkpoint model terlatih belum dimuat; berjalan pada fallback engine TypeScript.',
       });
     } catch {
+      const extra3d = await extra3dPromise;
       res.type('application/json').json({
         ...createFallbackMlStatus(
           'Layanan ML eksternal tidak terjangkau; menggunakan fallback engine TypeScript lokal.'
         ),
         configured: true,
+        scribbleAvailable: extra3d.scribbleAvailable,
+        imageTo3dAvailable: extra3d.imageTo3dAvailable,
       });
     }
   });
 
-  app.post('/api/ml/segment', heavyApiRateLimiter, async (req, res) => {
+  app.post('/api/ml/segment', requireFirebaseAuth, heavyApiRateLimiter, async (req, res) => {
     const { imageBase64 } = req.body as { imageBase64?: unknown };
     if (
       typeof imageBase64 !== 'string' ||
@@ -176,10 +346,9 @@ async function startServer() {
       const upstream = await fetch(target.toString(), {
         method: 'POST',
         signal: AbortSignal.timeout(25000),
-        headers: {
+        headers: buildMlUpstreamHeaders({
           'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
+        }),
         body: JSON.stringify({
           image_base64: imageBase64,
           return_maps: false,
@@ -214,13 +383,494 @@ async function startServer() {
     }
   });
 
-  app.post('/api/ai/analyze', heavyApiRateLimiter, async (req, res) => {
+  app.post('/api/ml/upscale', requireFirebaseAuth, heavyApiRateLimiter, async (req, res) => {
+    const { imageBase64, scale } = req.body as {
+      imageBase64?: unknown;
+      scale?: unknown;
+    };
+    if (
+      typeof imageBase64 !== 'string' ||
+      imageBase64.length < 16 ||
+      imageBase64.length > 10_000_000
+    ) {
+      res.status(400).type('application/json').json({
+        error: 'Data imageBase64 tidak valid atau melebihi batas ukuran (10 MB).',
+      });
+      return;
+    }
+    const parsedScale = scale === 4 ? 4 : scale === 2 ? 2 : null;
+    if (!parsedScale) {
+      res.status(400).type('application/json').json({
+        error: 'Skala upscale hanya mendukung 2 atau 4.',
+      });
+      return;
+    }
+
+    const baseUrl = validateMlInferenceBaseUrl(process.env.ML_INFERENCE_URL);
+    if (!baseUrl) {
+      res.type('application/json').json({
+        active: false,
+        fallbackEngine: 'typescript_upscaler',
+        reason: 'ML_INFERENCE_URL belum dikonfigurasi; menggunakan upscale lokal.',
+      });
+      return;
+    }
+
+    try {
+      const target = new URL('/v1/infer/upscale', baseUrl);
+      const upstream = await fetch(target.toString(), {
+        method: 'POST',
+        signal: AbortSignal.timeout(45000),
+        headers: buildMlUpstreamHeaders({
+          'Content-Type': 'application/json',
+        }),
+        body: JSON.stringify({
+          image_base64: imageBase64,
+          scale: parsedScale,
+        }),
+      });
+      const payload = (await upstream.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!upstream.ok) {
+        const rawDetail = typeof payload.detail === 'string' ? payload.detail.trim() : '';
+        const friendlyReason =
+          upstream.status === 404
+            ? 'Endpoint /v1/infer/upscale belum dipasang di Space Hugging Face; otomatis beralih ke upscale Lokal.'
+            : rawDetail && rawDetail.toLowerCase() !== 'not found'
+              ? rawDetail
+              : `Model upscale Hugging Face belum tersedia (HTTP ${upstream.status}); otomatis beralih ke upscale Lokal.`;
+        res.type('application/json').json({
+          active: false,
+          fallbackEngine: 'typescript_upscaler',
+          reason: friendlyReason,
+        });
+        return;
+      }
+
+      const outB64 = typeof payload.image_base64 === 'string' ? payload.image_base64 : '';
+      const outW = Number(payload.width);
+      const outH = Number(payload.height);
+      if (
+        outB64.length < 16 ||
+        !Number.isFinite(outW) ||
+        outW <= 0 ||
+        !Number.isFinite(outH) ||
+        outH <= 0
+      ) {
+        res.type('application/json').json({
+          active: false,
+          fallbackEngine: 'typescript_upscaler',
+          reason: 'Respons upscale dari Hugging Face tidak lengkap; beralih ke upscale lokal.',
+        });
+        return;
+      }
+
+      res.type('application/json').json({
+        active: true,
+        fallbackEngine: 'typescript_upscaler',
+        imageBase64: outB64,
+        width: Math.round(outW),
+        height: Math.round(outH),
+        scale: parsedScale,
+        engine: typeof payload.engine === 'string' ? payload.engine : 'huggingface',
+        modelVersion:
+          typeof payload.model_version === 'string' ? payload.model_version : undefined,
+      });
+    } catch {
+      res.type('application/json').json({
+        active: false,
+        fallbackEngine: 'typescript_upscaler',
+        reason: 'Timeout atau gagal terhubung ke layanan upscale Hugging Face.',
+      });
+    }
+  });
+
+  app.post('/api/ml/remove-bg', requireFirebaseAuth, heavyApiRateLimiter, async (req, res) => {
+    const { imageBase64 } = req.body as { imageBase64?: unknown };
+    if (
+      typeof imageBase64 !== 'string' ||
+      imageBase64.length < 16 ||
+      imageBase64.length > 10_000_000
+    ) {
+      res.status(400).type('application/json').json({
+        error: 'Data imageBase64 tidak valid atau melebihi batas ukuran (10 MB).',
+      });
+      return;
+    }
+
+    const baseUrl = validateMlInferenceBaseUrl(process.env.ML_INFERENCE_URL);
+    if (!baseUrl) {
+      res.type('application/json').json({
+        active: false,
+        fallbackEngine: 'local_flood_fill',
+        reason: 'Server Hugging Face belum dikonfigurasi; otomatis memakai Hapus Background Lokal.',
+      });
+      return;
+    }
+
+    try {
+      const target = new URL('/v1/infer/remove-bg', baseUrl);
+      const upstream = await fetch(target.toString(), {
+        method: 'POST',
+        signal: AbortSignal.timeout(45000),
+        headers: buildMlUpstreamHeaders({
+          'Content-Type': 'application/json',
+        }),
+        body: JSON.stringify({
+          image_base64: imageBase64,
+          return_mask: false,
+        }),
+      });
+      const payload = (await upstream.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!upstream.ok) {
+        const rawDetail = typeof payload.detail === 'string' ? payload.detail.trim() : '';
+        const friendlyReason =
+          upstream.status === 404
+            ? 'Endpoint Hapus Background AI (BiRefNet / RMBG) belum dipasang di Space Hugging Face; otomatis beralih ke mesin Lokal.'
+            : rawDetail && rawDetail.toLowerCase() !== 'not found'
+              ? rawDetail
+              : `Model Hapus Background AI belum tersedia (HTTP ${upstream.status}); otomatis beralih ke mesin Lokal.`;
+        res.type('application/json').json({
+          active: false,
+          fallbackEngine: 'local_flood_fill',
+          reason: friendlyReason,
+        });
+        return;
+      }
+
+      const outB64 = typeof payload.image_base64 === 'string' ? payload.image_base64 : '';
+      const outW = Number(payload.width);
+      const outH = Number(payload.height);
+      if (
+        outB64.length < 16 ||
+        !Number.isFinite(outW) ||
+        outW <= 0 ||
+        !Number.isFinite(outH) ||
+        outH <= 0
+      ) {
+        res.type('application/json').json({
+          active: false,
+          fallbackEngine: 'local_flood_fill',
+          reason: 'Respons hapus background dari Hugging Face tidak lengkap; beralih ke mesin Lokal.',
+        });
+        return;
+      }
+
+      res.type('application/json').json({
+        active: true,
+        fallbackEngine: 'local_flood_fill',
+        imageBase64: outB64,
+        width: Math.round(outW),
+        height: Math.round(outH),
+        engine: typeof payload.engine === 'string' ? payload.engine : 'birefnet',
+        modelVersion:
+          typeof payload.model_version === 'string' ? payload.model_version : undefined,
+      });
+    } catch {
+      res.type('application/json').json({
+        active: false,
+        fallbackEngine: 'local_flood_fill',
+        reason: 'Timeout atau gagal terhubung ke layanan Hapus Background Hugging Face.',
+      });
+    }
+  });
+
+  app.post('/api/ml/restore-face', requireFirebaseAuth, heavyApiRateLimiter, async (req, res) => {
+    const { imageBase64, fidelity, upscale } = req.body as {
+      imageBase64?: unknown;
+      fidelity?: unknown;
+      upscale?: unknown;
+    };
+    if (
+      typeof imageBase64 !== 'string' ||
+      imageBase64.length < 16 ||
+      imageBase64.length > 10_000_000
+    ) {
+      res.status(400).type('application/json').json({
+        error: 'Data imageBase64 tidak valid atau melebihi batas ukuran (10 MB).',
+      });
+      return;
+    }
+
+    const rawFidelity = Number(fidelity ?? 0.7);
+    if (!Number.isFinite(rawFidelity) || rawFidelity < 0 || rawFidelity > 1) {
+      res.status(400).type('application/json').json({
+        error: 'Nilai fidelity harus berada di antara 0.0 sampai 1.0.',
+      });
+      return;
+    }
+    const safeFidelity = Math.round(rawFidelity * 100) / 100;
+    const safeUpscale = upscale === 2 ? 2 : 1;
+
+    const baseUrl = validateMlInferenceBaseUrl(process.env.ML_INFERENCE_URL);
+    if (!baseUrl) {
+      res.type('application/json').json({
+        active: false,
+        fallbackEngine: 'local_clarity',
+        reason: 'Server Hugging Face belum dikonfigurasi; otomatis memakai Pertajam & Kontras Lokal.',
+      });
+      return;
+    }
+
+    try {
+      const target = new URL('/v1/infer/restore-face', baseUrl);
+      const upstream = await fetch(target.toString(), {
+        method: 'POST',
+        signal: AbortSignal.timeout(45000),
+        headers: buildMlUpstreamHeaders({
+          'Content-Type': 'application/json',
+        }),
+        body: JSON.stringify({
+          image_base64: imageBase64,
+          fidelity: safeFidelity,
+          upscale: safeUpscale,
+        }),
+      });
+      const payload = (await upstream.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!upstream.ok) {
+        const rawDetail = typeof payload.detail === 'string' ? payload.detail.trim() : '';
+        const friendlyReason =
+          upstream.status === 404
+            ? 'Endpoint Restorasi Wajah AI (GFPGAN / CodeFormer) belum dipasang di Space Hugging Face; otomatis beralih ke mesin Lokal.'
+            : rawDetail && rawDetail.toLowerCase() !== 'not found'
+              ? rawDetail
+              : `Model Restorasi Wajah AI belum tersedia (HTTP ${upstream.status}); otomatis beralih ke mesin Lokal.`;
+        res.type('application/json').json({
+          active: false,
+          fallbackEngine: 'local_clarity',
+          reason: friendlyReason,
+        });
+        return;
+      }
+
+      const outB64 = typeof payload.image_base64 === 'string' ? payload.image_base64 : '';
+      const outW = Number(payload.width);
+      const outH = Number(payload.height);
+      if (
+        outB64.length < 16 ||
+        !Number.isFinite(outW) ||
+        outW <= 0 ||
+        !Number.isFinite(outH) ||
+        outH <= 0
+      ) {
+        res.type('application/json').json({
+          active: false,
+          fallbackEngine: 'local_clarity',
+          reason: 'Respons restorasi wajah dari Hugging Face tidak lengkap; beralih ke mesin Lokal.',
+        });
+        return;
+      }
+
+      res.type('application/json').json({
+        active: true,
+        fallbackEngine: 'local_clarity',
+        imageBase64: outB64,
+        width: Math.round(outW),
+        height: Math.round(outH),
+        fidelity: safeFidelity,
+        upscale: safeUpscale,
+        engine: typeof payload.engine === 'string' ? payload.engine : 'gfpgan',
+        modelVersion:
+          typeof payload.model_version === 'string' ? payload.model_version : undefined,
+      });
+    } catch {
+      res.type('application/json').json({
+        active: false,
+        fallbackEngine: 'local_clarity',
+        reason: 'Timeout atau gagal terhubung ke layanan Restorasi Wajah Hugging Face.',
+      });
+    }
+  });
+
+  const ALLOWED_SCRIBBLE_STYLES = new Set(['product', 'render3d', 'flat', 'interior']);
+
+  app.post('/api/ml/scribble', requireFirebaseAuth, heavyApiRateLimiter, async (req, res) => {
+    const { imageBase64, prompt, style } = req.body as {
+      imageBase64?: unknown;
+      prompt?: unknown;
+      style?: unknown;
+    };
+    if (
+      typeof imageBase64 !== 'string' ||
+      imageBase64.length < 16 ||
+      imageBase64.length > 10_000_000
+    ) {
+      res.status(400).type('application/json').json({
+        error: 'Data sketsa imageBase64 tidak valid atau melebihi batas ukuran (10 MB).',
+      });
+      return;
+    }
+
+    const safePrompt =
+      typeof prompt === 'string' ? prompt.trim().slice(0, 240) : '';
+    const rawStyle = typeof style === 'string' ? style.trim() : 'product';
+    const safeStyle = ALLOWED_SCRIBBLE_STYLES.has(rawStyle) ? rawStyle : 'product';
+
+    const baseUrl = validateMlInferenceBaseUrl(
+      process.env.ML_3D_URL || process.env.ML_INFERENCE_URL
+    );
+    if (!baseUrl) {
+      res.type('application/json').json({
+        active: false,
+        fallbackEngine: 'local_sketch_stylizer',
+        reason:
+          'Server Space AI Sketsa (ControlNet Scribble) belum dikonfigurasi; otomatis memakai Blueprint Konsep Lokal.',
+      });
+      return;
+    }
+
+    try {
+      const target = new URL('/v1/infer/scribble', baseUrl);
+      const upstream = await fetch(target.toString(), {
+        method: 'POST',
+        signal: AbortSignal.timeout(60000),
+        headers: buildMlUpstreamHeaders({
+          'Content-Type': 'application/json',
+        }),
+        body: JSON.stringify({
+          image_base64: imageBase64,
+          prompt: safePrompt,
+          style: safeStyle,
+        }),
+      });
+      const payload = (await upstream.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!upstream.ok) {
+        const rawDetail = typeof payload.detail === 'string' ? payload.detail.trim() : '';
+        const friendlyReason =
+          upstream.status === 404
+            ? 'Endpoint Sketsa AI (ControlNet Scribble) belum dipasang di Space Hugging Face; otomatis beralih ke Blueprint Lokal.'
+            : rawDetail && rawDetail.toLowerCase() !== 'not found'
+              ? rawDetail
+              : `Model Sketsa AI belum tersedia (HTTP ${upstream.status}); otomatis beralih ke Blueprint Lokal.`;
+        res.type('application/json').json({
+          active: false,
+          fallbackEngine: 'local_sketch_stylizer',
+          reason: friendlyReason,
+        });
+        return;
+      }
+
+      const outB64 = typeof payload.image_base64 === 'string' ? payload.image_base64 : '';
+      const outW = Number(payload.width);
+      const outH = Number(payload.height);
+      if (
+        outB64.length < 16 ||
+        !Number.isFinite(outW) ||
+        outW <= 0 ||
+        !Number.isFinite(outH) ||
+        outH <= 0
+      ) {
+        res.type('application/json').json({
+          active: false,
+          fallbackEngine: 'local_sketch_stylizer',
+          reason: 'Respons Sketsa AI dari Hugging Face tidak lengkap; beralih ke Blueprint Lokal.',
+        });
+        return;
+      }
+
+      res.type('application/json').json({
+        active: true,
+        fallbackEngine: 'local_sketch_stylizer',
+        imageBase64: outB64,
+        width: Math.round(outW),
+        height: Math.round(outH),
+        engine: typeof payload.engine === 'string' ? payload.engine : 'controlnet-scribble',
+      });
+    } catch {
+      res.type('application/json').json({
+        active: false,
+        fallbackEngine: 'local_sketch_stylizer',
+        reason: 'Timeout atau gagal terhubung ke layanan Sketsa AI Hugging Face.',
+      });
+    }
+  });
+
+  app.post('/api/ml/image-to-3d', requireFirebaseAuth, heavyApiRateLimiter, async (req, res) => {
+    const { imageBase64 } = req.body as { imageBase64?: unknown };
+    if (
+      typeof imageBase64 !== 'string' ||
+      imageBase64.length < 16 ||
+      imageBase64.length > 10_000_000
+    ) {
+      res.status(400).type('application/json').json({
+        error: 'Data imageBase64 tidak valid atau melebihi batas ukuran (10 MB).',
+      });
+      return;
+    }
+
+    const baseUrl = validateMlInferenceBaseUrl(
+      process.env.ML_3D_URL || process.env.ML_INFERENCE_URL
+    );
+    if (!baseUrl) {
+      res.type('application/json').json({
+        active: false,
+        fallbackEngine: 'local_relief_3d',
+        reason:
+          'Server Space AI 3D (TripoSR) belum dikonfigurasi; gunakan Mode Relief 3D Lokal (Gratis & Instan).',
+      });
+      return;
+    }
+
+    try {
+      const target = new URL('/v1/infer/image-to-3d', baseUrl);
+      const upstream = await fetch(target.toString(), {
+        method: 'POST',
+        signal: AbortSignal.timeout(60000),
+        headers: buildMlUpstreamHeaders({
+          'Content-Type': 'application/json',
+        }),
+        body: JSON.stringify({
+          image_base64: imageBase64,
+        }),
+      });
+      const payload = (await upstream.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!upstream.ok) {
+        const rawDetail = typeof payload.detail === 'string' ? payload.detail.trim() : '';
+        const friendlyReason =
+          upstream.status === 404
+            ? 'Endpoint AI Foto → 3D (TripoSR) belum dipasang di Space Hugging Face; gunakan Relief 3D Lokal.'
+            : rawDetail && rawDetail.toLowerCase() !== 'not found'
+              ? rawDetail
+              : `Model TripoSR belum tersedia (HTTP ${upstream.status}); gunakan Relief 3D Lokal.`;
+        res.type('application/json').json({
+          active: false,
+          fallbackEngine: 'local_relief_3d',
+          reason: friendlyReason,
+        });
+        return;
+      }
+
+      const glbB64 = typeof payload.glb_base64 === 'string' ? payload.glb_base64 : '';
+      if (glbB64.length < 32) {
+        res.type('application/json').json({
+          active: false,
+          fallbackEngine: 'local_relief_3d',
+          reason: 'File GLB 3D dari Hugging Face kosong atau tidak lengkap; gunakan Relief 3D Lokal.',
+        });
+        return;
+      }
+
+      res.type('application/json').json({
+        active: true,
+        fallbackEngine: 'local_relief_3d',
+        glbBase64: glbB64,
+        engine: typeof payload.engine === 'string' ? payload.engine : 'triposr',
+      });
+    } catch {
+      res.type('application/json').json({
+        active: false,
+        fallbackEngine: 'local_relief_3d',
+        reason: 'Timeout atau gagal terhubung ke layanan AI 3D Hugging Face.',
+      });
+    }
+  });
+
+  app.post('/api/ai/analyze', requireFirebaseAuth, heavyApiRateLimiter, async (req, res) => {
     const ai = getGeminiClient();
     if (!ai) {
       res.status(503).type('application/json').json({
         errorCode: 'MISSING_API_KEY',
         error:
-          'GEMINI_API_KEY belum dikonfigurasi pada panel Settings > Secrets. Silakan atur kunci API di Settings > Secrets untuk mengaktifkan AI Vision.',
+          'Layanan analisis AI belum tersedia saat ini. Silakan coba lagi nanti.',
       });
       return;
     }
@@ -246,11 +896,15 @@ async function startServer() {
         };
       };
 
-      if (!imageBase64 || typeof imageBase64 !== 'string') {
+      if (
+        !imageBase64 ||
+        typeof imageBase64 !== 'string' ||
+        imageBase64.length > 10_000_000
+      ) {
         res
           .status(400)
           .type('application/json')
-          .json({ error: 'Data gambar base64 wajib disertakan.' });
+          .json({ error: 'Data gambar base64 wajib disertakan dan maksimal 10 MB.' });
         return;
       }
 
@@ -478,31 +1132,194 @@ Tugas Anda:
       // Use HTTP 502/400/429 (never raw HTTP 403) so reverse proxies do not replace JSON errors with an HTML 403 page.
       let httpStatus = 502;
       let errorCode = 'UPSTREAM_ERROR';
-      let userMessage = rawMessage;
+      let userMessage =
+        'Layanan analisis AI sedang mengalami gangguan. Silakan coba lagi beberapa saat.';
 
       if (isPermissionDenied) {
         httpStatus = 502;
         errorCode = 'GEMINI_PERMISSION_DENIED';
         userMessage =
-          'Akses Gemini API ditolak (403 PERMISSION_DENIED). Periksa atau pilih kunci GEMINI_API_KEY yang valid pada panel Settings > Secrets AI Studio.';
+          'Akses layanan analisis AI sedang ditolak oleh penyedia. Silakan coba lagi nanti.';
       } else if (isInvalidKey) {
         httpStatus = 400;
         errorCode = 'GEMINI_INVALID_KEY';
         userMessage =
-          'Permintaan atau kunci GEMINI_API_KEY tidak valid (400). Periksa kembali kunci API di panel Settings > Secrets.';
+          'Permintaan analisis AI tidak dapat diproses saat ini. Silakan coba lagi nanti.';
       } else if (isQuotaExceeded) {
         httpStatus = 429;
         errorCode = 'GEMINI_QUOTA_EXCEEDED';
         userMessage =
-          'Batas kuota permintaan Gemini API tercapai (429). Coba lagi beberapa saat atau gunakan kunci API dengan paket berbayar di Settings > Secrets.';
+          'Batas kuota layanan analisis AI sedang penuh. Silakan coba lagi beberapa saat.';
       }
 
       res.status(httpStatus).type('application/json').json({
         errorCode,
-        upstreamStatus: upstreamCode || httpStatus,
         error: userMessage,
       });
     }
+  });
+
+  app.get('/api/billing/status', (_req, res) => {
+    const serverKey = process.env.MIDTRANS_SERVER_KEY?.trim();
+    const configured = Boolean(serverKey);
+    const isProduction = process.env.MIDTRANS_IS_PRODUCTION === 'true';
+    res.type('application/json').json({
+      configured,
+      provider: 'midtrans',
+      mode: configured ? (isProduction ? 'production' : 'sandbox') : null,
+    });
+  });
+
+  app.post(
+    '/api/billing/checkout',
+    requireFirebaseAuth,
+    heavyApiRateLimiter,
+    async (req, res) => {
+      const serverKey = process.env.MIDTRANS_SERVER_KEY?.trim();
+      if (!serverKey) {
+        res.status(503).type('application/json').json({
+          errorCode: 'PAYMENT_NOT_CONFIGURED',
+          error:
+            'Pembayaran otomatis belum diaktifkan pada server saat ini. Silakan simpan permintaan upgrade Anda terlebih dahulu.',
+        });
+        return;
+      }
+
+      const { requestedPlan, billingCycle } = req.body as {
+        requestedPlan?: unknown;
+        billingCycle?: unknown;
+      };
+      const resolved = resolveCheckoutAmountIdr(requestedPlan, billingCycle);
+      if (!resolved) {
+        res.status(400).type('application/json').json({
+          errorCode: 'INVALID_PLAN',
+          error: 'Pilihan paket atau siklus tagihan tidak valid.',
+        });
+        return;
+      }
+
+      const uid = String(res.locals.uid ?? '');
+      const orderId = createMidtransOrderId(resolved.planId, uid);
+      const isProduction = process.env.MIDTRANS_IS_PRODUCTION === 'true';
+      const snapUrl = getMidtransSnapEndpoint(isProduction);
+      const basicAuth = Buffer.from(`${serverKey}:`).toString('base64');
+
+      try {
+        const upstream = await fetch(snapUrl, {
+          method: 'POST',
+          signal: AbortSignal.timeout(15000),
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Authorization: `Basic ${basicAuth}`,
+          },
+          body: JSON.stringify({
+            transaction_details: {
+              order_id: orderId,
+              gross_amount: resolved.amountIdr,
+            },
+            item_details: [
+              {
+                id: `${resolved.planId}-${resolved.billingCycle}`,
+                price: resolved.amountIdr,
+                quantity: 1,
+                name: resolved.itemName.slice(0, 50),
+              },
+            ],
+            custom_field1: uid,
+            custom_field2: resolved.planId,
+            custom_field3: resolved.billingCycle,
+          }),
+        });
+
+        const payload = (await upstream.json().catch(() => ({}))) as {
+          token?: unknown;
+          redirect_url?: unknown;
+        };
+
+        if (!upstream.ok || !isSafeMidtransRedirectUrl(payload.redirect_url)) {
+          res.status(502).type('application/json').json({
+            errorCode: 'PAYMENT_UPSTREAM_ERROR',
+            error:
+              'Gagal membuat sesi pembayaran pada penyedia. Silakan coba lagi beberapa saat.',
+          });
+          return;
+        }
+
+        res.type('application/json').json({
+          orderId,
+          redirectUrl: payload.redirect_url,
+          token: typeof payload.token === 'string' ? payload.token : null,
+          grossAmount: resolved.amountIdr,
+          currency: 'IDR',
+        });
+      } catch {
+        res.status(502).type('application/json').json({
+          errorCode: 'PAYMENT_UPSTREAM_ERROR',
+          error:
+            'Koneksi ke layanan pembayaran sedang terganggu. Silakan coba lagi beberapa saat.',
+        });
+      }
+    }
+  );
+
+  app.post('/api/billing/webhook/midtrans', (req, res) => {
+    const serverKey = process.env.MIDTRANS_SERVER_KEY?.trim();
+    if (!serverKey) {
+      res.status(503).type('application/json').json({
+        errorCode: 'PAYMENT_NOT_CONFIGURED',
+        error: 'Webhook pembayaran belum diaktifkan.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      order_id?: unknown;
+      status_code?: unknown;
+      gross_amount?: unknown;
+      signature_key?: unknown;
+      transaction_status?: unknown;
+      fraud_status?: unknown;
+    };
+
+    const orderId = typeof body?.order_id === 'string' ? body.order_id.trim() : '';
+    const statusCode =
+      typeof body?.status_code === 'string' ? body.status_code.trim() : '';
+    const grossAmount =
+      typeof body?.gross_amount === 'string' ? body.gross_amount.trim() : '';
+    const signatureKey =
+      typeof body?.signature_key === 'string' ? body.signature_key.trim() : '';
+
+    const valid = verifyMidtransSignature({
+      orderId,
+      statusCode,
+      grossAmount,
+      signatureKey,
+      serverKey,
+    });
+
+    if (!valid) {
+      res.status(401).type('application/json').json({
+        errorCode: 'INVALID_SIGNATURE',
+        error: 'Tanda tangan webhook tidak valid.',
+      });
+      return;
+    }
+
+    const paymentState = mapMidtransTransactionStatus(
+      body?.transaction_status,
+      body?.fraud_status
+    );
+
+    console.info(
+      `[billing:webhook] order=${orderId} state=${paymentState} amount=${grossAmount}`
+    );
+
+    res.status(200).type('application/json').json({
+      received: true,
+      orderId,
+      paymentState,
+    });
   });
 
   // Ensure unmatched /api/* endpoints return JSON rather than SPA HTML
@@ -527,15 +1344,35 @@ Tugas Anda:
               ? statusErr.statusCode
               : 500;
         const msg =
-          err instanceof Error
-            ? err.message
-            : 'Terjadi kesalahan internal pada server API.';
+          status === 413
+            ? 'Ukuran permintaan terlalu besar. Gunakan gambar dengan ukuran lebih kecil.'
+            : status >= 400 && status < 500
+              ? 'Format permintaan tidak valid.'
+              : 'Terjadi kesalahan internal pada server API.';
         res.status(status).json({ error: msg });
         return;
       }
       next(err);
     }
   );
+
+  app.get('/robots.txt', (req, res) => {
+    const baseUrl = resolvePublicBaseUrl({
+      envAppUrl: process.env.APP_URL,
+      protocol: req.protocol,
+      host: req.get('host'),
+    });
+    res.type('text/plain; charset=utf-8').send(buildRobotsTxt(baseUrl));
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const baseUrl = resolvePublicBaseUrl({
+      envAppUrl: process.env.APP_URL,
+      protocol: req.protocol,
+      host: req.get('host'),
+    });
+    res.type('application/xml; charset=utf-8').send(buildSitemapXml(baseUrl));
+  });
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -545,9 +1382,23 @@ Tugas Anda:
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    const distDir = fs.existsSync(path.resolve(__dirname, 'dist'))
+      ? path.resolve(__dirname, 'dist')
+      : path.resolve(__dirname, '../dist');
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+      })
+    );
+    app.use(
+      express.static(distDir, {
+        index: false,
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
