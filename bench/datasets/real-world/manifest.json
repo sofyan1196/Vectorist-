@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.1.0",
+  "dataset_name": "naysoft-vectorist-real-world",
+  "description": "Manifest dataset validasi dunia nyata Naysoft Tracing Vectori. Saat ini kosong karena belum tersedia pasangan raster dan ground-truth SVG independen yang telah diverifikasi. Jangan menambahkan data sintetis/palsu ke manifest ini.",
+  "target_valid_pairs": 20,
+  "recommended_valid_pairs": 30,
+  "privacy_policy": "Gunakan sample_id anonim (mis. rw_logo_001). Jangan menyimpan nama pelanggan, nomor telepon, email, alamat, atau identitas pemilik artwork tanpa izin tertulis.",
+  "categories": [
+    "logos",
+    "typography",
+    "dtf",
+    "illustrations",
+    "difficult-inputs"
+  ],
+  "samples": [],
+  "example_sample_template": {
+    "_note": "Salin struktur objek ini ke dalam array 'samples' hanya ketika pasangan raster nyata dan ground-truth SVG independen telah tersedia.",
+    "sample_id": "rw_logo_001",
+    "category": "logos",
+    "raster_file": "logos/rw_logo_001.png",
+    "ground_truth_svg": "references/rw_logo_001.svg",
+    "original_width": 800,
+    "original_height": 600,
+    "raster_format": "png",
+    "source_type": "brand_export_rasterized",
+    "transparency": false,
+    "color_count_estimate": 4,
+    "complexity": "medium",
+    "notes": "Logo geometris datar dengan 2 counter tertutup; SVG berasal dari file master vektor independen.",
+    "validation_status": "NEEDS_REVIEW"
+  }
+}
