@@ -455,6 +455,9 @@ export interface AIAnalysisResult {
     min_area_px: number;
     palette_tolerance: number;
     restoration_mode: RasterRestorationMode;
+    color_mode?: ColorMode;
+    detail_level?: DetailLevel;
+    path_optimization?: PathOptimizationLevel;
     curve_error_tolerance: number;
     shape_stacking: ShapeStacking;
     flatten_parameterized: boolean;

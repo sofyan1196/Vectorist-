@@ -91,6 +91,7 @@ interface InspectorPanelProps {
   aiLoading: boolean;
   aiError: string | null;
   onRunAIAnalysis: () => void;
+  onRunLocalAutoAnalysis?: () => void;
   onApplyAIRecommendation: (rec: AIAnalysisResult, alsoRemoveBg?: boolean) => void;
   onRemoveRecommendedBg: (hex: string) => void;
   mlStatus: MlServiceStatus | null;
@@ -143,6 +144,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   aiLoading,
   aiError,
   onRunAIAnalysis,
+  onRunLocalAutoAnalysis,
   onApplyAIRecommendation,
   onRemoveRecommendedBg,
   mlStatus,
@@ -1444,16 +1446,28 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </p>
             </div>
 
-            <button
-              type="button"
-              disabled={aiLoading || !result}
-              onClick={onRunAIAnalysis}
-              className="w-full py-2.5 px-4 bg-primary hover:bg-primary-hover disabled:bg-surface-3 disabled:text-ink-subtle disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
-            >
-              {aiLoading
-                ? 'Menganalisis Struktur Gambar...'
-                : 'Analisis Struktur dengan AI'}
-            </button>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={aiLoading || !result}
+                onClick={onRunAIAnalysis}
+                className="w-full py-2.5 px-4 bg-primary hover:bg-primary-hover disabled:bg-surface-3 disabled:text-ink-subtle disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
+              >
+                {aiLoading
+                  ? 'Menganalisis Struktur Gambar...'
+                  : 'Analisis Struktur dengan AI'}
+              </button>
+              {onRunLocalAutoAnalysis && (
+                <button
+                  type="button"
+                  disabled={aiLoading || !result}
+                  onClick={onRunLocalAutoAnalysis}
+                  className="w-full py-2 px-4 bg-surface-1 hover:bg-surface-3 disabled:opacity-50 disabled:cursor-not-allowed text-ink border border-hairline-strong text-xs font-semibold rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2"
+                >
+                  Analisa Otomatis Lokal (0 kredit)
+                </button>
+              )}
+            </div>
 
             <div className="p-3 rounded-lg bg-surface-2 border border-hairline space-y-2.5 text-xs">
               <div className="flex items-center justify-between gap-2">
@@ -1635,15 +1649,20 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </div>
                   <div className="font-mono text-xs text-ink-muted space-y-0.5">
                     <div>
+                      mode_warna: {aiAnalysis.recommendedConfig.color_mode ?? 'full_color'} ·
+                      detail: {aiAnalysis.recommendedConfig.detail_level ?? 'custom'}
+                    </div>
+                    <div>
+                      optimasi_path: {aiAnalysis.recommendedConfig.path_optimization ?? 'balanced'} ·
+                      pemulihan: {aiAnalysis.recommendedConfig.restoration_mode}
+                    </div>
+                    <div>
                       max_colors: {aiAnalysis.recommendedConfig.max_colors} ·
-                      min_area_px: {aiAnalysis.recommendedConfig.min_area_px}
+                      min_area_px: {aiAnalysis.recommendedConfig.min_area_px} ·
+                      toleransi: {aiAnalysis.recommendedConfig.palette_tolerance}
                     </div>
                     <div>
-                      pemulihan: {aiAnalysis.recommendedConfig.restoration_mode} ·
-                      toleransi: {aiAnalysis.recommendedConfig.palette_tolerance} ·
-                      kurva_tol: {aiAnalysis.recommendedConfig.curve_error_tolerance.toFixed(2)}
-                    </div>
-                    <div>
+                      kurva_tol: {aiAnalysis.recommendedConfig.curve_error_tolerance.toFixed(2)} ·
                       stacking: {aiAnalysis.recommendedConfig.shape_stacking} ·
                       kurva: {aiAnalysis.recommendedConfig.curve_preset}
                     </div>

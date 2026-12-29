@@ -7,6 +7,7 @@ import {
 import { AlertTriangle, Check, Copy, Download, ExternalLink, Layers, Palette, Sliders, Upload, X } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutModal } from './components/AboutModal';
+import { AccountWorkspace } from './components/AccountWorkspace';
 import { AiPhotoWorkspace } from './components/AiPhotoWorkspace';
 import { ArchitectureDocs } from './components/ArchitectureDocs';
 import { BatchWorkspace } from './components/BatchWorkspace';
@@ -19,12 +20,17 @@ import { LegalModal, LegalTab } from './components/LegalWorkspace';
 import { OwnerWorkspace } from './components/OwnerWorkspace';
 import { PalettePanel } from './components/PalettePanel';
 import { PricingWorkspace } from './components/PricingWorkspace';
+import {
+  getSampleDisplayMeta,
+  loadSampleAssetAsImageData,
+} from './components/samplePresets';
 import { Studio3DWorkspace } from './components/Studio3DWorkspace';
 import { SubscriptionGate } from './components/SubscriptionGate';
 import { UpscaleWorkspace } from './components/UpscaleWorkspace';
 import { TopBar, WorkspaceId } from './components/TopBar';
 import { VectorViewport, ViewportMode } from './components/VectorViewport';
 import { buildWhatsAppUrl, SUPPORT_WHATSAPP_DISPLAY } from './utils/contact';
+import { recommendLocalTracingConfig } from './utils/autoAnalyze';
 import { hydrateVectorDocumentFromSvg } from './editor/svgHydrator';
 import { useEditorHistory } from './editor/useEditorHistory';
 import {
@@ -384,6 +390,7 @@ export default function App() {
   const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
   const [domainCopied, setDomainCopied] = useState(false);
   const signInInFlightRef = useRef(false);
+  const sampleLoadTokenRef = useRef(0);
   const [historySavedFeedback, setHistorySavedFeedback] = useState<string | null>(
     null
   );
@@ -710,26 +717,27 @@ export default function App() {
     [user?.uid]
   );
 
-  const loadSample = useCallback(
-    (sample: SampleRasterItem, overrideConfig?: VectorizerConfig) => {
-      const rendered = renderSampleToImageData(sample);
-      const assessment = assessInputResolution(
-        rendered.imageData.width,
-        rendered.imageData.height
-      );
+  const applySamplePayload = useCallback(
+    (
+      sample: SampleRasterItem,
+      imageData: ImageData,
+      dataUrl: string,
+      overrideConfig?: VectorizerConfig
+    ) => {
+      const assessment = assessInputResolution(imageData.width, imageData.height);
       const key = computeRasterSignature(
-        rendered.imageData.data,
-        rendered.imageData.width,
-        rendered.imageData.height
+        imageData.data,
+        imageData.width,
+        imageData.height
       );
       setSource({
         highQuality: {
-          imageData: rendered.imageData,
-          dataUrl: rendered.dataUrl,
+          imageData,
+          dataUrl,
           sourceKey: key,
         },
         fastPreview: null,
-        aiThumbnailDataUrl: rendered.dataUrl,
+        aiThumbnailDataUrl: dataUrl,
         assessment,
         sampleId: sample.id,
         fileName: null,
@@ -759,6 +767,39 @@ export default function App() {
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [reset]
+  );
+
+  const loadSample = useCallback(
+    (sample: SampleRasterItem, overrideConfig?: VectorizerConfig) => {
+      const token = ++sampleLoadTokenRef.current;
+      const meta = getSampleDisplayMeta(sample);
+      if (meta.imageUrl) {
+        void loadSampleAssetAsImageData(meta.imageUrl, 768)
+          .then(({ imageData, dataUrl }) => {
+            if (sampleLoadTokenRef.current !== token) return;
+            applySamplePayload(sample, imageData, dataUrl, overrideConfig);
+          })
+          .catch(() => {
+            if (sampleLoadTokenRef.current !== token) return;
+            const rendered = renderSampleToImageData(sample);
+            applySamplePayload(
+              sample,
+              rendered.imageData,
+              rendered.dataUrl,
+              overrideConfig
+            );
+          });
+        return;
+      }
+      const rendered = renderSampleToImageData(sample);
+      applySamplePayload(
+        sample,
+        rendered.imageData,
+        rendered.dataUrl,
+        overrideConfig
+      );
+    },
+    [applySamplePayload]
   );
 
   // Load initial deterministic sample on first mount
@@ -1239,6 +1280,7 @@ export default function App() {
         ),
         processing: {
           ...prev.processing,
+          color_mode: r.color_mode ?? prev.processing.color_mode,
           max_colors: Math.max(0, Math.min(256, r.max_colors)),
           palette_tolerance: Math.max(
             2,
@@ -1246,7 +1288,7 @@ export default function App() {
           ),
           restoration_mode: r.restoration_mode ?? prev.processing.restoration_mode,
           restoration_backup: undefined,
-          detail_level: 'custom',
+          detail_level: r.detail_level ?? 'custom',
           palette: nextPalette,
           shapes: {
             min_area_px: Math.max(0, r.min_area_px),
@@ -1254,6 +1296,7 @@ export default function App() {
         },
         output: {
           ...prev.output,
+          path_optimization: r.path_optimization ?? prev.output.path_optimization,
           parameterized_shapes: {
             flatten: r.flatten_parameterized,
           },
@@ -1266,6 +1309,22 @@ export default function App() {
         },
       };
     });
+  };
+
+  const handleRunLocalAutoAnalysis = () => {
+    if (!result) return;
+    setAiError(null);
+    const paletteHexes = result.palette
+      .filter((p) => !p.isTransparent && !p.isGapFillerColor)
+      .map((p) => p.hex);
+    const localRec = recommendLocalTracingConfig({
+      classification: result.imageClassification ?? null,
+      degradation: degradedReport,
+      paletteHexes,
+      width: activeVariant?.imageData.width ?? 0,
+      height: activeVariant?.imageData.height ?? 0,
+    });
+    setAiAnalysis(localRec);
   };
 
   const handleRemoveRecommendedBg = (hex: string) => {
@@ -2180,6 +2239,31 @@ export default function App() {
           </div>
         )}
 
+        {/* Compact Account & Billing Workspace */}
+        {activeWorkspace === 'account' && (
+          <AccountWorkspace
+            isSignedIn={Boolean(user)}
+            isOwner={isOwner}
+            userDisplayName={user?.displayName ?? null}
+            userEmail={user?.email ?? null}
+            emailVerified={Boolean(user?.emailVerified)}
+            loadingBilling={billingLoading}
+            billingError={billingError}
+            subscription={subscription}
+            entitlement={entitlement}
+            usageEvents={usageEvents}
+            upgradeRequests={upgradeRequests}
+            onSignIn={() => void handleSignIn()}
+            onSignOut={() => void handleSignOut()}
+            onNavigateWorkspace={(ws) => {
+              setActiveWorkspace(ws);
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+          />
+        )}
+
         {/* Dedicated Pricing & Credits Workspace */}
         <div className={activeWorkspace === 'pricing' ? 'block' : 'hidden'}>
           <PricingWorkspace
@@ -2532,6 +2616,7 @@ export default function App() {
               aiLoading={aiLoading}
               aiError={aiError}
               onRunAIAnalysis={handleRunAIAnalysis}
+              onRunLocalAutoAnalysis={handleRunLocalAutoAnalysis}
               onApplyAIRecommendation={handleApplyAIRecommendation}
               onRemoveRecommendedBg={handleRemoveRecommendedBg}
               mlStatus={mlStatus}

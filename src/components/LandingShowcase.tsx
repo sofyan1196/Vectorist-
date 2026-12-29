@@ -29,6 +29,7 @@ import featureTypeImg from '../assets/images/feature_typography_trace_1798544529
 import featureMascotImg from '../assets/images/feature_mascot_art_1798544528569.jpg';
 import { SAMPLE_IMAGES } from '../engine/sampleImages';
 import { getSampleDisplayMeta } from './samplePresets';
+import { PortfolioShowcaseSection } from './PortfolioShowcaseSection';
 import {
   BillingCycle,
   CREDIT_COSTS,
@@ -669,9 +670,17 @@ export const LandingShowcase: React.FC<LandingShowcaseProps> = ({
                   data-hero="sample"
                   type="button"
                   onClick={() => onLoadSample(sample.id)}
-                  className="group inline-flex items-center gap-2 px-4 py-2 rounded-full bg-surface-1 hover:bg-ink hover:text-white border border-hairline hover:border-ink text-xs font-bold text-ink transition-colors cursor-pointer active:scale-[0.97]"
+                  className="group inline-flex items-center gap-2 pl-1.5 pr-4 py-1.5 rounded-full bg-surface-1 hover:bg-ink hover:text-white border border-hairline hover:border-ink text-xs font-bold text-ink transition-colors cursor-pointer active:scale-[0.97]"
                 >
-                  <Play className="w-3 h-3 text-brand-orange group-hover:text-sunbeam-yellow fill-current transition-colors" aria-hidden="true" />
+                  {meta.imageUrl ? (
+                    <img
+                      src={meta.imageUrl}
+                      alt={meta.name}
+                      className="w-6 h-6 rounded-full object-contain bg-white border border-hairline shrink-0"
+                    />
+                  ) : (
+                    <Play className="w-3 h-3 text-brand-orange group-hover:text-sunbeam-yellow fill-current transition-colors" aria-hidden="true" />
+                  )}
                   <span>{meta.name}</span>
                 </button>
               );
@@ -1345,6 +1354,11 @@ export const LandingShowcase: React.FC<LandingShowcaseProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Interactive Before/After Portfolio & Honest Proof Section */}
+      <PortfolioShowcaseSection
+        onOpenPricing={() => onNavigateWorkspace('pricing')}
+      />
 
       {/* Transparent Pricing Preview with Animated Price Counters */}
       <section className="max-w-[1200px] mx-auto px-4 sm:px-6 pb-16 sm:pb-20">

@@ -109,7 +109,15 @@ async function requireFirebaseAuth(
 
   try {
     const decoded = await adminAuth.verifyIdToken(idToken);
+    if (decoded.email_verified !== true) {
+      res.status(403).type('application/json').json({
+        errorCode: 'EMAIL_NOT_VERIFIED',
+        error: 'Email akun Google Anda belum terverifikasi. Silakan verifikasi email terlebih dahulu.',
+      });
+      return;
+    }
     res.locals.uid = decoded.uid;
+    res.locals.email = typeof decoded.email === 'string' ? decoded.email.toLowerCase() : '';
     next();
   } catch {
     res.status(401).type('application/json').json({
@@ -933,7 +941,10 @@ Tugas Anda:
    - max_colors: gunakan 0 (otomatis) untuk menjaga seluruh warna asli pada ilustrasi/stiker multi-warna, atau tentukan angka tepat (misal 2 atau 3) untuk logo/tipografi dua-warna yang mengalami halo warna campuran JPEG agar tepi teks bersih
    - min_area_px: 0.125 untuk gambar bersih, atau 1.5-3.0 untuk gambar bergerigi/pecah/artefak JPEG
    - palette_tolerance: 12-22 untuk gambar bersih/ilustrasi (agar warna mirip seperti putih vs krem tidak tergabung), 28-40 untuk gambar kompresi/JPEG dengan halo tepi
-   - restoration_mode: 'off' (gambar vektor/bersih sangat tajam), 'light' (anti-aliasing kasar/tepi bergerigi ringan), atau 'strong' (gambar pecah/resolusi rendah/artefak JPEG/tepi bergerigi parah)
+   - restoration_mode: 'off' (gambar vektor/bersih sangat tajam), 'light' (anti-aliasing kasar/tepi bergerigi ringan), 'strong' (gambar pecah/resolusi rendah/artefak JPEG/tepi bergerigi parah), atau 'flat' (ilustrasi datar dengan transisi warna halus)
+   - color_mode: 'full_color' (ilustrasi kaya warna), 'limited_color' (logo/DTF/sablon warna terbatas 2-16), 'grayscale' (abu-abu), 'monochrome' (hitam-putih stiker/cutting/CNC), atau 'pure_outline' (garis sketsa/outline saja)
+   - detail_level: 'low' (sederhana/logo tegas/stiker besar), 'medium' (seimbang untuk kebanyakan logo & sablon), atau 'high' (ilustrasi detail/maskot/tipografi halus)
+   - path_optimization: 'minimal' (presisi tinggi, pertahankan detail mikro), 'balanced' (seimbang ukuran file & bentuk), atau 'aggressive' (ringkas node maksimum untuk plotter cutting/stiker/logo bersih)
    - curve_error_tolerance: 0.35-0.48 untuk presisi tajam, 0.55-0.85 untuk meratakan kurva huruf/tepi yang bergerigi
    - shape_stacking: 'cutouts' atau 'stacked'
    - flatten_parameterized: boolean
@@ -994,6 +1005,9 @@ Tugas Anda:
                       min_area_px: { type: Type.NUMBER },
                       palette_tolerance: { type: Type.INTEGER },
                       restoration_mode: { type: Type.STRING },
+                      color_mode: { type: Type.STRING },
+                      detail_level: { type: Type.STRING },
+                      path_optimization: { type: Type.STRING },
                       curve_error_tolerance: { type: Type.NUMBER },
                       shape_stacking: { type: Type.STRING },
                       flatten_parameterized: { type: Type.BOOLEAN },
@@ -1005,6 +1019,9 @@ Tugas Anda:
                       'min_area_px',
                       'palette_tolerance',
                       'restoration_mode',
+                      'color_mode',
+                      'detail_level',
+                      'path_optimization',
                       'curve_error_tolerance',
                       'shape_stacking',
                       'flatten_parameterized',
@@ -1050,9 +1067,27 @@ Tugas Anda:
       const rawParsed = JSON.parse(responseText) as Record<string, unknown>;
       const rawRec = (rawParsed.recommendedConfig ?? {}) as Record<string, unknown>;
       const restMode =
-        rawRec.restoration_mode === 'light' || rawRec.restoration_mode === 'strong'
+        rawRec.restoration_mode === 'light' ||
+        rawRec.restoration_mode === 'strong' ||
+        rawRec.restoration_mode === 'flat'
           ? rawRec.restoration_mode
           : 'off';
+      const colorMode =
+        rawRec.color_mode === 'limited_color' ||
+        rawRec.color_mode === 'grayscale' ||
+        rawRec.color_mode === 'monochrome' ||
+        rawRec.color_mode === 'pure_outline'
+          ? rawRec.color_mode
+          : 'full_color';
+      const detailLevel =
+        rawRec.detail_level === 'low' || rawRec.detail_level === 'high'
+          ? rawRec.detail_level
+          : 'medium';
+      const pathOptimization =
+        rawRec.path_optimization === 'minimal' ||
+        rawRec.path_optimization === 'aggressive'
+          ? rawRec.path_optimization
+          : 'balanced';
       const stacking = rawRec.shape_stacking === 'stacked' ? 'stacked' : 'cutouts';
       const preset =
         rawRec.curve_preset === 'illustrator' || rawRec.curve_preset === 'cad'
@@ -1080,6 +1115,9 @@ Tugas Anda:
             Math.min(96, Math.round(Number(rawRec.palette_tolerance ?? 24) || 24))
           ),
           restoration_mode: restMode,
+          color_mode: colorMode,
+          detail_level: detailLevel,
+          path_optimization: pathOptimization,
           curve_error_tolerance: Math.max(
             0.2,
             Math.min(1.5, Number(rawRec.curve_error_tolerance ?? 0.45) || 0.45)

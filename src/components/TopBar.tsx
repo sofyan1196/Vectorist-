@@ -10,6 +10,7 @@ export type WorkspaceId =
   | 'aiphoto'
   | 'studio3d'
   | 'pricing'
+  | 'account'
   | 'owner';
 
 interface TopBarProps {
@@ -168,17 +169,32 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
 
           {isSignedIn ? (
-            <button
-              type="button"
-              title={`Masuk sebagai ${userDisplayName ?? 'Pengguna'} — Klik untuk keluar`}
-              onClick={onSignOut}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 h-10 text-[13px] font-semibold text-ink bg-surface-1 hover:bg-app border border-hairline rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span className="max-w-[104px] truncate">
-                {userDisplayName ?? 'Akun'}
-              </span>
-              <LogOut className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
-            </button>
+            <div className="hidden sm:inline-flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                aria-current={activeWorkspace === 'account' ? 'page' : undefined}
+                title="Buka Akun & Tagihan"
+                onClick={() => onChangeWorkspace('account')}
+                className={`inline-flex items-center gap-1.5 px-3.5 h-10 text-[13px] font-semibold rounded-full border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeWorkspace === 'account'
+                    ? 'bg-ink text-white border-ink'
+                    : 'text-ink bg-surface-1 hover:bg-app border-hairline'
+                }`}
+              >
+                <span className="max-w-[104px] truncate">
+                  {userDisplayName ?? 'Akun'}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label="Keluar dari akun"
+                title="Keluar dari akun"
+                onClick={onSignOut}
+                className="inline-flex items-center justify-center w-9 h-9 text-ink-muted hover:text-ink bg-surface-1 hover:bg-app border border-hairline rounded-full transition-colors shrink-0 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
           ) : (
             <button
               type="button"
@@ -235,6 +251,20 @@ export const TopBar: React.FC<TopBarProps> = ({
               </button>
             );
           })}
+          {isSignedIn && (
+            <button
+              type="button"
+              aria-current={activeWorkspace === 'account' ? 'page' : undefined}
+              onClick={() => onChangeWorkspace('account')}
+              className={`shrink-0 py-1.5 px-3 rounded-full text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                activeWorkspace === 'account'
+                  ? 'bg-ink text-white'
+                  : 'bg-app text-ink-muted hover:text-ink'
+              }`}
+            >
+              Akun
+            </button>
+          )}
           {isOwner && (
             <button
               type="button"

@@ -308,7 +308,15 @@ async function requireFirebaseAuth(req, res, next) {
   }
   try {
     const decoded = await adminAuth.verifyIdToken(idToken);
+    if (decoded.email_verified !== true) {
+      res.status(403).type("application/json").json({
+        errorCode: "EMAIL_NOT_VERIFIED",
+        error: "Email akun Google Anda belum terverifikasi. Silakan verifikasi email terlebih dahulu."
+      });
+      return;
+    }
     res.locals.uid = decoded.uid;
+    res.locals.email = typeof decoded.email === "string" ? decoded.email.toLowerCase() : "";
     next();
   } catch {
     res.status(401).type("application/json").json({
@@ -374,6 +382,8 @@ async function startServer() {
       contentSecurityPolicy: false,
       crossOriginEmbedderPolicy: false,
       crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
+      crossOriginResourcePolicy: { policy: "cross-origin" },
+      referrerPolicy: { policy: "strict-origin-when-cross-origin" },
       frameguard: false
     })
   );

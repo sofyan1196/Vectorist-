@@ -113,7 +113,7 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
                     : 'bg-app hover:bg-surface-2 text-ink border-hairline hover:border-hairline-strong'
                 }`}
               >
-                <div className="w-11 h-9 rounded-lg checkerboard-bg border border-hairline overflow-hidden shrink-0 flex items-center justify-center">
+                <div className="w-11 h-11 rounded-lg bg-white border border-hairline overflow-hidden shrink-0 flex items-center justify-center p-0.5">
                   {thumb ? (
                     <img
                       src={thumb}
