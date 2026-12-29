@@ -4,12 +4,13 @@ import {
   signOut,
   User,
 } from 'firebase/auth';
-import { Download, Layers, Palette, Sliders, Upload } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Download, ExternalLink, Layers, Palette, Sliders, Upload, X } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutModal } from './components/AboutModal';
 import { AiPhotoWorkspace } from './components/AiPhotoWorkspace';
 import { ArchitectureDocs } from './components/ArchitectureDocs';
 import { BatchWorkspace } from './components/BatchWorkspace';
+import { BrandLogo } from './components/BrandLogo';
 import { EditorToolMode } from './components/EditorCanvas';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { InspectorPanel, InspectorTab } from './components/InspectorPanel';
@@ -19,9 +20,11 @@ import { OwnerWorkspace } from './components/OwnerWorkspace';
 import { PalettePanel } from './components/PalettePanel';
 import { PricingWorkspace } from './components/PricingWorkspace';
 import { Studio3DWorkspace } from './components/Studio3DWorkspace';
+import { SubscriptionGate } from './components/SubscriptionGate';
 import { UpscaleWorkspace } from './components/UpscaleWorkspace';
 import { TopBar, WorkspaceId } from './components/TopBar';
 import { VectorViewport, ViewportMode } from './components/VectorViewport';
+import { buildWhatsAppUrl, SUPPORT_WHATSAPP_DISPLAY } from './utils/contact';
 import { hydrateVectorDocumentFromSvg } from './editor/svgHydrator';
 import { useEditorHistory } from './editor/useEditorHistory';
 import {
@@ -37,7 +40,7 @@ import {
   updateLayerColor,
   VectorDocument,
 } from './editor/VectorDocument';
-import { auth, googleProvider } from './firebase';
+import { auth, firebaseProjectId, googleProvider } from './firebase';
 import {
   CornerMarker,
   DEFAULT_CORNER_EDIT,
@@ -377,6 +380,10 @@ export default function App() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historySaving, setHistorySaving] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
+  const [domainCopied, setDomainCopied] = useState(false);
+  const signInInFlightRef = useRef(false);
   const [historySavedFeedback, setHistorySavedFeedback] = useState<string | null>(
     null
   );
@@ -429,6 +436,10 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
+      if (currentUser) {
+        setAuthError(null);
+        setAuthErrorCode(null);
+      }
     });
     return () => unsub();
   }, []);
@@ -553,9 +564,34 @@ export default function App() {
 
   useEffect(() => {
     if (activeWorkspace === 'owner' && authReady && !isOwner) {
-      setActiveWorkspace('studio');
+      setActiveWorkspace('home');
     }
   }, [activeWorkspace, authReady, isOwner]);
+
+  const hasStudioAccess =
+    isOwner ||
+    entitlement.isUnlimited ||
+    entitlement.plan === 'pro' ||
+    entitlement.plan === 'studio';
+
+  const isLockedStudioView =
+    !hasStudioAccess &&
+    (activeWorkspace === 'studio' ||
+      activeWorkspace === 'upscale' ||
+      activeWorkspace === 'batch' ||
+      activeWorkspace === 'aiphoto' ||
+      activeWorkspace === 'studio3d');
+
+  const activeWorkspaceLabel =
+    activeWorkspace === 'upscale'
+      ? 'Upscale Gambar'
+      : activeWorkspace === 'batch'
+        ? 'Batch → ZIP'
+        : activeWorkspace === 'aiphoto'
+          ? 'AI Foto'
+          : activeWorkspace === 'studio3d'
+            ? 'Studio 3D'
+            : 'Trace Vector Studio';
 
   const handleActivateFreePlan = useCallback(async () => {
     if (!user?.uid) return;
@@ -1311,14 +1347,72 @@ export default function App() {
     }
   };
 
+  const formatAuthError = (err: unknown): string => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
+    const hostname =
+      typeof window !== 'undefined' ? window.location.hostname : 'domain ini';
+
+    switch (code) {
+      case 'auth/unauthorized-domain':
+        return `Domain "${hostname}" belum diizinkan di Firebase Authentication. Tambahkan domain tersebut di Firebase Console → Authentication → Settings → Authorized domains. (${code})`;
+      case 'auth/popup-blocked':
+        return `Pop-up login Google diblokir browser. Izinkan pop-up untuk situs ini atau buka aplikasi di tab baru lalu coba lagi. (${code})`;
+      case 'auth/popup-closed-by-user':
+        return `Pop-up login Google tertutup sebelum selesai. Jika pop-up langsung hilang otomatis, coba izinkan pop-up/cookie pihak ketiga atau buka aplikasi di tab baru (di luar preview). (${code})`;
+      case 'auth/cancelled-popup-request':
+        return '';
+      case 'auth/network-request-failed':
+        return `Koneksi ke server login Google gagal. Periksa jaringan internet Anda lalu coba lagi. (${code})`;
+      case 'auth/web-storage-unsupported':
+        return `Browser memblokir penyimpanan sesi (cookie/storage). Izinkan cookie untuk situs ini atau buka aplikasi di tab baru. (${code})`;
+      case 'auth/operation-not-allowed':
+        return `Metode masuk Google belum aktif di Firebase Console → Authentication → Sign-in method. (${code})`;
+      case 'auth/internal-error':
+        return `Pop-up login Google gagal memproses sesi. Pastikan pop-up dan cookie pihak ketiga diizinkan, lalu coba buka aplikasi di tab baru. (${code})`;
+      default: {
+        const msg = formatHistoryError(err, 'Gagal masuk dengan akun Google.');
+        return code ? `${msg} (${code})` : msg;
+      }
+    }
+  };
+
   const handleSignIn = async () => {
+    if (signInInFlightRef.current) return;
+    signInInFlightRef.current = true;
     setHistoryError(null);
+    setAuthError(null);
+    setAuthErrorCode(null);
+    setDomainCopied(false);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err: unknown) {
-      setHistoryError(
-        formatHistoryError(err, 'Gagal masuk dengan akun Google.')
-      );
+      console.error('Google sign-in failed:', err);
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
+      const message = formatAuthError(err);
+      if (message) {
+        setAuthError(message);
+        setAuthErrorCode(code || null);
+        setHistoryError(message);
+      }
+    } finally {
+      signInInFlightRef.current = false;
+    }
+  };
+
+  const handleCopyCurrentDomain = async () => {
+    if (typeof window === 'undefined' || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(window.location.hostname);
+      setDomainCopied(true);
+      window.setTimeout(() => setDomainCopied(false), 2000);
+    } catch {
+      // Clipboard blocked in restricted context
     }
   };
 
@@ -1832,7 +1926,7 @@ export default function App() {
     <div
       className="min-h-screen flex flex-col bg-app text-ink relative pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0"
       onDragEnter={(e) => {
-        if (activeWorkspace !== 'studio') return;
+        if (activeWorkspace !== 'studio' || !hasStudioAccess) return;
         if (e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();
           dragDepthRef.current += 1;
@@ -1840,7 +1934,7 @@ export default function App() {
         }
       }}
       onDragLeave={(e) => {
-        if (activeWorkspace !== 'studio') return;
+        if (activeWorkspace !== 'studio' || !hasStudioAccess) return;
         if (e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();
           dragDepthRef.current -= 1;
@@ -1852,7 +1946,7 @@ export default function App() {
       }}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
-        if (activeWorkspace !== 'studio') return;
+        if (activeWorkspace !== 'studio' || !hasStudioAccess) return;
         e.preventDefault();
         dragDepthRef.current = 0;
         setIsDraggingFile(false);
@@ -1895,6 +1989,7 @@ export default function App() {
       <TopBar
         activeWorkspace={activeWorkspace}
         isOwner={isOwner}
+        hasStudioAccess={hasStudioAccess}
         onChangeWorkspace={(ws) => {
           setActiveWorkspace(ws);
           if (typeof window !== 'undefined') {
@@ -1902,6 +1997,13 @@ export default function App() {
           }
         }}
         onTriggerUpload={() => {
+          if (!hasStudioAccess) {
+            setActiveWorkspace('pricing');
+            if (typeof window !== 'undefined') {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+            return;
+          }
           setActiveWorkspace('studio');
           fileInputRef.current?.click();
         }}
@@ -1914,6 +2016,73 @@ export default function App() {
         onSignOut={handleSignOut}
       />
 
+      {authError && !user && (
+        <div
+          role="alert"
+          className="bg-surface-1 border-b border-danger/30 px-4 sm:px-6 py-3"
+        >
+          <div className="max-w-[1200px] mx-auto flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs sm:text-[13px] text-ink min-w-0 flex-1">
+              <AlertTriangle
+                className="w-4 h-4 text-danger shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <p className="leading-relaxed break-words">{authError}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {authErrorCode === 'auth/unauthorized-domain' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyCurrentDomain()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-2 hover:bg-surface-3 border border-hairline-strong text-xs font-semibold text-ink cursor-pointer transition-colors"
+                  >
+                    {domainCopied ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-success" aria-hidden="true" />
+                        <span>Domain Tersalin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+                        <span>Salin Domain</span>
+                      </>
+                    )}
+                  </button>
+                  <a
+                    href={`https://console.firebase.google.com/project/${firebaseProjectId}/authentication/settings`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary text-white hover:opacity-95 text-xs font-semibold transition-opacity"
+                  >
+                    <span>Buka Firebase Console</span>
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  </a>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleSignIn()}
+                className="px-3 py-1.5 rounded-full bg-surface-2 hover:bg-surface-3 border border-hairline-strong text-xs font-semibold text-ink cursor-pointer transition-colors"
+              >
+                Coba Lagi
+              </button>
+              <button
+                type="button"
+                aria-label="Tutup pesan login"
+                onClick={() => {
+                  setAuthError(null);
+                  setAuthErrorCode(null);
+                }}
+                className="p-1.5 rounded-full text-ink-muted hover:text-ink hover:bg-surface-2 cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <main className="flex-1">
         {/* Commercial Marketing Home (Headspace warm-paper showcase) */}
         {activeWorkspace === 'home' && (
@@ -1925,14 +2094,35 @@ export default function App() {
               }
             }}
             onTriggerUpload={() => {
+              if (!hasStudioAccess) {
+                setActiveWorkspace('pricing');
+                if (typeof window !== 'undefined') {
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+                return;
+              }
               setActiveWorkspace('studio');
               fileInputRef.current?.click();
             }}
             onDropFile={(file) => {
+              if (!hasStudioAccess) {
+                setActiveWorkspace('pricing');
+                if (typeof window !== 'undefined') {
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+                return;
+              }
               setActiveWorkspace('studio');
               handleFileUpload(file);
             }}
             onLoadSample={(sampleId) => {
+              if (!hasStudioAccess) {
+                setActiveWorkspace('studio');
+                if (typeof window !== 'undefined') {
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+                return;
+              }
               const found = SAMPLE_IMAGES.find((s) => s.id === sampleId);
               if (found) {
                 loadSample(found);
@@ -1943,6 +2133,30 @@ export default function App() {
               }
             }}
             onOpenLegal={openLegal}
+          />
+        )}
+
+        {/* Paid Subscription Gate (blocks all 5 studios unless Pro/Studio/VIP/Owner) */}
+        {isLockedStudioView && (
+          <SubscriptionGate
+            workspaceLabel={activeWorkspaceLabel}
+            isSignedIn={Boolean(user)}
+            userEmail={user?.email ?? null}
+            authReady={authReady}
+            loadingBilling={billingLoading}
+            onSignIn={() => void handleSignIn()}
+            onOpenPricing={() => {
+              setActiveWorkspace('pricing');
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+            onBackHome={() => {
+              setActiveWorkspace('home');
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
           />
         )}
 
@@ -1990,7 +2204,7 @@ export default function App() {
         </div>
 
         {/* Standalone Batch -> ZIP Tool */}
-        <div className={activeWorkspace === 'batch' ? 'block' : 'hidden'}>
+        <div className={activeWorkspace === 'batch' && hasStudioAccess ? 'block' : 'hidden'}>
           <BatchWorkspace
             planId={entitlement.plan}
             isUnlimited={entitlement.isUnlimited}
@@ -2004,7 +2218,7 @@ export default function App() {
         </div>
 
         {/* Standalone AI Foto Studio (BiRefNet/RMBG & GFPGAN/CodeFormer) */}
-        <div className={activeWorkspace === 'aiphoto' ? 'block' : 'hidden'}>
+        <div className={activeWorkspace === 'aiphoto' && hasStudioAccess ? 'block' : 'hidden'}>
           <AiPhotoWorkspace
             mlStatus={mlStatus}
             isSignedIn={Boolean(user)}
@@ -2045,7 +2259,7 @@ export default function App() {
         </div>
 
         {/* Standalone Interactive 3D Studio (mounted on demand so WebGL disposes cleanly) */}
-        {activeWorkspace === 'studio3d' && (
+        {activeWorkspace === 'studio3d' && hasStudioAccess && (
           <Studio3DWorkspace
             mlStatus={mlStatus}
             isSignedIn={Boolean(user)}
@@ -2073,7 +2287,7 @@ export default function App() {
         )}
 
         {/* Standalone Upscale Gambar Tool (kept completely separate from Trace Vector) */}
-        <div className={activeWorkspace === 'upscale' ? 'block' : 'hidden'}>
+        <div className={activeWorkspace === 'upscale' && hasStudioAccess ? 'block' : 'hidden'}>
           <UpscaleWorkspace
             mlStatus={mlStatus}
             isSignedIn={Boolean(user)}
@@ -2103,12 +2317,12 @@ export default function App() {
         <section
           id="studio"
           className={
-            activeWorkspace === 'studio'
+            activeWorkspace === 'studio' && hasStudioAccess
               ? 'max-w-[1440px] lg:max-w-none mx-auto px-4 sm:px-6 lg:px-3 pt-3 pb-6 lg:pb-3 lg:h-[calc(100dvh-64px)] lg:flex lg:flex-col'
               : 'hidden'
           }
         >
-          <h2 className="sr-only">Studio Trace Vector Naysoft Tracing Vectori</h2>
+          <h2 className="sr-only">Studio Trace Vector Naysoft Studio</h2>
           {result && (
             <div className="mb-2 flex items-center justify-end gap-3 shrink-0 flex-wrap text-xs text-ink-subtle">
               <span>Simetri: {result.stats.symmetrySummary}</span>
@@ -2450,7 +2664,7 @@ export default function App() {
         />
 
         {/* Full Technical Description & Engine Architecture (Studio only) */}
-        {activeWorkspace === 'studio' && (
+        {activeWorkspace === 'studio' && hasStudioAccess && (
           <div className="bg-surface-1 border-t border-hairline">
             <ArchitectureDocs />
           </div>
@@ -2522,13 +2736,9 @@ export default function App() {
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }
                 }}
-                className="inline-flex items-center gap-2.5 text-lg font-bold tracking-[-0.025em] text-ink cursor-pointer"
+                className="inline-flex items-center cursor-pointer"
               >
-                <span
-                  aria-hidden="true"
-                  className="w-6 h-6 rounded-full bg-brand-orange shrink-0 inline-block"
-                />
-                <span>Naysoft Tracing Vectori</span>
+                <BrandLogo size="md" />
               </button>
               <p className="text-[14px] text-ink-muted leading-relaxed max-w-sm">
                 Alat konversi raster ke vektor sub-piksel untuk kebutuhan sablon
@@ -2706,12 +2916,24 @@ export default function App() {
                     Pengembalian Dana (7 Hari)
                   </button>
                 </li>
+                <li>
+                  <a
+                    href={buildWhatsAppUrl(
+                      'Halo Admin Naysoft Studio, saya ingin bertanya tentang langganan paket.'
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-[#0e723c] hover:underline"
+                  >
+                    WhatsApp Langganan: {SUPPORT_WHATSAPP_DISPLAY}
+                  </a>
+                </li>
               </ul>
             </div>
           </div>
 
           <div className="border-t border-hairline pt-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-ink-subtle">
-            <span>© {new Date().getFullYear()} Naysoft Tracing Vectori · Sofyan Cititex Jember</span>
+            <span>© {new Date().getFullYear()} Naysoft Studio · Sofyan Cititex Jember</span>
             <span>Trace Vector &amp; Upscale lokal berjalan langsung di browser Anda</span>
           </div>
         </div>

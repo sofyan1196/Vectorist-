@@ -5,8 +5,13 @@ import {
   CreditCard,
   ExternalLink,
   LogIn,
+  MessageCircle,
   X,
 } from 'lucide-react';
+import {
+  buildPlanOrderWhatsAppUrl,
+  SUPPORT_WHATSAPP_DISPLAY,
+} from '../utils/contact';
 import { getFirebaseAuthHeaders } from '../services/authToken';
 import type { EffectiveEntitlement } from '../services/accessGrants';
 import type { LegalTab } from './LegalWorkspace';
@@ -241,13 +246,13 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 border-b border-hairline pb-5">
         <div className="space-y-3 max-w-2xl">
           <p className="text-xs font-medium text-ink-subtle">
-            Paket &amp; Kuota Kredit · Naysoft Tracing Vectori
+            Paket &amp; Kuota Kredit · Naysoft Studio
           </p>
-          <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-ink text-balance">
-            Alat lokal gratis tanpa batas, kredit hanya untuk AI &amp; GPU
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-ink text-balance">
+            Pilih paket untuk membuka seluruh studio Naysoft
           </h1>
           <p className="text-sm sm:text-base text-ink-muted leading-relaxed">
-            Trace Vector, Upscale Lokal, Scanner Dokumen, Kompres Massal, dan Relief 3D Lokal gratis tanpa batas. Kredit hanya dipakai saat Anda menjalankan AI Vision ({CREDIT_COSTS.ai_analyze} kredit), Segmentasi ML ({CREDIT_COSTS.ml_segment} kredit), Hapus BG AI ({CREDIT_COSTS.ml_remove_bg} kredit), Upscale GPU ({CREDIT_COSTS.ml_upscale} kredit), Restorasi Wajah AI ({CREDIT_COSTS.ml_restore_face} kredit), Sketsa AI ({CREDIT_COSTS.ml_scribble} kredit), atau TripoSR 3D ({CREDIT_COSTS.ml_image_to_3d} kredit).
+            Setiap akun memerlukan langganan aktif (<strong>Pro</strong> atau <strong>Studio</strong>) untuk menggunakan Trace Vector, Upscale, Batch ZIP, AI Foto, dan Studio 3D. Tidak tersedia paket gratis. Kredit dipakai untuk AI Vision ({CREDIT_COSTS.ai_analyze} kr), Segmentasi ML ({CREDIT_COSTS.ml_segment} kr), Hapus BG AI ({CREDIT_COSTS.ml_remove_bg} kr), Upscale GPU ({CREDIT_COSTS.ml_upscale} kr), Restorasi Wajah ({CREDIT_COSTS.ml_restore_face} kr), Sketsa AI ({CREDIT_COSTS.ml_scribble} kr), dan TripoSR 3D ({CREDIT_COSTS.ml_image_to_3d} kr).
           </p>
         </div>
 
@@ -288,19 +293,19 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
         {!isSignedIn ? (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-ink">
-                Mulai dengan 10 kredit gratis
+              <h2 className="text-sm font-bold text-ink">
+                Langganan diperlukan sebelum menggunakan studio
               </h2>
               <p className="text-xs text-ink-muted leading-relaxed">
-                Masuk dengan akun Google untuk mengaktifkan kuota kredit bulanan, menyimpan riwayat cloud, dan memakai fitur AI Vision maupun Upscale GPU.
+                Masuk dengan akun Google atau pilih paket Pro / Studio lalu konfirmasi melalui WhatsApp {SUPPORT_WHATSAPP_DISPLAY} untuk aktivasi cepat.
               </p>
             </div>
             <button
               type="button"
               onClick={onSignIn}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-surface-2 hover:bg-surface-3 border border-hairline-strong text-ink text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
+              className="btn-headspace-dark inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
             >
-              <LogIn className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+              <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Masuk dengan Google</span>
             </button>
           </div>
@@ -387,7 +392,7 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
                   </div>
                   {subscription.creditsRemaining === 0 && (
                     <p className="text-xs text-warning">
-                      Kredit AI &amp; GPU habis. Alat Trace Vector dan Upscale Lokal tetap bisa digunakan gratis tanpa batas.
+                      Kredit AI &amp; GPU bulan ini habis. Hubungi WhatsApp {SUPPORT_WHATSAPP_DISPLAY} jika Anda membutuhkan tambahan kuota atau upgrade ke Studio.
                     </p>
                   )}
                 </>
@@ -448,28 +453,36 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
         ) : (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-ink">
-                Aktifkan Paket Gratis Anda
+              <h2 className="text-sm font-bold text-ink">
+                Akun belum memiliki paket berlangganan aktif
               </h2>
               <p className="text-xs text-ink-muted">
-                Dapatkan 10 kredit awal untuk mencoba analisis AI Vision, Segmentasi ML, dan Upscale GPU Real-ESRGAN.
+                Pilih paket Pro ({formatIdr(PLANS.pro.monthlyPriceIdr)}/bln) atau Studio ({formatIdr(PLANS.studio.monthlyPriceIdr)}/bln) lalu hubungi WhatsApp {SUPPORT_WHATSAPP_DISPLAY} untuk mengaktifkan akses studio.
               </p>
             </div>
-            <button
-              type="button"
-              disabled={activatingFree}
-              onClick={() => void handlePlanAction('free')}
-              className="px-4 py-2 bg-primary hover:bg-primary-hover disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            <a
+              href={buildPlanOrderWhatsAppUrl({
+                planName: 'Pro',
+                billingCycle,
+                priceLabel:
+                  billingCycle === 'annual'
+                    ? `${formatIdr(PLANS.pro.annualPriceIdr)}/tahun`
+                    : `${formatIdr(PLANS.pro.monthlyPriceIdr)}/bulan`,
+              })}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#128c4a] hover:bg-[#0e723c] text-white text-xs font-bold rounded-full transition-colors whitespace-nowrap shrink-0"
             >
-              {activatingFree ? 'Mengaktifkan...' : 'Aktifkan 10 Kredit Gratis'}
-            </button>
+              <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Aktivasi via WhatsApp</span>
+            </a>
           </div>
         )}
       </div>
 
-      {/* 3-Column Plan Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
-        {PLAN_ORDER.map((planId) => {
+      {/* 2-Column Paid Plan Cards (no free tier) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch max-w-[920px] mx-auto">
+        {PLAN_ORDER.filter((id) => id !== 'free').map((planId) => {
           const plan = PLANS[planId];
           const monthlyPrice = getDisplayMonthlyPrice(plan, billingCycle);
           const annualSavings = getAnnualSavingsIdr(plan);
@@ -513,11 +526,9 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
                   <span className="text-xs text-ink-subtle">/ bulan</span>
                 </div>
                 <p className="text-xs text-ink-subtle min-h-[18px] font-mono tabular-nums">
-                  {plan.monthlyPriceIdr === 0
-                    ? 'Gratis selamanya'
-                    : billingCycle === 'annual'
-                      ? `${formatIdr(plan.annualPriceIdr)}/thn · hemat ${formatIdr(annualSavings)}`
-                      : `Hemat ${formatIdr(annualSavings)} jika tahunan`}
+                  {billingCycle === 'annual'
+                    ? `${formatIdr(plan.annualPriceIdr)}/thn · hemat ${formatIdr(annualSavings)}`
+                    : `Hemat ${formatIdr(annualSavings)} jika tahunan`}
                 </p>
               </div>
 
@@ -549,7 +560,6 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
                 ) : (
                   <button
                     type="button"
-                    disabled={planId === 'free' && activatingFree}
                     onClick={() => void handlePlanAction(plan.id)}
                     className={`w-full py-3 px-4 text-xs font-bold rounded-full transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
                       plan.highlighted
@@ -558,24 +568,16 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
                     }`}
                   >
                     <span>
-                      {planId === 'free'
-                        ? isSignedIn
-                          ? activatingFree
-                            ? 'Mengaktifkan...'
-                            : 'Aktifkan Paket Gratis'
-                          : 'Mulai Gratis'
-                        : pendingReq
-                          ? `Permintaan Terkirim (${pendingReq.requestedPlan === 'pro' ? 'Pro' : 'Studio'})`
-                          : plan.ctaLabel}
+                      {pendingReq
+                        ? `Permintaan Terkirim (${pendingReq.requestedPlan === 'pro' ? 'Pro' : 'Studio'})`
+                        : plan.ctaLabel}
                     </span>
                   </button>
                 )}
                 <p className="text-[11px] text-ink-subtle text-center min-h-[16px]">
-                  {planId === 'free'
-                    ? 'Tanpa kartu kredit'
-                    : gatewayStatus.configured
-                      ? `Pembayaran Midtrans (${gatewayStatus.mode === 'production' ? 'Aktif' : 'Sandbox'})`
-                      : 'QRIS / VA otomatis menyusul'}
+                  {gatewayStatus.configured
+                    ? `Pembayaran Midtrans (${gatewayStatus.mode === 'production' ? 'Aktif' : 'Sandbox'})`
+                    : `Langganan via WhatsApp · ${SUPPORT_WHATSAPP_DISPLAY}`}
                 </p>
               </div>
             </article>
@@ -599,63 +601,53 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
             <thead>
               <tr className="border-b border-hairline text-ink-subtle">
                 <th className="text-left font-medium px-5 py-3">Fitur / Batas</th>
-                <th className="text-right font-medium px-5 py-3">Gratis</th>
                 <th className="text-right font-medium px-5 py-3 text-primary-text">Pro</th>
                 <th className="text-right font-medium px-5 py-3">Studio</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-hairline">
               <tr className="hover:bg-surface-2/40 transition-colors">
+                <td className="px-5 py-3 text-ink">Akses 5 studio (Vector, Upscale, Batch, AI Foto, 3D)</td>
+                <td className="px-5 py-3 text-right text-ink">Penuh</td>
+                <td className="px-5 py-3 text-right text-ink">Penuh</td>
+              </tr>
+              <tr className="hover:bg-surface-2/40 transition-colors">
                 <td className="px-5 py-3 text-ink">Kredit AI &amp; GPU per bulan</td>
-                <td className="px-5 py-3 text-right font-mono tabular-nums text-ink-muted">10</td>
                 <td className="px-5 py-3 text-right font-mono tabular-nums text-ink">150</td>
                 <td className="px-5 py-3 text-right font-mono tabular-nums text-ink">600</td>
               </tr>
               <tr className="hover:bg-surface-2/40 transition-colors">
-                <td className="px-5 py-3 text-ink">Trace Vector lokal</td>
-                <td className="px-5 py-3 text-right text-ink-muted">Tanpa batas</td>
-                <td className="px-5 py-3 text-right text-ink">Tanpa batas</td>
-                <td className="px-5 py-3 text-right text-ink">Tanpa batas</td>
-              </tr>
-              <tr className="hover:bg-surface-2/40 transition-colors">
-                <td className="px-5 py-3 text-ink">Upscale Lokal (2× / 4×)</td>
-                <td className="px-5 py-3 text-right text-ink-muted">Tanpa batas</td>
+                <td className="px-5 py-3 text-ink">Trace Vector &amp; Upscale Lokal</td>
                 <td className="px-5 py-3 text-right text-ink">Tanpa batas</td>
                 <td className="px-5 py-3 text-right text-ink">Tanpa batas</td>
               </tr>
               <tr className="hover:bg-surface-2/40 transition-colors">
                 <td className="px-5 py-3 text-ink">Proses Massal (Batch → ZIP)</td>
-                <td className="px-5 py-3 text-right font-mono tabular-nums text-ink-muted">3 file</td>
                 <td className="px-5 py-3 text-right font-mono tabular-nums text-ink">15 file</td>
                 <td className="px-5 py-3 text-right font-mono tabular-nums text-ink">50 file</td>
               </tr>
               <tr className="hover:bg-surface-2/40 transition-colors">
                 <td className="px-5 py-3 text-ink">Riwayat cloud tersimpan</td>
-                <td className="px-5 py-3 text-right font-mono tabular-nums text-ink-muted">5 berkas</td>
                 <td className="px-5 py-3 text-right font-mono tabular-nums text-ink">100 berkas</td>
                 <td className="px-5 py-3 text-right font-mono tabular-nums text-ink">500 berkas</td>
               </tr>
               <tr className="hover:bg-surface-2/40 transition-colors">
                 <td className="px-5 py-3 text-ink">Prioritas GPU Real-ESRGAN</td>
-                <td className="px-5 py-3 text-right text-ink-muted">Standar</td>
                 <td className="px-5 py-3 text-right text-ink">Prioritas</td>
                 <td className="px-5 py-3 text-right text-ink">Tertinggi</td>
               </tr>
               <tr className="hover:bg-surface-2/40 transition-colors">
                 <td className="px-5 py-3 text-ink">Format ekspor</td>
-                <td className="px-5 py-3 text-right text-ink-muted">SVG, PNG</td>
                 <td className="px-5 py-3 text-right text-ink">SVG, EPS, PDF, DXF</td>
                 <td className="px-5 py-3 text-right text-ink">SVG, EPS, PDF, DXF</td>
               </tr>
               <tr className="hover:bg-surface-2/40 transition-colors">
                 <td className="px-5 py-3 text-ink">Lisensi penggunaan komersial</td>
-                <td className="px-5 py-3 text-right text-ink-muted">Pribadi</td>
                 <td className="px-5 py-3 text-right text-ink">Komersial</td>
                 <td className="px-5 py-3 text-right text-ink">Komersial</td>
               </tr>
               <tr className="hover:bg-surface-2/40 transition-colors">
                 <td className="px-5 py-3 text-ink">Jumlah anggota tim</td>
-                <td className="px-5 py-3 text-right font-mono tabular-nums text-ink-muted">1 kursi</td>
                 <td className="px-5 py-3 text-right font-mono tabular-nums text-ink">1 kursi</td>
                 <td className="px-5 py-3 text-right font-mono tabular-nums text-ink">3 kursi</td>
               </tr>
@@ -867,16 +859,33 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
                     <span className="font-mono text-ink">
                       {submittedRequest.id.slice(0, 8)}
                     </span>
-                    . Saat pembayaran otomatis (QRIS / Virtual Account) diaktifkan di server produksi, akun Anda akan diprioritaskan.
+                    . Kirim konfirmasi melalui WhatsApp agar paket Anda segera diaktifkan oleh admin.
                   </p>
                 </div>
+                <a
+                  href={buildPlanOrderWhatsAppUrl({
+                    planName: selectedPlanDef.name,
+                    billingCycle,
+                    priceLabel:
+                      billingCycle === 'annual'
+                        ? `${formatIdr(selectedPlanDef.annualPriceIdr)}/tahun`
+                        : `${formatIdr(selectedPlanDef.monthlyPriceIdr)}/bulan`,
+                    referenceId: submittedRequest.id.slice(0, 8),
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-3 px-4 bg-[#128c4a] hover:bg-[#0e723c] text-white text-xs font-bold rounded-full inline-flex items-center justify-center gap-2 transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                  <span>Konfirmasi via WhatsApp ({SUPPORT_WHATSAPP_DISPLAY})</span>
+                </a>
                 <button
                   type="button"
                   onClick={() => {
                     setSelectedPaidPlan(null);
                     setSubmittedRequest(null);
                   }}
-                  className="w-full py-2.5 px-4 bg-primary hover:bg-primary-hover text-white text-xs font-semibold rounded-lg cursor-pointer transition-colors"
+                  className="w-full py-2.5 px-4 bg-surface-2 hover:bg-surface-3 border border-hairline text-ink text-xs font-semibold rounded-full cursor-pointer transition-colors"
                 >
                   Selesai
                 </button>
@@ -886,7 +895,7 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
                 <p className="text-xs text-ink-muted leading-relaxed">
                   {gatewayStatus.configured
                     ? 'Anda dapat langsung membuat transaksi Midtrans (QRIS / Virtual Account / Kartu) atau menyimpan catatan permintaan upgrade.'
-                    : 'Gateway pembayaran otomatis belum dihubungkan pada tahap ini. Ajukan minat upgrade agar pesanan Anda tercatat tanpa tagihan apa pun hari ini.'}
+                    : `Pembayaran otomatis Midtrans sedang disiapkan. Untuk aktivasi cepat sekarang, hubungi WhatsApp ${SUPPORT_WHATSAPP_DISPLAY} atau simpan catatan pesanan Anda.`}
                 </p>
 
                 <div className="space-y-1.5">
@@ -960,18 +969,37 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
                       type="button"
                       disabled={submitting}
                       onClick={() => void handleStartMidtransCheckout()}
-                      className="px-4 py-2 bg-primary hover:bg-primary-hover text-white text-xs font-semibold rounded-lg cursor-pointer transition-colors disabled:opacity-50"
+                      className="px-4 py-2.5 btn-headspace-primary text-xs font-bold cursor-pointer disabled:opacity-50"
                     >
                       {submitting ? 'Memproses...' : 'Bayar via Midtrans'}
                     </button>
                   ) : (
-                    <button
-                      type="submit"
-                      disabled={submitting}
-                      className="px-4 py-2 bg-primary hover:bg-primary-hover text-white text-xs font-semibold rounded-lg cursor-pointer transition-colors disabled:opacity-50"
-                    >
-                      {submitting ? 'Menyimpan...' : 'Simpan Permintaan Upgrade'}
-                    </button>
+                    <>
+                      <a
+                        href={buildPlanOrderWhatsAppUrl({
+                          planName: selectedPlanDef.name,
+                          billingCycle,
+                          priceLabel:
+                            billingCycle === 'annual'
+                              ? `${formatIdr(selectedPlanDef.annualPriceIdr)}/tahun`
+                              : `${formatIdr(selectedPlanDef.monthlyPriceIdr)}/bulan`,
+                          note: upgradeNote,
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#128c4a] hover:bg-[#0e723c] text-white text-xs font-bold rounded-full transition-colors"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Pesan via WhatsApp</span>
+                      </a>
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="px-4 py-2.5 btn-headspace-primary text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {submitting ? 'Menyimpan...' : 'Simpan Pesanan'}
+                      </button>
+                    </>
                   )}
                 </div>
               </form>

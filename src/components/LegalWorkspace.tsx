@@ -62,7 +62,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({
               </span>
             </h2>
             <p className="text-xs text-ink-subtle">
-              Naysoft Tracing Vectori · Diperbarui {LAST_UPDATED}
+              Naysoft Studio · Diperbarui {LAST_UPDATED}
             </p>
           </div>
           <button
@@ -190,9 +190,10 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    Paket <strong className="text-ink">Gratis</strong> mencakup alat lokal tanpa
-                    batas dan 10 kredit awal untuk mencoba AI Vision dan GPU, ditujukan untuk
-                    evaluasi dan penggunaan pribadi.
+                    Akses ke seluruh fitur studio (Trace Vector, Upscale, Batch ZIP, AI Foto, dan
+                    Studio 3D) memerlukan langganan aktif <strong className="text-ink">Pro</strong>{' '}
+                    atau <strong className="text-ink">Studio</strong>. Tidak tersedia paket gratis
+                    atau uji coba tanpa langganan.
                   </li>
                   <li>
                     Paket <strong className="text-ink">Pro</strong> (150 kredit/bln) dan{' '}

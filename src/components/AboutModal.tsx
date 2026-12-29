@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
-import { Info, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 interface AboutModalProps {
   isOpen: boolean;
@@ -31,16 +32,14 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-hairline flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-surface-2 border border-hairline flex items-center justify-center shrink-0">
-              <Info className="w-4 h-4 text-primary-text" aria-hidden="true" />
-            </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <BrandLogo size="md" showWordmark={false} />
             <div className="min-w-0">
               <h2
                 id="about-modal-title"
-                className="text-sm font-semibold text-ink truncate"
+                className="text-sm font-bold text-ink truncate"
               >
-                About Naysoft Tracing Vectori
+                Tentang Naysoft Studio
               </h2>
               <p className="text-xs text-ink-subtle">
                 Informasi Aplikasi &amp; Pembuat
@@ -62,7 +61,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
             <div className="flex items-center justify-between gap-3 text-xs">
               <span className="text-ink-subtle">Nama Aplikasi</span>
               <span className="font-semibold text-ink text-right">
-                Naysoft Tracing Vectori
+                Naysoft Studio
               </span>
             </div>
             <div className="flex items-center justify-between gap-3 text-xs pt-2 border-t border-hairline">
@@ -74,12 +73,11 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
           </div>
 
           <p className="text-xs leading-relaxed text-ink-muted">
-            <strong className="text-ink">Naysoft Tracing Vectori</strong>{' '}
-            di buat oleh <strong className="text-ink">Sofyan Cititex Jember</strong>.
-            Aplikasi ini mengonversi gambar raster 32-bit menjadi vektor bersih
-            (SVG, DXF, PDF, EPS, dan PNG) dengan presisi sub-piksel, grafik
-            vektor planar berbasis batas bersama, deteksi primitif geometris,
-            serta editor layer dan node Bézier langsung di browser.
+            <strong className="text-ink">Naysoft Studio</strong>{' '}
+            dibuat oleh <strong className="text-ink">Sofyan Cititex Jember</strong>.
+            Aplikasi ini menggabungkan trace gambar ke vector (SVG, DXF, PDF,
+            EPS, dan PNG) presisi sub-piksel, upscale gambar, batch ZIP, AI foto,
+            serta Studio 3D langsung di browser Anda.
           </p>
 
           <div className="flex justify-end pt-1">

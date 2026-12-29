@@ -1,5 +1,6 @@
 import React from 'react';
 import { Clock, Info, LogIn, LogOut, ShieldCheck, Upload } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 export type WorkspaceId =
   | 'home'
@@ -21,6 +22,7 @@ interface TopBarProps {
   historyCount: number;
   userDisplayName: string | null;
   isSignedIn: boolean;
+  hasStudioAccess?: boolean;
   onSignIn: () => void;
   onSignOut: () => void;
 }
@@ -45,23 +47,20 @@ export const TopBar: React.FC<TopBarProps> = ({
   historyCount,
   userDisplayName,
   isSignedIn,
+  hasStudioAccess = false,
   onSignIn,
   onSignOut,
 }) => {
   return (
     <header className="sticky top-0 z-30 bg-surface-1/95 backdrop-blur-sm border-b border-hairline">
       <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-[64px] flex items-center justify-between gap-2 sm:gap-4">
-        {/* Brand wordmark with single warm Brand Orange dot */}
+        {/* Brand wordmark with bespoke Naysoft Studio logo mark */}
         <button
           type="button"
           onClick={() => onChangeWorkspace('home')}
-          className="inline-flex items-center gap-2.5 text-[15px] sm:text-[17px] font-bold tracking-[-0.025em] text-ink rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary truncate min-w-0 sm:shrink-0 cursor-pointer"
+          className="inline-flex items-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary min-w-0 sm:shrink-0 cursor-pointer"
         >
-          <span
-            aria-hidden="true"
-            className="w-6 h-6 rounded-full bg-brand-orange shrink-0 inline-block"
-          />
-          <span className="truncate">Naysoft Vectori</span>
+          <BrandLogo size="sm" />
         </button>
 
         {/* Desktop navigation */}
@@ -146,7 +145,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             aria-label="Tentang aplikasi"
-            title="Tentang Naysoft Tracing Vectori"
+            title="Tentang Naysoft Studio"
             onClick={onOpenAbout}
             className="hidden sm:inline-flex items-center justify-center w-9 h-9 text-ink-muted hover:text-ink bg-surface-1 hover:bg-app border border-hairline rounded-full transition-colors shrink-0 cursor-pointer"
           >
@@ -193,12 +192,20 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           <button
             type="button"
-            onClick={onTriggerUpload}
+            onClick={() =>
+              hasStudioAccess ? onTriggerUpload() : onChangeWorkspace('pricing')
+            }
             className="btn-headspace-primary inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 min-h-[40px] sm:min-h-0 sm:h-10 text-[13px] font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="xl:hidden">Unggah</span>
-            <span className="hidden xl:inline">Unggah gambar</span>
+            {hasStudioAccess ? (
+              <>
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="xl:hidden">Unggah</span>
+                <span className="hidden xl:inline">Unggah gambar</span>
+              </>
+            ) : (
+              <span>Langganan</span>
+            )}
           </button>
         </div>
       </div>

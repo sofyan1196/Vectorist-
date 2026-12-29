@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Eraser,
   ImagePlus,
@@ -9,6 +9,10 @@ import {
 } from 'lucide-react';
 import { SAMPLE_IMAGES, SampleRasterItem } from '../engine/sampleImages';
 import { PaletteEntry, PaletteRule } from '../engine/types';
+import {
+  getSampleDisplayMeta,
+  getSampleThumbnailUrl,
+} from './samplePresets';
 
 interface PalettePanelProps {
   activeSampleId: string | null;
@@ -41,6 +45,14 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
 }) => {
   const [mergeSource, setMergeSource] = useState<string | null>(null);
 
+  const sampleThumbs = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const sample of SAMPLE_IMAGES) {
+      map[sample.id] = getSampleThumbnailUrl(sample);
+    }
+    return map;
+  }, []);
+
   const handleMergeClick = (hex: string) => {
     if (!mergeSource) {
       setMergeSource(hex);
@@ -59,60 +71,72 @@ export const PalettePanel: React.FC<PalettePanelProps> = ({
 
   const containerClass = embedded
     ? 'flex flex-col gap-5'
-    : 'bg-surface-1 border border-hairline rounded-xl p-4 flex flex-col gap-5';
+    : 'bg-surface-1 border border-hairline rounded-[20px] p-4 flex flex-col gap-5';
 
   return (
     <aside className={containerClass}>
       <div>
         <div className="flex items-center justify-between mb-2.5">
-          <h2 className="text-sm font-semibold text-ink">
-            Sumber Gambar Raster
+          <h2 className="text-sm font-bold text-ink">
+            Contoh Siap Uji
           </h2>
           <button
             type="button"
             onClick={onTriggerUpload}
-            className="text-xs font-medium text-primary-text hover:underline inline-flex items-center gap-1 min-h-[44px] md:min-h-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
+            className="text-xs font-bold text-primary-text hover:underline inline-flex items-center gap-1 min-h-[44px] md:min-h-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Pilih File</span>
+            <span>Unggah File</span>
           </button>
         </div>
 
         {uploadedFileName && (
-          <div className="mb-2.5 px-3 py-2 rounded-lg bg-surface-2 border border-path/50 text-xs text-ink flex items-center justify-between gap-2">
-            <span className="truncate font-medium">{uploadedFileName}</span>
-            <span className="text-primary-text shrink-0">Kustom</span>
+          <div className="mb-2.5 px-3 py-2 rounded-xl bg-brand-orange-soft border border-brand-orange/40 text-xs text-ink flex items-center justify-between gap-2">
+            <span className="truncate font-semibold">{uploadedFileName}</span>
+            <span className="font-bold text-[#a8440e] shrink-0">Kustom</span>
           </div>
         )}
 
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-2">
           {SAMPLE_IMAGES.map((sample) => {
             const isSelected = activeSampleId === sample.id;
+            const meta = getSampleDisplayMeta(sample);
+            const thumb = sampleThumbs[sample.id];
             return (
               <button
                 key={sample.id}
                 type="button"
                 onClick={() => onSelectSample(sample)}
-                className={`w-full text-left px-3 py-2 min-h-[44px] md:min-h-0 rounded-lg border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
+                className={`w-full text-left p-2 min-h-[56px] rounded-xl border transition-all cursor-pointer flex items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
                   isSelected
-                    ? 'bg-surface-3 text-ink border-path'
-                    : 'bg-surface-2 hover:bg-surface-3 text-ink border-hairline'
+                    ? 'bg-brand-orange-soft/65 text-ink border-brand-orange shadow-[0_2px_8px_rgba(244,125,49,0.14)]'
+                    : 'bg-app hover:bg-surface-2 text-ink border-hairline hover:border-hairline-strong'
                 }`}
               >
-                <div className="flex items-center gap-2">
-                  {isSelected && (
-                    <span className="w-1.5 h-1.5 bg-path shrink-0" aria-hidden="true" />
-                  )}
-                  <div className="text-xs font-semibold truncate">
-                    {sample.name}
-                  </div>
+                <div className="w-11 h-9 rounded-lg checkerboard-bg border border-hairline overflow-hidden shrink-0 flex items-center justify-center">
+                  {thumb ? (
+                    <img
+                      src={thumb}
+                      alt={meta.name}
+                      className="w-full h-full object-contain"
+                    />
+                  ) : null}
                 </div>
-                <div
-                  className={`text-xs truncate mt-0.5 ${
-                    isSelected ? 'text-ink-muted' : 'text-ink-subtle'
-                  }`}
-                >
-                  {sample.subtitle}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    {isSelected && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full bg-brand-orange shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="text-xs font-bold text-ink truncate">
+                      {meta.name}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-snug text-ink-muted line-clamp-2 mt-0.5">
+                    {meta.subtitle}
+                  </p>
                 </div>
               </button>
             );

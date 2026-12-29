@@ -11,6 +11,7 @@ import {
   CreditCard,
   Download,
   Layers,
+  MessageCircle,
   Play,
   ShieldCheck,
   Sliders,
@@ -19,10 +20,15 @@ import {
   Wand2,
   ZoomIn,
 } from 'lucide-react';
+import {
+  buildWhatsAppUrl,
+  SUPPORT_WHATSAPP_DISPLAY,
+} from '../utils/contact';
 import featureDtfImg from '../assets/images/feature_dtf_print_1798544528838.jpg';
 import featureTypeImg from '../assets/images/feature_typography_trace_1798544529692.jpg';
 import featureMascotImg from '../assets/images/feature_mascot_art_1798544528569.jpg';
 import { SAMPLE_IMAGES } from '../engine/sampleImages';
+import { getSampleDisplayMeta } from './samplePresets';
 import {
   BillingCycle,
   CREDIT_COSTS,
@@ -104,15 +110,15 @@ const FAQ_ITEMS: FaqItem[] = [
   },
   {
     q: 'Format ekspor apa saja yang siap dipakai di CorelDraw, Illustrator, atau mesin cutting?',
-    a: 'Paket Gratis langsung bisa mengekspor SVG dan PNG tanpa watermark. Paket Pro dan Studio membuka ekspor EPS, PDF, serta DXF dengan mode goresan batas tunggal (stroke_edges) dan garis tengah (centerline) untuk kebutuhan cutting maupun plotter.',
+    a: 'Semua pelanggan aktif (Pro dan Studio) langsung bisa mengekspor SVG, EPS, PDF, DXF, dan PNG tanpa watermark — termasuk mode goresan batas tunggal (stroke_edges) dan garis tengah (centerline) untuk mesin cutting maupun plotter.',
   },
   {
-    q: 'Bagaimana jika kredit habis atau server GPU sedang sibuk?',
-    a: 'Trace Vector, Upscale lokal, Scanner Dokumen, Batch lokal, dan Relief 3D lokal tetap gratis tanpa batas kapan pun. Kredit hanya dipotong ketika layanan AI/GPU berhasil selesai; jika sistem beralih ke mode lokal, biaya kredit adalah 0.',
+    q: 'Apakah ada paket gratis atau uji coba tanpa langganan?',
+    a: 'Saat ini seluruh studio di Naysoft Studio khusus untuk pelanggan berlangganan aktif (Pro atau Studio). Anda dapat melihat simulasi interaktif di halaman utama terlebih dahulu, lalu memilih paket sesuai kebutuhan produksi Anda.',
   },
   {
     q: 'Bagaimana cara pembayaran dan jaminan pengembalian dana?',
-    a: 'Pembayaran paket Pro dan Studio didukung melalui Midtrans (QRIS, Virtual Account, atau kartu) ketika gateway aktif. Jika terjadi penagihan ganda atau kendala teknis pada transaksi NSV-, pengajuan refund dapat dilakukan dalam 7 hari kerja.',
+    a: `Saat ini aktivasi paket Pro dan Studio dapat langsung dilakukan melalui WhatsApp resmi di ${SUPPORT_WHATSAPP_DISPLAY} sementara integrasi otomatis Midtrans disiapkan. Jika terjadi penagihan ganda atau kendala teknis pada transaksi NSV-, pengajuan refund dapat dilakukan dalam 7 hari kerja.`,
   },
 ];
 
@@ -182,7 +188,7 @@ const EXPORT_FORMATS: Record<
     title: 'Scalable Vector Graphics',
     software: 'Illustrator, Figma, Inkscape, Web',
     detail: 'Kurva Bézier bersih, layer rapi, dukungan cutouts atau stacked tanpa celah putih.',
-    tier: 'Gratis, Pro, Studio',
+    tier: 'Pro & Studio',
     ext: 'desain-siap-cetak.svg',
   },
   EPS: {
@@ -210,7 +216,7 @@ const EXPORT_FORMATS: Record<
     title: 'Raster Resolusi Tinggi',
     software: 'Shopee, Instagram, WhatsApp, Mockup',
     detail: 'Ekspor latar belakang transparan siap kirim cepat atau pasang di katalog produk.',
-    tier: 'Gratis, Pro, Studio',
+    tier: 'Pro & Studio',
     ext: 'desain-siap-cetak.png',
   },
 };
@@ -530,11 +536,9 @@ export const LandingShowcase: React.FC<LandingShowcaseProps> = ({
           : CREDIT_COSTS.ai_analyze + CREDIT_COSTS.ml_upscale;
     const neededCredits = designsPerMonth * creditsPerDesign;
 
-    let recommendedPlan: PlanId = 'free';
+    let recommendedPlan: PlanId = 'pro';
     if (neededCredits > PLANS.pro.monthlyCredits) {
       recommendedPlan = 'studio';
-    } else if (neededCredits > PLANS.free.monthlyCredits) {
-      recommendedPlan = 'pro';
     }
     const plan = PLANS[recommendedPlan];
     const monthlyCost = getDisplayMonthlyPrice(plan, 'monthly');
@@ -570,7 +574,7 @@ export const LandingShowcase: React.FC<LandingShowcaseProps> = ({
       <div data-hero="banner" className="bg-sunbeam-yellow text-ink">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-xs sm:text-[13px] font-medium">
           <span>
-            Trace Vector lokal gratis selamanya di browser — plus 10 kredit AI awal saat masuk.
+            Paket Pro mulai {formatIdr(PLANS.pro.monthlyPriceIdr)}/bln — aktivasi cepat melalui WhatsApp {SUPPORT_WHATSAPP_DISPLAY}.
           </span>
           <button
             type="button"
@@ -621,11 +625,11 @@ export const LandingShowcase: React.FC<LandingShowcaseProps> = ({
             <div data-hero="ctas" className="flex flex-wrap items-center gap-3 pt-1">
               <MagneticButton
                 type="button"
-                onClick={onTriggerUpload}
+                onClick={() => onNavigateWorkspace('pricing')}
                 className="btn-headspace-primary inline-flex items-center justify-center gap-2 px-7 py-3.5 text-[15px] font-bold cursor-pointer whitespace-nowrap"
               >
                 <Upload className="w-4 h-4" aria-hidden="true" />
-                <span>Unggah Gambar Gratis</span>
+                <span>Berlangganan &amp; Mulai</span>
               </MagneticButton>
               <MagneticButton
                 strength={0.18}
@@ -651,24 +655,27 @@ export const LandingShowcase: React.FC<LandingShowcaseProps> = ({
           </div>
         </div>
 
-        {/* Instant Try Real Samples Strip */}
+        {/* Instant Commercial Preset Showcase Strip */}
         <div className="mt-10 pt-7 border-t border-hairline flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
           <div className="text-[13px] font-semibold text-ink-muted shrink-0">
-            Belum punya file? Coba langsung contoh asli di Studio:
+            Contoh hasil siap pakai di dalam studio (khusus pelanggan aktif):
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
-            {SAMPLE_IMAGES.slice(0, 3).map((sample) => (
-              <button
-                key={sample.id}
-                data-hero="sample"
-                type="button"
-                onClick={() => onLoadSample(sample.id)}
-                className="group inline-flex items-center gap-2 px-4 py-2 rounded-full bg-surface-1 hover:bg-ink hover:text-white border border-hairline hover:border-ink text-xs font-bold text-ink transition-colors cursor-pointer active:scale-[0.97]"
-              >
-                <Play className="w-3 h-3 text-brand-orange group-hover:text-sunbeam-yellow fill-current transition-colors" aria-hidden="true" />
-                <span>{sample.name}</span>
-              </button>
-            ))}
+            {SAMPLE_IMAGES.slice(0, 3).map((sample) => {
+              const meta = getSampleDisplayMeta(sample);
+              return (
+                <button
+                  key={sample.id}
+                  data-hero="sample"
+                  type="button"
+                  onClick={() => onLoadSample(sample.id)}
+                  className="group inline-flex items-center gap-2 px-4 py-2 rounded-full bg-surface-1 hover:bg-ink hover:text-white border border-hairline hover:border-ink text-xs font-bold text-ink transition-colors cursor-pointer active:scale-[0.97]"
+                >
+                  <Play className="w-3 h-3 text-brand-orange group-hover:text-sunbeam-yellow fill-current transition-colors" aria-hidden="true" />
+                  <span>{meta.name}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -969,18 +976,10 @@ export const LandingShowcase: React.FC<LandingShowcaseProps> = ({
                 <MagneticButton
                   strength={0.2}
                   type="button"
-                  onClick={() =>
-                    onNavigateWorkspace(
-                      calcResult.recommendedPlan === 'free' ? 'studio' : 'pricing'
-                    )
-                  }
+                  onClick={() => onNavigateWorkspace('pricing')}
                   className="btn-headspace-primary inline-flex items-center justify-center gap-1.5 px-5 py-2.5 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <span>
-                    {calcResult.recommendedPlan === 'free'
-                      ? 'Mulai Gratis'
-                      : `Pilih Paket ${calcResult.plan.name}`}
-                  </span>
+                  <span>Pilih Paket {calcResult.plan.name}</span>
                   <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </MagneticButton>
               </div>
@@ -1136,7 +1135,7 @@ export const LandingShowcase: React.FC<LandingShowcaseProps> = ({
                       onClick={() => onLoadSample('geometric-emblem')}
                       className="font-bold text-primary-text hover:underline cursor-pointer"
                     >
-                      Buka Emblem Geometri →
+                      Buka Logo Emblem &amp; Badge →
                     </button>
                   </div>
                 </div>
@@ -1355,7 +1354,7 @@ export const LandingShowcase: React.FC<LandingShowcaseProps> = ({
               Harga jelas, mudah disesuaikan kebutuhan Anda.
             </h2>
             <p className="text-[15px] text-ink-muted">
-              Mulai gratis tanpa kartu kredit. Upgrade ke Pro atau Studio saat volume produksi meningkat.
+              Akses seluruh 5 studio produksi dengan satu langganan aktif. Tidak tersedia paket gratis — aktivasi cepat melalui WhatsApp {SUPPORT_WHATSAPP_DISPLAY}.
             </p>
           </div>
 
@@ -1391,8 +1390,8 @@ export const LandingShowcase: React.FC<LandingShowcaseProps> = ({
           </div>
         </div>
 
-        <div data-price-grid className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
-          {PLAN_ORDER.map((planId) => {
+        <div data-price-grid className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch max-w-[920px] mx-auto">
+          {PLAN_ORDER.filter((id) => id !== 'free').map((planId) => {
             const plan = PLANS[planId];
             const monthlyPrice = getDisplayMonthlyPrice(plan, billingCycle);
             const annualSavings = getAnnualSavingsIdr(plan);
@@ -1438,11 +1437,9 @@ export const LandingShowcase: React.FC<LandingShowcaseProps> = ({
                     </span>
                   </div>
                   <p className="text-xs text-ink-subtle font-mono tabular-nums min-h-[18px]">
-                    {plan.monthlyPriceIdr === 0
-                      ? 'Gratis selamanya tanpa kartu kredit'
-                      : billingCycle === 'annual'
-                        ? `${formatIdr(plan.annualPriceIdr)}/thn · hemat ${formatIdr(annualSavings)}`
-                        : `Hemat ${formatIdr(annualSavings)} jika tahunan`}
+                    {billingCycle === 'annual'
+                      ? `${formatIdr(plan.annualPriceIdr)}/thn · hemat ${formatIdr(annualSavings)}`
+                      : `Hemat ${formatIdr(annualSavings)} jika tahunan`}
                   </p>
                 </div>
 
@@ -1463,22 +1460,33 @@ export const LandingShowcase: React.FC<LandingShowcaseProps> = ({
 
                 <button
                   type="button"
-                  onClick={() =>
-                    onNavigateWorkspace(planId === 'free' ? 'studio' : 'pricing')
-                  }
+                  onClick={() => onNavigateWorkspace('pricing')}
                   className={`w-full py-3 px-5 text-sm font-bold cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                     isHighlighted
                       ? 'btn-headspace-primary'
                       : 'btn-headspace-dark'
                   }`}
                 >
-                  <span>
-                    {planId === 'free' ? 'Mulai Gratis' : plan.ctaLabel}
-                  </span>
+                  <span>{plan.ctaLabel}</span>
                 </button>
               </article>
             );
           })}
+        </div>
+
+        <div className="mt-6 text-center text-[13px] text-ink-muted flex flex-wrap items-center justify-center gap-2">
+          <span>Mau langganan sekarang atau tanya kecocokan paket?</span>
+          <a
+            href={buildWhatsAppUrl(
+              'Halo Admin Naysoft Studio, saya ingin bertanya tentang langganan paket Pro/Studio.'
+            )}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 font-bold text-[#0e723c] hover:underline"
+          >
+            <MessageCircle className="w-4 h-4" aria-hidden="true" />
+            <span>Chat WhatsApp {SUPPORT_WHATSAPP_DISPLAY}</span>
+          </a>
         </div>
       </section>
 
@@ -1558,6 +1566,17 @@ export const LandingShowcase: React.FC<LandingShowcaseProps> = ({
               <Upload className="w-4 h-4" aria-hidden="true" />
               <span>Unggah Gambar Sekarang</span>
             </MagneticButton>
+            <a
+              href={buildWhatsAppUrl(
+                'Halo Admin Naysoft Studio, saya ingin berlangganan / konsultasi paket.'
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-sm font-bold text-[#0e723c] hover:underline px-3 py-2"
+            >
+              <MessageCircle className="w-4 h-4" aria-hidden="true" />
+              <span>WhatsApp {SUPPORT_WHATSAPP_DISPLAY}</span>
+            </a>
             <button
               type="button"
               onClick={() => onOpenLegal('privacy')}

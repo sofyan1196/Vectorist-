@@ -161,7 +161,7 @@ export const OwnerWorkspace: React.FC<OwnerWorkspaceProps> = ({
           Akses Terbatas Pemilik
         </h1>
         <p className="text-sm text-ink-muted leading-relaxed">
-          Halaman ini hanya dapat dibuka oleh akun pemilik terverifikasi aplikasi Naysoft Tracing Vectori.
+          Halaman ini hanya dapat dibuka oleh akun pemilik terverifikasi aplikasi Naysoft Studio.
         </p>
         <button
           type="button"
