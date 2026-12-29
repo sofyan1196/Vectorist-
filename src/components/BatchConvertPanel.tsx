@@ -520,7 +520,7 @@ export const BatchConvertPanel: React.FC<BatchConvertPanelProps> = ({ fileLimit 
               <span className="font-medium text-ink">Penghematan</span>
               <span
                 className={`font-mono tabular-nums font-semibold ${
-                  totals.savingsPct >= 0 ? 'text-emerald-300' : 'text-warning'
+                  totals.savingsPct >= 0 ? 'text-success' : 'text-warning'
                 }`}
               >
                 {totals.savingsPct >= 0 ? `-${totals.savingsPct}%` : `+${Math.abs(totals.savingsPct)}%`}
@@ -623,7 +623,7 @@ export const BatchConvertPanel: React.FC<BatchConvertPanelProps> = ({ fileLimit 
               <button
                 type="button"
                 onClick={handleClearAll}
-                className="px-3 py-2 rounded-lg text-xs text-ink-subtle hover:text-red-300 cursor-pointer"
+                className="px-3 py-2 rounded-lg text-xs text-ink-subtle hover:text-danger cursor-pointer"
               >
                 Kosongkan Antrean
               </button>
@@ -670,13 +670,13 @@ export const BatchConvertPanel: React.FC<BatchConvertPanelProps> = ({ fileLimit 
                       </span>
                       {item.status === 'done' && (
                         <CheckCircle2
-                          className="w-3.5 h-3.5 text-emerald-400 shrink-0"
+                          className="w-3.5 h-3.5 text-success shrink-0"
                           aria-hidden="true"
                         />
                       )}
                       {item.status === 'error' && (
                         <XCircle
-                          className="w-3.5 h-3.5 text-red-400 shrink-0"
+                          className="w-3.5 h-3.5 text-danger shrink-0"
                           aria-hidden="true"
                         />
                       )}
@@ -696,7 +696,7 @@ export const BatchConvertPanel: React.FC<BatchConvertPanelProps> = ({ fileLimit 
                         <span
                           className={
                             savedPct >= 0
-                              ? 'text-emerald-300 font-semibold'
+                              ? 'text-success font-semibold'
                               : 'text-warning font-semibold'
                           }
                         >
@@ -704,7 +704,7 @@ export const BatchConvertPanel: React.FC<BatchConvertPanelProps> = ({ fileLimit 
                         </span>
                       )}
                       {item.status === 'error' && (
-                        <span className="text-red-300">{item.errorMessage}</span>
+                        <span className="text-danger">{item.errorMessage}</span>
                       )}
                     </div>
                   </div>
@@ -733,7 +733,7 @@ export const BatchConvertPanel: React.FC<BatchConvertPanelProps> = ({ fileLimit 
                       disabled={isRunning}
                       onClick={() => handleRemove(item.id)}
                       aria-label={`Hapus ${item.name}`}
-                      className="p-2 rounded-lg border border-hairline hover:border-red-500/40 text-ink-subtle hover:text-red-300 cursor-pointer disabled:opacity-40"
+                      className="p-2 rounded-lg border border-hairline hover:border-red-500/40 text-ink-subtle hover:text-danger cursor-pointer disabled:opacity-40"
                     >
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>

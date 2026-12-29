@@ -31,14 +31,14 @@ export const LegalModal: React.FC<LegalModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#2d2c2b]/45 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="legal-modal-title"
-        className="w-full max-w-2xl max-h-[85dvh] bg-surface-1 border border-hairline-strong rounded-xl shadow-[0_16px_40px_rgb(0_0_0/0.5)] flex flex-col overflow-hidden"
+        className="w-full max-w-2xl max-h-[85dvh] bg-surface-1 border border-hairline rounded-[24px] shadow-[var(--shadow-float)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

@@ -528,7 +528,7 @@ export const DocumentScannerPanel: React.FC = () => {
         </div>
 
         {errorMsg && (
-          <p className="text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
+          <p className="text-xs text-danger bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
             {errorMsg}
           </p>
         )}
@@ -588,7 +588,7 @@ export const DocumentScannerPanel: React.FC = () => {
         <div className="bg-surface-1 border border-hairline rounded-xl p-4 space-y-2.5">
           <div className="flex items-center justify-between text-xs">
             <span className="font-medium text-ink">2. Hasil Scanner Lurus &amp; Bersih</span>
-            <span className="text-emerald-300 font-medium">Live Preview</span>
+            <span className="text-success font-medium">Live Preview</span>
           </div>
           <div className="flex items-center justify-center bg-surface-2 rounded-lg p-3 min-h-[280px]">
             <canvas

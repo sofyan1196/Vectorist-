@@ -254,15 +254,15 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
         <div
           role="group"
           aria-label="Siklus penagihan"
-          className="inline-flex items-center gap-1 p-1 bg-surface-1 border border-hairline rounded-lg shrink-0 self-start md:self-auto"
+          className="inline-flex items-center gap-1 p-1 bg-surface-1 border border-hairline rounded-full shrink-0 self-start md:self-auto"
         >
           <button
             type="button"
             aria-pressed={billingCycle === 'monthly'}
             onClick={() => setBillingCycle('monthly')}
-            className={`px-3.5 py-2 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
+            className={`px-4 py-2 text-xs font-bold rounded-full transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
               billingCycle === 'monthly'
-                ? 'bg-surface-3 text-ink'
+                ? 'bg-ink text-white'
                 : 'text-ink-muted hover:text-ink'
             }`}
           >
@@ -272,9 +272,9 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
             type="button"
             aria-pressed={billingCycle === 'annual'}
             onClick={() => setBillingCycle('annual')}
-            className={`px-3.5 py-2 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
+            className={`px-4 py-2 text-xs font-bold rounded-full transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
               billingCycle === 'annual'
-                ? 'bg-surface-3 text-ink'
+                ? 'bg-ink text-white'
                 : 'text-ink-muted hover:text-ink'
             }`}
           >
@@ -482,9 +482,9 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
           return (
             <article
               key={plan.id}
-              className={`flex flex-col bg-surface-1 rounded-xl p-5 border ${
+              className={`flex flex-col bg-surface-1 rounded-[24px] p-6 border ${
                 plan.highlighted
-                  ? 'border-primary/70'
+                  ? 'border-2 border-primary shadow-[var(--shadow-card)]'
                   : 'border-hairline'
               }`}
             >
@@ -551,10 +551,10 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
                     type="button"
                     disabled={planId === 'free' && activatingFree}
                     onClick={() => void handlePlanAction(plan.id)}
-                    className={`w-full py-2.5 px-4 text-xs font-semibold rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
+                    className={`w-full py-3 px-4 text-xs font-bold rounded-full transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
                       plan.highlighted
-                        ? 'bg-primary hover:bg-primary-hover text-white'
-                        : 'bg-surface-2 hover:bg-surface-3 border border-hairline-strong text-ink'
+                        ? 'btn-headspace-primary'
+                        : 'btn-headspace-dark'
                     }`}
                   >
                     <span>
@@ -779,7 +779,7 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="upgrade-dialog-title"
-          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#2d2c2b]/45 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => {
             if (!submitting) {
               setSelectedPaidPlan(null);
@@ -788,7 +788,7 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({
           }}
         >
           <div
-            className="w-full max-w-md bg-surface-1 border border-hairline-strong rounded-xl p-6 space-y-5"
+            className="w-full max-w-md bg-surface-1 border border-hairline rounded-[24px] shadow-[var(--shadow-float)] p-6 space-y-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">

@@ -46,17 +46,17 @@ export const ArchitectureDocs: React.FC = () => {
                 className="w-full h-24"
                 aria-label="Diagram perbandingan batas piksel bergerigi vs batas kurva sub-piksel"
               >
-                <rect x="8" y="10" width="16" height="16" fill="#B4B4B4" />
-                <rect x="24" y="26" width="16" height="16" fill="#949494" />
-                <rect x="40" y="42" width="16" height="16" fill="#6B6B6B" />
-                <rect x="56" y="58" width="16" height="16" fill="#333333" />
+                <rect x="8" y="10" width="16" height="16" fill="#d9d1c9" />
+                <rect x="24" y="26" width="16" height="16" fill="#b9afa5" />
+                <rect x="40" y="42" width="16" height="16" fill="#7d746c" />
+                <rect x="56" y="58" width="16" height="16" fill="#2d2c2b" />
                 <polyline
                   points="8,10 24,10 24,26 40,26 40,42 56,42 56,58 72,58"
                   fill="none"
-                  stroke="#FF7A72"
-                  strokeWidth="1.6"
+                  stroke="#c02626"
+                  strokeWidth="1.8"
                 />
-                <text x="8" y="92" fontSize="12" fill="#B4B4B4">
+                <text x="8" y="92" fontSize="12" fill="#44423f" fontWeight="600">
                   Tangga Piksel
                 </text>
 
@@ -65,24 +65,24 @@ export const ArchitectureDocs: React.FC = () => {
                   y1="44"
                   x2="140"
                   y2="44"
-                  stroke="#949494"
-                  strokeWidth="1.4"
+                  stroke="#63605d"
+                  strokeWidth="1.6"
                 />
-                <polygon points="140,44 134,40 134,48" fill="#949494" />
+                <polygon points="140,44 134,40 134,48" fill="#63605d" />
 
-                <rect x="158" y="10" width="16" height="16" fill="#B4B4B4" />
-                <rect x="174" y="26" width="16" height="16" fill="#949494" />
-                <rect x="190" y="42" width="16" height="16" fill="#6B6B6B" />
-                <rect x="206" y="58" width="16" height="16" fill="#333333" />
+                <rect x="158" y="10" width="16" height="16" fill="#d9d1c9" />
+                <rect x="174" y="26" width="16" height="16" fill="#b9afa5" />
+                <rect x="190" y="42" width="16" height="16" fill="#7d746c" />
+                <rect x="206" y="58" width="16" height="16" fill="#2d2c2b" />
                 <line
                   x1="158"
                   y1="12"
                   x2="224"
                   y2="72"
-                  stroke="#FF4FA0"
-                  strokeWidth="2.4"
+                  stroke="#0061ef"
+                  strokeWidth="2.6"
                 />
-                <text x="150" y="92" fontSize="12" fill="#FF7AB8">
+                <text x="150" y="92" fontSize="12" fill="#0052cc" fontWeight="600">
                   Batas Sub-Piksel
                 </text>
               </svg>
@@ -154,28 +154,28 @@ export const ArchitectureDocs: React.FC = () => {
               >
                 <path
                   d="M16 14 L136 14 C148 36, 126 58, 138 80 L16 80 Z"
-                  fill="#252525"
-                  stroke="#FF4FA0"
-                  strokeWidth="1.5"
+                  fill="#e6f0ff"
+                  stroke="#0061ef"
+                  strokeWidth="1.6"
                 />
                 <path
                   d="M136 14 L264 14 L264 80 L138 80 C126 58, 148 36, 136 14 Z"
-                  fill="#252525"
-                  stroke="#F0B44C"
-                  strokeWidth="1.5"
+                  fill="#fdebe0"
+                  stroke="#f47d31"
+                  strokeWidth="1.6"
                 />
                 <path
                   d="M136 14 C148 36, 126 58, 138 80"
                   fill="none"
-                  stroke="#F2F2F2"
+                  stroke="#2d2c2b"
                   strokeWidth="2.4"
                 />
-                <rect x="133" y="11" width="6" height="6" fill="#FF4FA0" stroke="#141414" strokeWidth="1" />
-                <rect x="135" y="77" width="6" height="6" fill="#F0B44C" stroke="#141414" strokeWidth="1" />
-                <text x="46" y="51" fontSize="12" fill="#FF7AB8" fontWeight="600">
+                <rect x="133" y="11" width="6" height="6" fill="#0061ef" stroke="#ffffff" strokeWidth="1" />
+                <rect x="135" y="77" width="6" height="6" fill="#f47d31" stroke="#ffffff" strokeWidth="1" />
+                <text x="46" y="51" fontSize="12" fill="#0052cc" fontWeight="700">
                   Wilayah A
                 </text>
-                <text x="172" y="51" fontSize="12" fill="#F0B44C" fontWeight="600">
+                <text x="172" y="51" fontSize="12" fill="#b44b12" fontWeight="700">
                   Wilayah B
                 </text>
               </svg>

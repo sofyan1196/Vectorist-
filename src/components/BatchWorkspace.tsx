@@ -1239,10 +1239,10 @@ export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
                         {item.status === 'done' && (
                           <>
                             <CheckCircle2
-                              className="w-3.5 h-3.5 text-emerald-300"
+                              className="w-3.5 h-3.5 text-success"
                               aria-hidden="true"
                             />
-                            <span className="text-emerald-300 font-medium">
+                            <span className="text-success font-medium">
                               Selesai
                             </span>
                           </>

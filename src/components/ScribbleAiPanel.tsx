@@ -420,7 +420,7 @@ export const ScribbleAiPanel: React.FC<ScribbleAiPanelProps> = ({
               type="button"
               onClick={handleClear}
               aria-label="Bersihkan kanvas sketsa"
-              className="p-1.5 rounded-lg border border-hairline hover:border-red-500/40 text-ink-subtle hover:text-red-300 cursor-pointer"
+              className="p-1.5 rounded-lg border border-hairline hover:border-red-500/40 text-ink-subtle hover:text-danger cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
             </button>

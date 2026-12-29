@@ -660,7 +660,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
         } ${cornerModeActive ? 'checkerboard-bg' : backdropClass}`}
       >
         {isProcessing && (
-          <div className="absolute top-3 right-3 z-20 px-3 py-2 rounded-lg bg-surface-1 border border-hairline text-ink text-xs shadow-[0_12px_32px_rgb(0_0_0/0.45)] min-w-[200px] pointer-events-none">
+          <div className="absolute top-3 right-3 z-20 px-3 py-2 rounded-xl bg-surface-1 border border-hairline text-ink text-xs shadow-[var(--shadow-card)] min-w-[200px] pointer-events-none">
             <div className="flex items-center justify-between gap-3 font-medium">
               <span>{progress?.label ?? 'Memproses grafik planar...'}</span>
               <span className="font-mono tabular-nums text-xs text-primary-text">
@@ -678,7 +678,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
           </div>
         )}
 
-        <div className="absolute bottom-2.5 right-3 z-10 pointer-events-none hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-1/95 border border-hairline text-xs text-ink-muted shadow-[0_12px_32px_rgb(0_0_0/0.45)]">
+        <div className="absolute bottom-2.5 right-3 z-10 pointer-events-none hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-1/95 border border-hairline text-xs text-ink-muted shadow-[var(--shadow-card)]">
           <Move className="w-3 h-3" aria-hidden="true" />
           <span>Seret untuk pan · Ctrl+Scroll zoom · Klik ganda Fit</span>
         </div>
@@ -691,7 +691,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
         ) : (
           <div
             data-testid="zoomed-canvas-wrapper"
-            className="relative shadow-[0_12px_32px_rgb(0_0_0/0.35)] border border-hairline-strong/60 shrink-0"
+            className="relative shadow-[var(--shadow-float)] border border-hairline shrink-0"
             style={{
               width: `${zoomedSize.width}px`,
               height: `${zoomedSize.height}px`,
@@ -893,7 +893,7 @@ export const VectorViewport: React.FC<VectorViewportProps> = ({
                 />
                 <div
                   onPointerDown={(e) => e.stopPropagation()}
-                  className="absolute bottom-3 left-3 right-3 z-10 flex items-center gap-3 bg-surface-1/95 px-3 py-1.5 rounded-lg border border-hairline shadow-[0_12px_32px_rgb(0_0_0/0.45)] cursor-default"
+                  className="absolute bottom-3 left-3 right-3 z-10 flex items-center gap-3 bg-surface-1/95 px-3 py-1.5 rounded-full border border-hairline shadow-[var(--shadow-card)] cursor-default"
                 >
                   <span className="text-xs font-medium text-ink-muted whitespace-nowrap">
                     Raster Asli

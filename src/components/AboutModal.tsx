@@ -20,14 +20,14 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2d2c2b]/45 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="about-modal-title"
-        className="w-full max-w-md bg-surface-1 border border-hairline rounded-xl shadow-[0_12px_32px_rgb(0_0_0/0.45)] overflow-hidden"
+        className="w-full max-w-md bg-surface-1 border border-hairline rounded-[24px] shadow-[var(--shadow-float)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-hairline flex items-center justify-between gap-3">

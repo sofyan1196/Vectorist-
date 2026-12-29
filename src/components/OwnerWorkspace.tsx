@@ -354,7 +354,7 @@ export const OwnerWorkspace: React.FC<OwnerWorkspaceProps> = ({
       {error && (
         <div
           role="alert"
-          className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+          className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-danger"
         >
           {error}
         </div>
@@ -464,12 +464,12 @@ export const OwnerWorkspace: React.FC<OwnerWorkspaceProps> = ({
         </div>
 
         {formError && (
-          <p role="alert" className="text-xs text-red-300">
+          <p role="alert" className="text-xs text-danger">
             {formError}
           </p>
         )}
         {formSuccess && (
-          <p role="status" className="text-xs text-emerald-300 flex items-center gap-1.5">
+          <p role="status" className="text-xs text-success flex items-center gap-1.5">
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{formSuccess}</span>
           </p>
@@ -581,7 +581,7 @@ export const OwnerWorkspace: React.FC<OwnerWorkspaceProps> = ({
                       <td className="py-3 px-4 whitespace-nowrap">
                         <span
                           className={`inline-block font-medium ${
-                            grant.active ? 'text-emerald-300' : 'text-ink-subtle'
+                            grant.active ? 'text-success' : 'text-ink-subtle'
                           }`}
                         >
                           {grant.active ? 'Aktif' : 'Nonaktif'}
@@ -625,7 +625,7 @@ export const OwnerWorkspace: React.FC<OwnerWorkspaceProps> = ({
                               aria-label={`Hapus akses ${grant.email}`}
                               disabled={isBusy}
                               onClick={() => setPendingDeleteId(grant.id)}
-                              className="p-1.5 rounded border border-hairline hover:border-red-500/50 text-ink-muted hover:text-red-300 cursor-pointer disabled:opacity-50"
+                              className="p-1.5 rounded border border-hairline hover:border-red-500/50 text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
                             >
                               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
@@ -696,7 +696,7 @@ export const OwnerWorkspace: React.FC<OwnerWorkspaceProps> = ({
                           className={`font-medium ${
                             req.status === 'pending'
                               ? 'text-primary-text'
-                              : 'text-emerald-300'
+                              : 'text-success'
                           }`}
                         >
                           {req.status === 'pending' ? 'Pending' : 'Ditinjau'}
@@ -777,7 +777,7 @@ export const OwnerWorkspace: React.FC<OwnerWorkspaceProps> = ({
                       <td className="py-3 px-4 whitespace-nowrap">
                         <span
                           className={`font-medium ${
-                            rec.status === 'credited' ? 'text-emerald-300' : 'text-primary-text'
+                            rec.status === 'credited' ? 'text-success' : 'text-primary-text'
                           }`}
                         >
                           {rec.status === 'credited' ? 'Dikreditkan' : 'Pending'}

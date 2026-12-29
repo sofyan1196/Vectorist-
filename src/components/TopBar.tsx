@@ -1,9 +1,19 @@
 import React from 'react';
 import { Clock, Info, LogIn, LogOut, ShieldCheck, Upload } from 'lucide-react';
 
+export type WorkspaceId =
+  | 'home'
+  | 'studio'
+  | 'upscale'
+  | 'batch'
+  | 'aiphoto'
+  | 'studio3d'
+  | 'pricing'
+  | 'owner';
+
 interface TopBarProps {
-  activeWorkspace: 'studio' | 'upscale' | 'batch' | 'aiphoto' | 'studio3d' | 'pricing' | 'owner';
-  onChangeWorkspace: (workspace: 'studio' | 'upscale' | 'batch' | 'aiphoto' | 'studio3d' | 'pricing' | 'owner') => void;
+  activeWorkspace: WorkspaceId;
+  onChangeWorkspace: (workspace: WorkspaceId) => void;
   isOwner?: boolean;
   onTriggerUpload: () => void;
   onOpenHistory: () => void;
@@ -14,6 +24,16 @@ interface TopBarProps {
   onSignIn: () => void;
   onSignOut: () => void;
 }
+
+const NAV_ITEMS: Array<{ id: WorkspaceId; label: string; shortLabel: string }> = [
+  { id: 'home', label: 'Beranda', shortLabel: 'Beranda' },
+  { id: 'studio', label: 'Trace Vector', shortLabel: 'Vector' },
+  { id: 'upscale', label: 'Upscale', shortLabel: 'Upscale' },
+  { id: 'batch', label: 'Batch', shortLabel: 'Batch' },
+  { id: 'aiphoto', label: 'AI Foto', shortLabel: 'AI Foto' },
+  { id: 'studio3d', label: '3D', shortLabel: '3D' },
+  { id: 'pricing', label: 'Harga', shortLabel: 'Harga' },
+];
 
 export const TopBar: React.FC<TopBarProps> = ({
   activeWorkspace,
@@ -29,221 +49,91 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSignOut,
 }) => {
   return (
-    <header className="sticky top-0 z-30 bg-surface-1 border-b border-hairline">
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-[52px] flex items-center justify-between gap-2 sm:gap-4">
-        <a
-          href="#studio"
-          onClick={() => onChangeWorkspace('studio')}
-          className="text-[13px] sm:text-base font-semibold tracking-tight text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text rounded truncate min-w-0 sm:shrink-0"
+    <header className="sticky top-0 z-30 bg-surface-1/95 backdrop-blur-sm border-b border-hairline">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-[64px] flex items-center justify-between gap-2 sm:gap-4">
+        {/* Brand wordmark with single warm Brand Orange dot */}
+        <button
+          type="button"
+          onClick={() => onChangeWorkspace('home')}
+          className="inline-flex items-center gap-2.5 text-[15px] sm:text-[17px] font-bold tracking-[-0.025em] text-ink rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary truncate min-w-0 sm:shrink-0 cursor-pointer"
         >
-          Naysoft Tracing Vectori
-        </a>
+          <span
+            aria-hidden="true"
+            className="w-6 h-6 rounded-full bg-brand-orange shrink-0 inline-block"
+          />
+          <span className="truncate">Naysoft Vectori</span>
+        </button>
 
+        {/* Desktop navigation */}
         <nav
           aria-label="Navigasi utama"
-          className="hidden lg:flex items-center gap-4 xl:gap-5 text-[13px] font-medium text-ink-muted"
+          className="hidden lg:flex items-center gap-1 xl:gap-1.5 text-[14px] font-medium"
         >
-          <div className="flex items-center gap-1 p-0.5 bg-surface-2 border border-hairline rounded-lg shrink-0">
-            <button
-              type="button"
-              aria-current={activeWorkspace === 'studio' ? 'page' : undefined}
-              onClick={() => onChangeWorkspace('studio')}
-              className={`px-3 py-1 rounded-md text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
-                activeWorkspace === 'studio'
-                  ? 'bg-surface-3 text-ink'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              Trace Vector
-            </button>
-            <button
-              type="button"
-              aria-current={activeWorkspace === 'upscale' ? 'page' : undefined}
-              onClick={() => onChangeWorkspace('upscale')}
-              className={`px-3 py-1 rounded-md text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
-                activeWorkspace === 'upscale'
-                  ? 'bg-surface-3 text-ink'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              Upscale
-            </button>
-            <button
-              type="button"
-              aria-current={activeWorkspace === 'batch' ? 'page' : undefined}
-              onClick={() => onChangeWorkspace('batch')}
-              className={`px-3 py-1 rounded-md text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
-                activeWorkspace === 'batch'
-                  ? 'bg-surface-3 text-ink'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              Batch
-            </button>
-            <button
-              type="button"
-              aria-current={activeWorkspace === 'aiphoto' ? 'page' : undefined}
-              onClick={() => onChangeWorkspace('aiphoto')}
-              className={`px-3 py-1 rounded-md text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
-                activeWorkspace === 'aiphoto'
-                  ? 'bg-surface-3 text-ink'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              AI Foto
-            </button>
-            <button
-              type="button"
-              aria-current={activeWorkspace === 'studio3d' ? 'page' : undefined}
-              onClick={() => onChangeWorkspace('studio3d')}
-              className={`px-3 py-1 rounded-md text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
-                activeWorkspace === 'studio3d'
-                  ? 'bg-surface-3 text-ink'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              3D
-            </button>
-            <button
-              type="button"
-              aria-current={activeWorkspace === 'pricing' ? 'page' : undefined}
-              onClick={() => onChangeWorkspace('pricing')}
-              className={`px-3 py-1 rounded-md text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
-                activeWorkspace === 'pricing'
-                  ? 'bg-surface-3 text-ink'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              Harga
-            </button>
-            {isOwner && (
+          {NAV_ITEMS.map((item) => {
+            const isActive = activeWorkspace === item.id;
+            return (
               <button
+                key={item.id}
                 type="button"
-                aria-current={activeWorkspace === 'owner' ? 'page' : undefined}
-                onClick={() => onChangeWorkspace('owner')}
-                className={`inline-flex items-center gap-1 px-3 py-1 rounded-md text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text ${
-                  activeWorkspace === 'owner'
-                    ? 'bg-surface-3 text-primary-text'
-                    : 'text-ink-muted hover:text-ink'
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => onChangeWorkspace(item.id)}
+                className={`px-3 py-1.5 rounded-full text-[13px] xl:text-[14px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'bg-surface-2 text-ink font-bold'
+                    : 'text-ink-muted hover:text-ink hover:bg-app'
                 }`}
               >
-                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Owner</span>
+                {item.label}
               </button>
-            )}
-          </div>
-          <a
-            href="#arsitektur"
-            onClick={() => onChangeWorkspace('studio')}
-            className="hidden xl:inline hover:text-ink hover:underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text rounded transition-colors duration-[120ms] ease-out whitespace-nowrap shrink-0"
-          >
-            Arsitektur
-          </a>
-          <a
-            href="#primitif"
-            onClick={() => onChangeWorkspace('studio')}
-            className="hidden xl:inline hover:text-ink hover:underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text rounded transition-colors duration-[120ms] ease-out whitespace-nowrap shrink-0"
-          >
-            Kurva
-          </a>
-          <a
-            href="#spesifikasi"
-            onClick={() => onChangeWorkspace('studio')}
-            className="hidden xl:inline hover:text-ink hover:underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text rounded transition-colors duration-[120ms] ease-out whitespace-nowrap shrink-0"
-          >
-            Parameter
-          </a>
-          <button
-            type="button"
-            onClick={onOpenAbout}
-            className="hidden xl:inline hover:text-ink hover:underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text rounded transition-colors duration-[120ms] ease-out whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            About
-          </button>
+            );
+          })}
+          {isOwner && (
+            <button
+              type="button"
+              aria-current={activeWorkspace === 'owner' ? 'page' : undefined}
+              onClick={() => onChangeWorkspace('owner')}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[13px] xl:text-[14px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                activeWorkspace === 'owner'
+                  ? 'bg-brand-orange-soft text-[#a8440e] font-bold'
+                  : 'text-ink-muted hover:text-ink hover:bg-app'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Owner</span>
+            </button>
+          )}
         </nav>
 
+        {/* Right actions */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <div className="hidden md:flex lg:hidden items-center gap-0.5 p-0.5 bg-surface-2 border border-hairline rounded-lg shrink-0">
-            <button
-              type="button"
-              aria-current={activeWorkspace === 'studio' ? 'page' : undefined}
-              onClick={() => onChangeWorkspace('studio')}
-              className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer whitespace-nowrap ${
-                activeWorkspace === 'studio'
-                  ? 'bg-surface-3 text-ink'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              Trace Vector
-            </button>
-            <button
-              type="button"
-              aria-current={activeWorkspace === 'upscale' ? 'page' : undefined}
-              onClick={() => onChangeWorkspace('upscale')}
-              className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer whitespace-nowrap ${
-                activeWorkspace === 'upscale'
-                  ? 'bg-surface-3 text-ink'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              Upscale
-            </button>
-            <button
-              type="button"
-              aria-current={activeWorkspace === 'batch' ? 'page' : undefined}
-              onClick={() => onChangeWorkspace('batch')}
-              className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer whitespace-nowrap ${
-                activeWorkspace === 'batch'
-                  ? 'bg-surface-3 text-ink'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              Batch
-            </button>
-            <button
-              type="button"
-              aria-current={activeWorkspace === 'aiphoto' ? 'page' : undefined}
-              onClick={() => onChangeWorkspace('aiphoto')}
-              className={`px-2 py-1 rounded text-xs font-medium cursor-pointer whitespace-nowrap ${
-                activeWorkspace === 'aiphoto'
-                  ? 'bg-surface-3 text-ink'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              AI Foto
-            </button>
-            <button
-              type="button"
-              aria-current={activeWorkspace === 'studio3d' ? 'page' : undefined}
-              onClick={() => onChangeWorkspace('studio3d')}
-              className={`px-2 py-1 rounded text-xs font-medium cursor-pointer whitespace-nowrap ${
-                activeWorkspace === 'studio3d'
-                  ? 'bg-surface-3 text-ink'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              3D
-            </button>
-            <button
-              type="button"
-              aria-current={activeWorkspace === 'pricing' ? 'page' : undefined}
-              onClick={() => onChangeWorkspace('pricing')}
-              className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer whitespace-nowrap ${
-                activeWorkspace === 'pricing'
-                  ? 'bg-surface-3 text-ink'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              Harga
-            </button>
+          {/* Tablet mid-width workspace nav */}
+          <div className="hidden md:flex lg:hidden items-center gap-0.5 p-1 bg-app border border-hairline rounded-full shrink-0">
+            {NAV_ITEMS.map((item) => {
+              const isActive = activeWorkspace === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => onChangeWorkspace(item.id)}
+                  className={`px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                    isActive
+                      ? 'bg-surface-1 text-ink font-bold shadow-[0_1px_2px_rgba(45,44,43,0.08)]'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {item.shortLabel}
+                </button>
+              );
+            })}
             {isOwner && (
               <button
                 type="button"
                 aria-current={activeWorkspace === 'owner' ? 'page' : undefined}
                 onClick={() => onChangeWorkspace('owner')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer whitespace-nowrap ${
                   activeWorkspace === 'owner'
-                    ? 'bg-surface-3 text-primary-text'
+                    ? 'bg-brand-orange-soft text-[#a8440e] font-bold'
                     : 'text-ink-muted hover:text-ink'
                 }`}
               >
@@ -252,12 +142,13 @@ export const TopBar: React.FC<TopBarProps> = ({
               </button>
             )}
           </div>
+
           <button
             type="button"
-            aria-label="About"
-            title="About"
+            aria-label="Tentang aplikasi"
+            title="Tentang Naysoft Tracing Vectori"
             onClick={onOpenAbout}
-            className="xl:hidden inline-flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:w-9 sm:h-9 text-xs font-medium text-ink bg-surface-2 border border-hairline-strong rounded-lg hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text transition-colors duration-[120ms] ease-out shrink-0 cursor-pointer"
+            className="hidden sm:inline-flex items-center justify-center w-9 h-9 text-ink-muted hover:text-ink bg-surface-1 hover:bg-app border border-hairline rounded-full transition-colors shrink-0 cursor-pointer"
           >
             <Info className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -266,7 +157,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             aria-label="Riwayat"
             onClick={onOpenHistory}
-            className="inline-flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 px-2 sm:px-3 sm:h-10 text-[13px] font-medium text-ink bg-surface-2 border border-hairline-strong rounded-lg hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text transition-colors duration-[120ms] ease-out whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 px-2.5 sm:px-3.5 sm:h-10 text-[13px] font-semibold text-ink bg-surface-1 hover:bg-app border border-hairline rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Clock className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
             <span className="hidden sm:inline">Riwayat</span>
@@ -282,9 +173,9 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               title={`Masuk sebagai ${userDisplayName ?? 'Pengguna'} — Klik untuk keluar`}
               onClick={onSignOut}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 h-10 text-[13px] font-medium text-ink bg-surface-2 border border-hairline-strong hover:bg-surface-3 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text transition-colors duration-[120ms] ease-out whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 h-10 text-[13px] font-semibold text-ink bg-surface-1 hover:bg-app border border-hairline rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span className="max-w-[110px] truncate">
+              <span className="max-w-[104px] truncate">
                 {userDisplayName ?? 'Akun'}
               </span>
               <LogOut className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
@@ -293,7 +184,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={onSignIn}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 h-10 text-[13px] font-medium text-ink bg-surface-2 border border-hairline-strong hover:bg-surface-3 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text transition-colors duration-[120ms] ease-out whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 h-10 text-[13px] font-semibold text-ink bg-surface-1 hover:bg-app border border-hairline rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
               <span>Masuk</span>
@@ -303,7 +194,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onTriggerUpload}
-            className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 min-h-[44px] sm:min-h-0 sm:h-10 text-[13px] font-medium text-white bg-primary rounded-lg hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text transition-colors duration-[120ms] ease-out whitespace-nowrap shrink-0 cursor-pointer"
+            className="btn-headspace-primary inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 min-h-[40px] sm:min-h-0 sm:h-10 text-[13px] font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="xl:hidden">Unggah</span>
@@ -311,93 +202,41 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Compact mobile workspace switcher */}
       <div className="md:hidden border-t border-hairline bg-surface-1 px-2.5 py-1.5">
         <div
           role="group"
           aria-label="Pilih alat"
-          className="flex items-center gap-0.5 p-0.5 bg-surface-2 border border-hairline rounded-lg overflow-x-auto"
+          className="flex items-center gap-1 overflow-x-auto no-scrollbar"
         >
-          <button
-            type="button"
-            aria-current={activeWorkspace === 'studio' ? 'page' : undefined}
-            onClick={() => onChangeWorkspace('studio')}
-            className={`flex-1 shrink-0 py-1.5 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
-              activeWorkspace === 'studio'
-                ? 'bg-surface-3 text-ink'
-                : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            Vector
-          </button>
-          <button
-            type="button"
-            aria-current={activeWorkspace === 'upscale' ? 'page' : undefined}
-            onClick={() => onChangeWorkspace('upscale')}
-            className={`flex-1 shrink-0 py-1.5 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
-              activeWorkspace === 'upscale'
-                ? 'bg-surface-3 text-ink'
-                : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            Upscale
-          </button>
-          <button
-            type="button"
-            aria-current={activeWorkspace === 'batch' ? 'page' : undefined}
-            onClick={() => onChangeWorkspace('batch')}
-            className={`flex-1 shrink-0 py-1.5 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
-              activeWorkspace === 'batch'
-                ? 'bg-surface-3 text-ink'
-                : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            Batch
-          </button>
-          <button
-            type="button"
-            aria-current={activeWorkspace === 'aiphoto' ? 'page' : undefined}
-            onClick={() => onChangeWorkspace('aiphoto')}
-            className={`flex-1 shrink-0 py-1.5 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
-              activeWorkspace === 'aiphoto'
-                ? 'bg-surface-3 text-ink'
-                : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            AI Foto
-          </button>
-          <button
-            type="button"
-            aria-current={activeWorkspace === 'studio3d' ? 'page' : undefined}
-            onClick={() => onChangeWorkspace('studio3d')}
-            className={`flex-1 shrink-0 py-1.5 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
-              activeWorkspace === 'studio3d'
-                ? 'bg-surface-3 text-ink'
-                : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            3D
-          </button>
-          <button
-            type="button"
-            aria-current={activeWorkspace === 'pricing' ? 'page' : undefined}
-            onClick={() => onChangeWorkspace('pricing')}
-            className={`flex-1 shrink-0 py-1.5 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
-              activeWorkspace === 'pricing'
-                ? 'bg-surface-3 text-ink'
-                : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            Harga
-          </button>
+          {NAV_ITEMS.map((item) => {
+            const isActive = activeWorkspace === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => onChangeWorkspace(item.id)}
+                className={`shrink-0 py-1.5 px-3 rounded-full text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                  isActive
+                    ? 'bg-ink text-white'
+                    : 'bg-app text-ink-muted hover:text-ink'
+                }`}
+              >
+                {item.shortLabel}
+              </button>
+            );
+          })}
           {isOwner && (
             <button
               type="button"
               aria-current={activeWorkspace === 'owner' ? 'page' : undefined}
               onClick={() => onChangeWorkspace('owner')}
-              className={`flex-1 shrink-0 py-1.5 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+              className={`shrink-0 py-1.5 px-3 rounded-full text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                 activeWorkspace === 'owner'
-                  ? 'bg-surface-3 text-primary-text'
-                  : 'text-ink-muted hover:text-ink'
+                  ? 'bg-brand-orange text-white'
+                  : 'bg-app text-ink-muted hover:text-ink'
               }`}
             >
               Owner

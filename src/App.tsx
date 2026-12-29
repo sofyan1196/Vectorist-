@@ -13,13 +13,14 @@ import { BatchWorkspace } from './components/BatchWorkspace';
 import { EditorToolMode } from './components/EditorCanvas';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { InspectorPanel, InspectorTab } from './components/InspectorPanel';
+import { LandingShowcase } from './components/LandingShowcase';
 import { LegalModal, LegalTab } from './components/LegalWorkspace';
 import { OwnerWorkspace } from './components/OwnerWorkspace';
 import { PalettePanel } from './components/PalettePanel';
 import { PricingWorkspace } from './components/PricingWorkspace';
 import { Studio3DWorkspace } from './components/Studio3DWorkspace';
 import { UpscaleWorkspace } from './components/UpscaleWorkspace';
-import { TopBar } from './components/TopBar';
+import { TopBar, WorkspaceId } from './components/TopBar';
 import { VectorViewport, ViewportMode } from './components/VectorViewport';
 import { hydrateVectorDocumentFromSvg } from './editor/svgHydrator';
 import { useEditorHistory } from './editor/useEditorHistory';
@@ -278,7 +279,7 @@ export default function App() {
     setLegalOpen(true);
   }, []);
   const [toolMode, setToolMode] = useState<EditorToolMode>('select');
-  const [activeWorkspace, setActiveWorkspace] = useState<'studio' | 'upscale' | 'batch' | 'aiphoto' | 'studio3d' | 'pricing' | 'owner'>('studio');
+  const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceId>('home');
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('parameters');
   const [geometrySection, setGeometrySection] = useState<GeometrySection>('menu');
   const [cornerConfirmOpen, setCornerConfirmOpen] = useState(false);
@@ -1862,10 +1863,10 @@ export default function App() {
       {isDraggingFile && (
         <div
           aria-live="polite"
-          className="fixed inset-0 z-50 pointer-events-none bg-app/75 flex items-center justify-center p-6"
+          className="fixed inset-0 z-50 pointer-events-none bg-app/80 backdrop-blur-xs flex items-center justify-center p-6"
         >
-          <div className="max-w-md w-full bg-surface-1 border-2 border-dashed border-path rounded-xl p-8 text-center shadow-[0_12px_32px_rgb(0_0_0/0.45)] space-y-3">
-            <div className="w-12 h-12 rounded-xl bg-surface-2 border border-hairline text-primary-text flex items-center justify-center mx-auto">
+          <div className="max-w-md w-full bg-surface-1 border-2 border-dashed border-brand-orange rounded-[24px] p-8 text-center shadow-[var(--shadow-float)] space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-brand-orange-soft text-[#c95212] flex items-center justify-center mx-auto">
               <Upload className="w-6 h-6" aria-hidden="true" />
             </div>
             <div className="text-base font-semibold text-ink">
@@ -1914,6 +1915,37 @@ export default function App() {
       />
 
       <main className="flex-1">
+        {/* Commercial Marketing Home (Headspace warm-paper showcase) */}
+        {activeWorkspace === 'home' && (
+          <LandingShowcase
+            onNavigateWorkspace={(ws) => {
+              setActiveWorkspace(ws);
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+            onTriggerUpload={() => {
+              setActiveWorkspace('studio');
+              fileInputRef.current?.click();
+            }}
+            onDropFile={(file) => {
+              setActiveWorkspace('studio');
+              handleFileUpload(file);
+            }}
+            onLoadSample={(sampleId) => {
+              const found = SAMPLE_IMAGES.find((s) => s.id === sampleId);
+              if (found) {
+                loadSample(found);
+                setActiveWorkspace('studio');
+                if (typeof window !== 'undefined') {
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              }
+            }}
+            onOpenLegal={openLegal}
+          />
+        )}
+
         {/* Owner-Only Admin Panel */}
         {isOwner && (
           <div className={activeWorkspace === 'owner' ? 'block' : 'hidden'}>
@@ -2072,11 +2104,11 @@ export default function App() {
           id="studio"
           className={
             activeWorkspace === 'studio'
-              ? 'max-w-[1440px] lg:max-w-none mx-auto px-4 sm:px-6 lg:px-3 pt-3 pb-6 lg:pb-3 lg:h-[calc(100dvh-52px)] lg:flex lg:flex-col'
+              ? 'max-w-[1440px] lg:max-w-none mx-auto px-4 sm:px-6 lg:px-3 pt-3 pb-6 lg:pb-3 lg:h-[calc(100dvh-64px)] lg:flex lg:flex-col'
               : 'hidden'
           }
         >
-          <h1 className="sr-only">Naysoft Tracing Vectori</h1>
+          <h2 className="sr-only">Studio Trace Vector Naysoft Tracing Vectori</h2>
           {result && (
             <div className="mb-2 flex items-center justify-end gap-3 shrink-0 flex-wrap text-xs text-ink-subtle">
               <span>Simetri: {result.stats.symmetrySummary}</span>
@@ -2254,14 +2286,14 @@ export default function App() {
               <div
                 aria-hidden="true"
                 onClick={closeMobileSheet}
-                className="md:hidden fixed inset-0 z-30 bg-black/60"
+                className="md:hidden fixed inset-0 z-30 bg-[#2d2c2b]/45"
               />
             )}
 
             <div
               className={`${
                 mobileSheetOpen
-                  ? `fixed inset-x-0 bottom-[calc(56px+env(safe-area-inset-bottom))] z-40 max-h-[60dvh] overflow-y-auto shadow-[0_12px_32px_rgb(0_0_0/0.45)] rounded-t-xl ${
+                  ? `fixed inset-x-0 bottom-[calc(56px+env(safe-area-inset-bottom))] z-40 max-h-[60dvh] overflow-y-auto shadow-[var(--shadow-float)] rounded-t-[20px] ${
                       mobileSheetClosing ? 'surface-exit' : 'surface-enter'
                     }`
                   : 'hidden'
@@ -2442,9 +2474,9 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="corner-rebuild-title"
-          className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#2d2c2b]/45 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-md bg-surface-1 border border-hairline rounded-xl shadow-[0_12px_32px_rgb(0_0_0/0.45)] p-5 space-y-4">
+          <div className="w-full max-w-md bg-surface-1 border border-hairline rounded-[20px] shadow-[var(--shadow-float)] p-6 space-y-4">
             <div className="space-y-1.5">
               <h2
                 id="corner-rebuild-title"
@@ -2478,83 +2510,209 @@ export default function App() {
         </div>
       )}
 
-      <footer className="border-t border-hairline bg-app py-6">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-ink-subtle">
-          <span>Naysoft Tracing Vectori</span>
-          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
-            <a
-              href="#studio"
-              onClick={() => setActiveWorkspace('studio')}
-              className="hover:text-ink"
-            >
-              Studio
-            </a>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveWorkspace('batch');
-                if (typeof window !== 'undefined') {
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }
-              }}
-              className="hover:text-ink cursor-pointer"
-            >
-              Batch
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveWorkspace('pricing');
-                if (typeof window !== 'undefined') {
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }
-              }}
-              className="hover:text-ink cursor-pointer"
-            >
-              Harga
-            </button>
-            {isOwner && (
+      <footer className="border-t border-hairline bg-app pt-14 pb-10">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 space-y-10">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 lg:gap-10">
+            <div className="lg:col-span-5 space-y-3">
               <button
                 type="button"
                 onClick={() => {
-                  setActiveWorkspace('owner');
+                  setActiveWorkspace('home');
                   if (typeof window !== 'undefined') {
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }
                 }}
-                className="text-primary-text hover:underline cursor-pointer"
+                className="inline-flex items-center gap-2.5 text-lg font-bold tracking-[-0.025em] text-ink cursor-pointer"
               >
-                Panel Pemilik
+                <span
+                  aria-hidden="true"
+                  className="w-6 h-6 rounded-full bg-brand-orange shrink-0 inline-block"
+                />
+                <span>Naysoft Tracing Vectori</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => openLegal('privacy')}
-              className="hover:text-ink cursor-pointer"
-            >
-              Privasi
-            </button>
-            <button
-              type="button"
-              onClick={() => openLegal('terms')}
-              className="hover:text-ink cursor-pointer"
-            >
-              Syarat Layanan
-            </button>
-            <button
-              type="button"
-              onClick={() => openLegal('refund')}
-              className="hover:text-ink cursor-pointer"
-            >
-              Pengembalian Dana
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsAboutOpen(true)}
-              className="hover:text-ink cursor-pointer"
-            >
-              About
-            </button>
+              <p className="text-[14px] text-ink-muted leading-relaxed max-w-sm">
+                Alat konversi raster ke vektor sub-piksel untuk kebutuhan sablon
+                DTF, stiker, logo, percetakan, dan mesin cutting — cepat, privat,
+                dan siap pakai langsung dari browser.
+              </p>
+              <p className="text-xs text-ink-subtle">
+                Dikelola oleh <span className="font-semibold text-ink">Sofyan Cititex Jember</span>
+              </p>
+            </div>
+
+            <div className="lg:col-span-2 space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-ink-subtle">
+                Produk
+              </h3>
+              <ul className="space-y-2.5 text-[14px] text-ink-muted">
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveWorkspace('studio');
+                      if (typeof window !== 'undefined') {
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }}
+                    className="hover:text-ink cursor-pointer"
+                  >
+                    Trace Vector
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveWorkspace('upscale');
+                      if (typeof window !== 'undefined') {
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }}
+                    className="hover:text-ink cursor-pointer"
+                  >
+                    Upscale Gambar
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveWorkspace('batch');
+                      if (typeof window !== 'undefined') {
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }}
+                    className="hover:text-ink cursor-pointer"
+                  >
+                    Batch → ZIP
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveWorkspace('aiphoto');
+                      if (typeof window !== 'undefined') {
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }}
+                    className="hover:text-ink cursor-pointer"
+                  >
+                    AI Foto
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveWorkspace('studio3d');
+                      if (typeof window !== 'undefined') {
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }}
+                    className="hover:text-ink cursor-pointer"
+                  >
+                    Studio 3D
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            <div className="lg:col-span-2 space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-ink-subtle">
+                Akun &amp; Harga
+              </h3>
+              <ul className="space-y-2.5 text-[14px] text-ink-muted">
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveWorkspace('pricing');
+                      if (typeof window !== 'undefined') {
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }}
+                    className="hover:text-ink cursor-pointer"
+                  >
+                    Paket &amp; Kredit
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryOpen(true)}
+                    className="hover:text-ink cursor-pointer"
+                  >
+                    Riwayat Cloud
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => setIsAboutOpen(true)}
+                    className="hover:text-ink cursor-pointer"
+                  >
+                    Tentang Aplikasi
+                  </button>
+                </li>
+                {isOwner && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveWorkspace('owner');
+                        if (typeof window !== 'undefined') {
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }
+                      }}
+                      className="text-primary-text font-semibold hover:underline cursor-pointer"
+                    >
+                      Panel Pemilik
+                    </button>
+                  </li>
+                )}
+              </ul>
+            </div>
+
+            <div className="lg:col-span-3 space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-ink-subtle">
+                Kepercayaan &amp; Legal
+              </h3>
+              <ul className="space-y-2.5 text-[14px] text-ink-muted">
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => openLegal('privacy')}
+                    className="hover:text-ink cursor-pointer"
+                  >
+                    Kebijakan Privasi
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => openLegal('terms')}
+                    className="hover:text-ink cursor-pointer"
+                  >
+                    Syarat Layanan
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => openLegal('refund')}
+                    className="hover:text-ink cursor-pointer"
+                  >
+                    Pengembalian Dana (7 Hari)
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="border-t border-hairline pt-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-ink-subtle">
+            <span>© {new Date().getFullYear()} Naysoft Tracing Vectori · Sofyan Cititex Jember</span>
+            <span>Trace Vector &amp; Upscale lokal berjalan langsung di browser Anda</span>
           </div>
         </div>
       </footer>

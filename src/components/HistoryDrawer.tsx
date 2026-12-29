@@ -91,11 +91,11 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Riwayat Konversi Tersimpan"
-      className="fixed inset-0 z-50 flex justify-end bg-black/65"
+      className="fixed inset-0 z-50 flex justify-end bg-[#2d2c2b]/45 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md bg-surface-1 h-full border-l border-hairline shadow-[0_12px_32px_rgb(0_0_0/0.45)] flex flex-col"
+        className="w-full max-w-md bg-surface-1 h-full border-l border-hairline shadow-[var(--shadow-float)] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-hairline flex items-center justify-between gap-3">

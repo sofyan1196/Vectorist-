@@ -140,7 +140,7 @@ export const ReferralCard: React.FC<ReferralCardProps> = ({ isSignedIn, onSignIn
             </div>
             <div>
               <div className="text-ink-subtle">Bonus Terkredit</div>
-              <div className="font-mono tabular-nums font-semibold text-emerald-300 text-sm">
+              <div className="font-mono tabular-nums font-semibold text-success text-sm">
                 +{creditedBonus} kredit
               </div>
             </div>
@@ -180,7 +180,7 @@ export const ReferralCard: React.FC<ReferralCardProps> = ({ isSignedIn, onSignIn
                 className="px-3 py-2 rounded-lg border border-hairline-strong bg-surface-1 hover:bg-surface-3 text-xs font-medium text-ink flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
               >
                 {copiedKey === 'code' ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                  <Check className="w-3.5 h-3.5 text-success" aria-hidden="true" />
                 ) : (
                   <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
@@ -202,7 +202,7 @@ export const ReferralCard: React.FC<ReferralCardProps> = ({ isSignedIn, onSignIn
                 className="px-3 py-1.5 rounded-lg border border-hairline-strong bg-surface-1 hover:bg-surface-3 text-[11px] font-medium text-ink flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-40"
               >
                 {copiedKey === 'link' ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                  <Check className="w-3.5 h-3.5 text-success" aria-hidden="true" />
                 ) : (
                   <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
@@ -222,7 +222,7 @@ export const ReferralCard: React.FC<ReferralCardProps> = ({ isSignedIn, onSignIn
                   <span className="font-mono font-semibold text-ink">{myClaim.code}</span>
                   <span
                     className={`font-medium ${
-                      myClaim.status === 'credited' ? 'text-emerald-300' : 'text-warning'
+                      myClaim.status === 'credited' ? 'text-success' : 'text-warning'
                     }`}
                   >
                     {myClaim.status === 'credited'
@@ -262,7 +262,7 @@ export const ReferralCard: React.FC<ReferralCardProps> = ({ isSignedIn, onSignIn
             {feedback && (
               <p
                 className={`text-[11px] ${
-                  feedback.kind === 'ok' ? 'text-emerald-300' : 'text-red-300'
+                  feedback.kind === 'ok' ? 'text-success' : 'text-danger'
                 }`}
               >
                 {feedback.text}

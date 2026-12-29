@@ -1076,7 +1076,7 @@ export const AiPhotoWorkspace: React.FC<AiPhotoWorkspaceProps> = ({
             {errorMsg && (
               <div
                 role="alert"
-                className="text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg p-2.5 leading-snug space-y-1.5"
+                className="text-xs text-danger bg-red-500/10 border border-red-500/30 rounded-lg p-2.5 leading-snug space-y-1.5"
               >
                 <p>{errorMsg}</p>
                 {onOpenPricing && errorMsg.includes('Kredit') && (

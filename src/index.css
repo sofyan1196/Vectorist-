@@ -1,45 +1,79 @@
 @import "tailwindcss";
 
 @theme {
-  --color-app: #141414;
-  --color-surface-1: #1C1C1C;
-  --color-surface-2: #252525;
-  --color-surface-3: #2E2E2E;
-  --color-hairline: #333333;
-  --color-hairline-strong: #6B6B6B;
-  --color-ink: #F2F2F2;
-  --color-ink-muted: #B4B4B4;
-  --color-ink-subtle: #949494;
-  --color-primary: #C4186C;
-  --color-primary-hover: #A9125B;
-  --color-primary-text: #FF7AB8;
-  --color-path: #FF4FA0;
-  --color-success: #4CC38A;
-  --color-warning: #F0B44C;
-  --color-danger: #FF7A72;
-  --font-sans: "Geist", system-ui, sans-serif;
-  --font-display: "Geist", system-ui, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, monospace;
+  /* Core warm-paper light system (Headspace-inspired) */
+  --color-app: #f9f4f2;
+  --color-surface-1: #ffffff;
+  --color-surface-2: #f2ece8;
+  --color-surface-3: #e8e0da;
+  --color-hairline: #e2ded9;
+  --color-hairline-strong: #c6c1b9;
+  --color-ink: #2d2c2b;
+  --color-ink-muted: #44423f;
+  --color-ink-subtle: #63605d;
+
+  /* Brand & action accents */
+  --color-primary: #0061ef;
+  --color-primary-hover: #0051cc;
+  --color-primary-text: #0052cc;
+  --color-path: #f47d31;
+
+  /* Semantic feedback (WCAG AA on light cream/white) */
+  --color-success: #12744a;
+  --color-warning: #9a5a00;
+  --color-danger: #c02626;
+
+  /* Headspace editorial punctuation tokens */
+  --color-brand-orange: #f47d31;
+  --color-brand-orange-soft: #fdebe0;
+  --color-sunbeam-yellow: #ffce00;
+  --color-sunbeam-deep: #f5b800;
+  --color-deep-indigo: #3b197f;
+  --color-twilight-violet: #281466;
+  --color-plum: #5f2b89;
+  --color-mauve: #8144a8;
+  --color-celeste: #00a4ff;
+  --color-charcoal: #2d2c2b;
+  --color-soft-black: #181716;
+  --color-linen: #e2ded9;
+  --color-driftwood: #c6c1b9;
+
+  /* Typography */
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Subtle warm shadow */
+  --shadow-subtle: 0 2px 0 0 rgba(65, 61, 69, 0.2);
+  --shadow-card: 0 12px 32px -12px rgba(45, 44, 43, 0.12);
+  --shadow-float: 0 20px 44px -16px rgba(45, 44, 43, 0.16);
 }
 
 @layer base {
   html {
-    color-scheme: dark;
+    color-scheme: light;
     font-family: var(--font-sans);
+    background-color: var(--color-app);
+    color: var(--color-ink);
+    font-feature-settings: "ss01" on, "cv11" on;
     scroll-behavior: smooth;
     overflow-x: clip;
   }
 
   body {
+    background-color: var(--color-app);
+    color: var(--color-ink);
     overflow-x: clip;
+    letter-spacing: -0.01em;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
+    text-wrap: balance;
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-primary-text);
+    outline: 2px solid var(--color-primary);
     outline-offset: 2px;
   }
 
@@ -59,12 +93,13 @@
   input[type="range"]::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    width: 14px;
-    height: 14px;
-    margin-top: -5px;
-    border-radius: 2px;
+    width: 15px;
+    height: 15px;
+    margin-top: -5.5px;
+    border-radius: 9999px;
     background: var(--color-primary);
-    border: 1.5px solid var(--color-ink);
+    border: 2px solid #ffffff;
+    box-shadow: 0 1px 3px rgba(45, 44, 43, 0.25);
   }
 
   input[type="range"]::-moz-range-track {
@@ -74,11 +109,12 @@
   }
 
   input[type="range"]::-moz-range-thumb {
-    width: 14px;
-    height: 14px;
-    border-radius: 2px;
+    width: 15px;
+    height: 15px;
+    border-radius: 9999px;
     background: var(--color-primary);
-    border: 1.5px solid var(--color-ink);
+    border: 2px solid #ffffff;
+    box-shadow: 0 1px 3px rgba(45, 44, 43, 0.25);
   }
 
   @media (max-width: 767px) {
@@ -88,24 +124,57 @@
   }
 }
 
+/* Signature Headspace dark pill button with grounded offset shadow */
+.btn-headspace-dark {
+  background-color: #2d2c2b;
+  color: #ffffff;
+  border-radius: 9999px;
+  box-shadow: 0 2px 0 0 rgba(65, 61, 69, 0.2);
+  transition: background-color 140ms ease, transform 120ms ease;
+}
+
+.btn-headspace-dark:hover {
+  background-color: #181716;
+}
+
+.btn-headspace-dark:active {
+  transform: translateY(1px);
+}
+
+.btn-headspace-primary {
+  background-color: #0061ef;
+  color: #ffffff;
+  border-radius: 9999px;
+  box-shadow: 0 2px 0 0 rgba(0, 62, 158, 0.22);
+  transition: background-color 140ms ease, transform 120ms ease;
+}
+
+.btn-headspace-primary:hover {
+  background-color: #0051cc;
+}
+
+.btn-headspace-primary:active {
+  transform: translateY(1px);
+}
+
 .checkerboard-bg {
   background-color: #ffffff;
   background-image:
-    linear-gradient(45deg, #e6e6e6 25%, transparent 25%),
-    linear-gradient(-45deg, #e6e6e6 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #e6e6e6 75%),
-    linear-gradient(-45deg, transparent 75%, #e6e6e6 75%);
+    linear-gradient(45deg, #ebe6e1 25%, transparent 25%),
+    linear-gradient(-45deg, #ebe6e1 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #ebe6e1 75%),
+    linear-gradient(-45deg, transparent 75%, #ebe6e1 75%);
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
 }
 
 .checkerboard-dark {
-  background-color: #1c1c1c;
+  background-color: #252423;
   background-image:
-    linear-gradient(45deg, #262626 25%, transparent 25%),
-    linear-gradient(-45deg, #262626 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #262626 75%),
-    linear-gradient(-45deg, transparent 75%, #262626 75%);
+    linear-gradient(45deg, #32302e 25%, transparent 25%),
+    linear-gradient(-45deg, #32302e 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #32302e 75%),
+    linear-gradient(-45deg, transparent 75%, #32302e 75%);
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
 }
@@ -160,11 +229,55 @@
   animation: surface-sheet-exit 150ms ease-in forwards;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .path-trace-stroke,
-  .surface-enter,
-  .surface-exit {
-    animation: none !important;
+@keyframes marquee-scroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
   }
 }
 
+.marquee-track {
+  display: flex;
+  width: max-content;
+  animation: marquee-scroll 30s linear infinite;
+  will-change: transform;
+}
+
+.marquee-wrap:hover .marquee-track {
+  animation-play-state: paused;
+}
+
+@keyframes faq-reveal {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.faq-reveal {
+  animation: faq-reveal 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .path-trace-stroke,
+  .surface-enter,
+  .surface-exit,
+  .marquee-track,
+  .faq-reveal {
+    animation: none !important;
+  }
+}
