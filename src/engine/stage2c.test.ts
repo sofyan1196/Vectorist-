@@ -322,7 +322,7 @@ test('Stage 2C JPEG lettering reduces ghost shapes significantly vs legacy', asy
   const legGhosts = countNearWhiteGhosts(leg.shapes);
   const cGhosts = countNearWhiteGhosts(r2c.shapes);
   assert.ok(
-    cGhosts < legGhosts * 0.25,
+    legGhosts === 0 ? cGhosts === 0 : cGhosts < legGhosts * 0.25,
     `Expected sharp ghost drop on JPEG lettering: legacy=${legGhosts}, 2c=${cGhosts}`
   );
   assert.ok(r2c.svg.length < leg.svg.length, 'SVG bloat must decrease on JPEG lettering');

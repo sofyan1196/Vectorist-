@@ -439,6 +439,189 @@ export function deleteLayer(
   };
 }
 
+export interface LayerBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+  cx: number;
+  cy: number;
+}
+
+function collectSegmentPoints(seg: CurveSegment): Point2D[] {
+  switch (seg.type) {
+    case 'line':
+    case 'circular_arc':
+    case 'elliptical_arc':
+      return [seg.p0, seg.p1];
+    case 'quadratic':
+      return [seg.p0, seg.p1, seg.p2];
+    case 'cubic':
+      return [seg.p0, seg.p1, seg.p2, seg.p3];
+  }
+}
+
+export function getLayerBounds(layer: VectorLayer): LayerBounds {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  const visitSegs = (segs: CurveSegment[]) => {
+    for (const seg of segs) {
+      for (const pt of collectSegmentPoints(seg)) {
+        if (pt.x < minX) minX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+    }
+  };
+
+  visitSegs(layer.outerSegs);
+  for (const hole of layer.holeSegs) visitSegs(hole);
+
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+    return { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0, cx: 0, cy: 0 };
+  }
+  const width = Math.max(0, maxX - minX);
+  const height = Math.max(0, maxY - minY);
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width,
+    height,
+    cx: (minX + maxX) * 0.5,
+    cy: (minY + maxY) * 0.5,
+  };
+}
+
+/**
+ * Translates, scales (around layer center), and/or rotates a VectorLayer cleanly,
+ * preserving undo/redo immutability and respecting layer lock.
+ */
+export function transformLayer(
+  doc: VectorDocument,
+  layerId: string,
+  params: {
+    dx?: number;
+    dy?: number;
+    scaleX?: number;
+    scaleY?: number;
+    rotateDeg?: number;
+  }
+): VectorDocument {
+  const target = doc.layers.find((l) => l.id === layerId);
+  if (!target || target.locked) return doc;
+
+  const dx = Number.isFinite(params.dx) ? Number(params.dx) : 0;
+  const dy = Number.isFinite(params.dy) ? Number(params.dy) : 0;
+  const sx =
+    Number.isFinite(params.scaleX) && Number(params.scaleX) > 0.05
+      ? Number(params.scaleX)
+      : 1;
+  const sy =
+    Number.isFinite(params.scaleY) && Number(params.scaleY) > 0.05
+      ? Number(params.scaleY)
+      : 1;
+  const rotDeg = Number.isFinite(params.rotateDeg) ? Number(params.rotateDeg) : 0;
+
+  if (dx === 0 && dy === 0 && sx === 1 && sy === 1 && rotDeg === 0) {
+    return doc;
+  }
+
+  const bounds = getLayerBounds(target);
+  const rad = (rotDeg * Math.PI) / 180;
+  const cosR = Math.cos(rad);
+  const sinR = Math.sin(rad);
+
+  const mapPoint = (pt: Point2D): Point2D => {
+    const lx = (pt.x - bounds.cx) * sx;
+    const ly = (pt.y - bounds.cy) * sy;
+    const rx = lx * cosR - ly * sinR;
+    const ry = lx * sinR + ly * cosR;
+    const next: Point2D = {
+      x: bounds.cx + rx + dx,
+      y: bounds.cy + ry + dy,
+    };
+    if (pt.isCorner !== undefined) next.isCorner = pt.isCorner;
+    return next;
+  };
+
+  const mapSegs = (segs: CurveSegment[]): CurveSegment[] =>
+    segs.map((seg) => {
+      switch (seg.type) {
+        case 'line':
+          return { type: 'line', p0: mapPoint(seg.p0), p1: mapPoint(seg.p1) };
+        case 'quadratic':
+          return {
+            type: 'quadratic',
+            p0: mapPoint(seg.p0),
+            p1: mapPoint(seg.p1),
+            p2: mapPoint(seg.p2),
+          };
+        case 'cubic':
+          return {
+            type: 'cubic',
+            p0: mapPoint(seg.p0),
+            p1: mapPoint(seg.p1),
+            p2: mapPoint(seg.p2),
+            p3: mapPoint(seg.p3),
+          };
+        case 'circular_arc':
+          if (Math.abs(sx - sy) < 1e-4) {
+            const center = mapPoint({ x: seg.cx, y: seg.cy });
+            return {
+              ...seg,
+              p0: mapPoint(seg.p0),
+              p1: mapPoint(seg.p1),
+              r: Math.max(0.1, seg.r * sx),
+              cx: center.x,
+              cy: center.y,
+            };
+          }
+          return {
+            type: 'elliptical_arc',
+            p0: mapPoint(seg.p0),
+            p1: mapPoint(seg.p1),
+            rx: Math.max(0.1, seg.r * sx),
+            ry: Math.max(0.1, seg.r * sy),
+            xAxisRotation: rotDeg,
+            largeArc: seg.largeArc,
+            sweep: seg.sweep,
+          };
+        case 'elliptical_arc':
+          return {
+            ...seg,
+            p0: mapPoint(seg.p0),
+            p1: mapPoint(seg.p1),
+            rx: Math.max(0.1, seg.rx * sx),
+            ry: Math.max(0.1, seg.ry * sy),
+            xAxisRotation: seg.xAxisRotation + rotDeg,
+          };
+      }
+    });
+
+  return {
+    ...doc,
+    layers: doc.layers.map((layer) => {
+      if (layer.id !== layerId) return layer;
+      return {
+        ...layer,
+        areaPx: Math.max(1, layer.areaPx * sx * sy),
+        flattenParameterized: true,
+        parameterized: null,
+        outerSegs: mapSegs(layer.outerSegs),
+        holeSegs: layer.holeSegs.map(mapSegs),
+      };
+    }),
+  };
+}
+
 export type NodeHandleRole = 'anchor' | 'cp1' | 'cp2';
 
 /**

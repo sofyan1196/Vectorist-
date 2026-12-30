@@ -1599,11 +1599,11 @@ function taubinSmoothRing(
     }
   }
 
-  const isStaircased = (unpinnedCount >= 8 && zigzagCount / unpinnedCount >= 0.18) || sampleScale >= 2;
+  const isStaircased = unpinnedCount >= 8 && zigzagCount / unpinnedCount >= 0.18;
 
   // Arc-length-weighted non-shrinking Taubin smoothing:
-  // - Standard 10 gentle passes on clean AA edges
-  // - Extended 22 clamped passes when aliased staircases / JPEG teeth or 2x super-sampling are active
+  // - Standard 10 gentle passes on clean AA / flat-restored edges (preserves sharp corners)
+  // - Extended 22 clamped passes only when aliased staircases / JPEG teeth are actually present
   let current = aaRing.map((p) => ({ ...p }));
   const taubinFactors = isStaircased
     ? [
@@ -1751,10 +1751,10 @@ function detectCorners(
     return curr;
   };
 
-  // Scale smoothing passes and chord arms by sampleScale so 2x supersampled rasters don't pin 2px staircases
+  // Keep fine-scale relaxation gentle so sharp typography corners (T, E, U) are not rounded off at 2x
   const sc = Math.max(1, sampleScale);
-  const work1 = relaxRing(pts, sc > 1 ? 2 : 1);
-  const work2 = relaxRing(work1, sc > 1 ? 2 : 1);
+  const work1 = relaxRing(pts, 1);
+  const work2 = relaxRing(work1, 1);
   const work4 = relaxRing(work2, sc > 1 ? 3 : 2);
 
   let perimPx = 0;

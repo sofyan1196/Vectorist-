@@ -4,6 +4,7 @@ import { traceCenterlineStrokes } from './centerline';
 import { oklabColorDistance, rgbaToOklab } from './colorSpace';
 import { generateEpsVector } from './exporters/epsExporter';
 import { generatePdfVector } from './exporters/pdfExporter';
+import { classifyRasterImage } from './imageClassifier';
 import { DEFAULT_CONFIG, VectorizerConfig } from './types';
 import { evaluateReconstructionAccuracy } from './validationMetrics';
 import { vectorizeImageData } from './vectorizer';
@@ -390,3 +391,56 @@ test('low-quality JPG logo collapses noise-split shades and mosquito specks unde
   assert.ok(res.stats.outputShapes <= 12, `Expected <= 12 shapes on restored JPG logo, got ${res.stats.outputShapes}`);
   assert.ok(res.svg.length < 16000, `Expected compact SVG < 16KB on restored JPG logo, got ${res.svg.length} bytes`);
 });
+
+test('JPEG dark-overshoot crust collapses to 2 colors, flat B&W classifies as line_drawing, and centerline prunes 2px spurs', () => {
+  const w = 160, h = 120;
+  const buf = makeBuf(w, h, 255, 255, 254);
+
+  // Dark ink block (#111211) surrounded by 1px JPEG dark-overshoot crust (#030403)
+  for (let y = 24; y < 96; y++) {
+    for (let x = 28; x < 132; x++) {
+      const isCrust = y === 24 || y === 95 || x === 28 || x === 131;
+      if (isCrust) {
+        setPx(buf, w, h, x, y, 3, 4, 3);
+      } else {
+        setPx(buf, w, h, x, y, 17, 18, 17);
+      }
+    }
+  }
+  // White cutout inside to simulate stencil letter counter
+  for (let y = 44; y < 76; y++) {
+    for (let x = 56; x < 104; x++) {
+      setPx(buf, w, h, x, y, 255, 255, 254);
+    }
+  }
+
+  const cls = classifyRasterImage(buf, w, h);
+  assert.equal(cls.category, 'line_drawing', `Expected line_drawing, got ${cls.category}`);
+
+  const cfg = cloneConfig();
+  const res = vectorizeImageData(buf, w, h, cfg);
+  assert.equal(res.palette.length, 2, `Expected 2 colors after absorbing dark overshoot crust, got ${res.palette.length}`);
+  assert.ok(res.shapes.length <= 4, `Expected <= 4 shapes, got ${res.shapes.length}`);
+
+  // Thick horizontal line with a short 2px pixel bump should not spawn extra spur branches
+  const clBuf = makeBuf(120, 80, 255, 255, 255);
+  for (let x = 16; x <= 104; x++) {
+    for (let y = 37; y <= 43; y++) {
+      setPx(clBuf, 120, 80, x, y, 15, 23, 42);
+    }
+  }
+  for (let y = 34; y <= 36; y++) {
+    for (let x = 58; x <= 60; x++) {
+      setPx(clBuf, 120, 80, x, y, 15, 23, 42);
+    }
+  }
+  const cl = traceCenterlineStrokes(clBuf, 120, 80);
+  assert.ok(cl.strokes.length >= 1 && cl.strokes.length <= 2, `Expected 1-2 horizontal segments with spur pruned, got ${cl.strokes.length}`);
+  for (const s of cl.strokes) {
+    const p0 = s.points[0];
+    const pN = s.points[s.points.length - 1];
+    assert.ok(Math.hypot(pN.x - p0.x, pN.y - p0.y) >= 35, 'No short spur stroke should remain');
+    assert.ok(Math.abs(p0.y - 40.5) <= 2 && Math.abs(pN.y - 40.5) <= 2, 'Remaining segments must lie on horizontal axis');
+  }
+});
+

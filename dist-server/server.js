@@ -37,6 +37,516 @@ function createFallbackMlStatus(message) {
   };
 }
 
+// src/engine/svgSecurity.ts
+var MAX_SVG_BYTES = 2 * 1024 * 1024;
+var MAX_VECTOR_PRIMITIVES = 12e3;
+var VECTOR_PRIMITIVE_TAGS = /* @__PURE__ */ new Set([
+  "path",
+  "polygon",
+  "rect",
+  "circle",
+  "ellipse",
+  "polyline",
+  "line"
+]);
+var FORBIDDEN_TAGS = /* @__PURE__ */ new Set([
+  "script",
+  "foreignobject",
+  "iframe",
+  "object",
+  "embed",
+  "audio",
+  "video",
+  "canvas",
+  "applet",
+  "meta",
+  "link"
+]);
+var UNSUPPORTED_EDITOR_TAGS = /* @__PURE__ */ new Set([
+  "lineargradient",
+  "radialgradient",
+  "filter",
+  "clippath",
+  "mask",
+  "pattern",
+  "text",
+  "tspan",
+  "use",
+  "symbol",
+  "marker",
+  "style",
+  "animate",
+  "animatetransform"
+]);
+var VOID_OR_AUTO_CLOSE_SKIP = /* @__PURE__ */ new Set();
+var EXTERNAL_URL_RE = /(https?:\/\/|\/\/|ftp:\/\/|javascript:|vbscript:|data:text\/html)/i;
+var EMBEDDED_RASTER_RE = /data:image\/(png|jpe?g|gif|webp|bmp|tiff|ico)/i;
+var DOCTYPE_ENTITY_RE = /<!\s*(DOCTYPE|ENTITY)\b/i;
+var SVG_BLOCK_RE = /<svg\b[\s\S]*?<\/svg>/i;
+var PATH_TOKEN_RE = /[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?/g;
+var VALID_PATH_COMMANDS = new Set("MLHVCSQTAZmlhvcsqtaz".split(""));
+function byteLengthUtf8(text) {
+  if (typeof TextEncoder !== "undefined") {
+    return new TextEncoder().encode(text).length;
+  }
+  return Buffer.byteLength(text, "utf8");
+}
+function normalizeSvgNamespacePrefix(raw) {
+  if (!/<\/?svg:/i.test(raw)) return raw;
+  return raw.replace(/<(\/?)svg:/gi, "<$1").replace(/\bxmlns:svg="http:\/\/www\.w3\.org\/2000\/svg"/gi, 'xmlns="http://www.w3.org/2000/svg"');
+}
+function extractSvgFragment(raw) {
+  if (typeof raw !== "string" || !raw.trim()) {
+    throw new Error("Output SVG kosong.");
+  }
+  const normalized = normalizeSvgNamespacePrefix(raw);
+  const match = normalized.match(SVG_BLOCK_RE);
+  if (!match) {
+    throw new Error("Markup tidak mengandung blok <svg>...</svg> yang utuh.");
+  }
+  return match[0].trim();
+}
+function validateSvgPathD(d) {
+  const clean = d.trim();
+  if (!clean) {
+    throw new Error("Elemen <path> memiliki atribut d yang kosong.");
+  }
+  if (/\b(nan|infinity)\b/i.test(clean)) {
+    throw new Error("Atribut d pada <path> mengandung nilai NaN/Infinity yang tidak valid.");
+  }
+  const tokens = clean.match(PATH_TOKEN_RE);
+  if (!tokens || tokens.length === 0) {
+    throw new Error("Atribut d pada <path> tidak memiliki perintah geometri yang valid.");
+  }
+  const leftover = clean.replace(PATH_TOKEN_RE, "").replace(/[\s,]+/g, "");
+  if (leftover.length > 0) {
+    throw new Error(
+      `Atribut d pada <path> mengandung karakter tidak valid: "${leftover.slice(0, 24)}".`
+    );
+  }
+  if (tokens[0] !== "M" && tokens[0] !== "m") {
+    throw new Error("Atribut d pada <path> harus diawali perintah M atau m.");
+  }
+  for (const tok of tokens) {
+    if (tok.length === 1 && /^[a-zA-Z]$/.test(tok) && !VALID_PATH_COMMANDS.has(tok)) {
+      throw new Error(`Perintah SVG path tidak dikenal: "${tok}".`);
+    }
+  }
+}
+function parseAttributes(attrString) {
+  const attrs = [];
+  const attrRe = /([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let m;
+  let matchedSegments = 0;
+  let coveredChars = 0;
+  while ((m = attrRe.exec(attrString)) !== null) {
+    matchedSegments++;
+    coveredChars += m[0].length;
+    attrs.push({
+      name: m[1],
+      value: m[2] ?? m[3] ?? ""
+    });
+  }
+  const quoteCount = (attrString.match(/["']/g) ?? []).length;
+  if (matchedSegments === 0 && quoteCount > 0) {
+    throw new Error("Atribut XML SVG tidak terformat dengan benar.");
+  }
+  if (attrString.trim().length > 0 && coveredChars === 0) {
+    throw new Error(`Atribut XML SVG rusak: "${attrString.trim().slice(0, 32)}".`);
+  }
+  return attrs;
+}
+function extractDimensions(svgAttrs) {
+  const map = new Map(svgAttrs.map((a) => [a.name.toLowerCase(), a.value]));
+  const vbRaw = map.get("viewbox");
+  let width = 0;
+  let height = 0;
+  if (vbRaw) {
+    const nums = vbRaw.trim().split(/[\s,]+/).map((n) => Number(n));
+    if (nums.length === 4 && Number.isFinite(nums[2]) && Number.isFinite(nums[3])) {
+      width = Math.max(1, Math.round(nums[2]));
+      height = Math.max(1, Math.round(nums[3]));
+    }
+  }
+  if (!width) {
+    const wNum = Number((map.get("width") ?? "").replace(/[^0-9.]/g, ""));
+    width = Number.isFinite(wNum) && wNum > 0 ? Math.round(wNum) : 512;
+  }
+  if (!height) {
+    const hNum = Number((map.get("height") ?? "").replace(/[^0-9.]/g, ""));
+    height = Number.isFinite(hNum) && hNum > 0 ? Math.round(hNum) : 512;
+  }
+  return { width, height, hasViewBox: Boolean(vbRaw) };
+}
+function assertSafeSvg(rawSvg, options = {}) {
+  const pureVector = options.pureVector ?? true;
+  const maxBytes = options.maxBytes ?? MAX_SVG_BYTES;
+  const svg = extractSvgFragment(rawSvg);
+  const byteSize = byteLengthUtf8(svg);
+  if (byteSize > maxBytes) {
+    throw new Error(
+      `Ukuran SVG (${byteSize} byte) melebihi batas maksimal ${Math.round(maxBytes / 1024)} KB.`
+    );
+  }
+  if (DOCTYPE_ENTITY_RE.test(svg)) {
+    throw new Error("Deklarasi DOCTYPE atau ENTITY pada SVG diblokir demi keamanan XML.");
+  }
+  const stripped = svg.replace(/<!--[\s\S]*?-->/g, "").replace(/<\?[\s\S]*?\?>/g, "");
+  const stack = [];
+  let rootSeen = false;
+  let rootClosed = false;
+  let primitiveCount = 0;
+  let hasEmbeddedRaster = false;
+  const unsupportedSeen = /* @__PURE__ */ new Set();
+  const unsupportedElements = [];
+  const warnings = [];
+  let dims = { width: 512, height: 512, hasViewBox: false };
+  const tokenRe = /<\/?([a-zA-Z_][\w:.-]*)([^>]*)>|([^<]+)/g;
+  let cursor = 0;
+  let m;
+  while ((m = tokenRe.exec(stripped)) !== null) {
+    if (m.index !== cursor) {
+      throw new Error("Struktur XML SVG rusak atau memiliki tag tidak tertutup.");
+    }
+    cursor = tokenRe.lastIndex;
+    const fullToken = m[0];
+    const rawTag = m[1];
+    const rawAttrAndClose = m[2] ?? "";
+    const textContent = m[3];
+    if (textContent !== void 0) {
+      if (EXTERNAL_URL_RE.test(textContent)) {
+        throw new Error("Konten teks SVG mengandung URL eksternal atau skrip berbahaya.");
+      }
+      continue;
+    }
+    const isClosing = fullToken.startsWith("</");
+    const localTag = rawTag.includes(":") ? rawTag.split(":").slice(1).join(":").toLowerCase() : rawTag.toLowerCase();
+    if (isClosing) {
+      if (stack.length === 0) {
+        throw new Error(`Tag penutup </${rawTag}> tidak memiliki pasangan pembuka.`);
+      }
+      const expected = stack.pop();
+      if (expected !== localTag) {
+        throw new Error(
+          `Struktur XML SVG tidak seimbang: diharapkan </${expected}>, ditemukan </${localTag}>.`
+        );
+      }
+      if (stack.length === 0 && localTag === "svg") {
+        rootClosed = true;
+      }
+      continue;
+    }
+    if (rootClosed) {
+      throw new Error("Ditemukan elemen XML setelah tag penutup </svg>.");
+    }
+    const selfClosing = rawAttrAndClose.trimEnd().endsWith("/");
+    const attrPart = selfClosing ? rawAttrAndClose.replace(/\/\s*$/, "") : rawAttrAndClose;
+    if (attrPart.includes("<")) {
+      throw new Error('Tag XML SVG mengandung karakter "<" tidak valid.');
+    }
+    if (FORBIDDEN_TAGS.has(localTag)) {
+      throw new Error(`Elemen berbahaya <${localTag}> diblokir dari SVG.`);
+    }
+    if (localTag === "image") {
+      hasEmbeddedRaster = true;
+      if (pureVector) {
+        throw new Error(
+          "Mode pure vector menolak elemen raster <image> di dalam SVG."
+        );
+      }
+    }
+    if (UNSUPPORTED_EDITOR_TAGS.has(localTag) && !unsupportedSeen.has(localTag)) {
+      unsupportedSeen.add(localTag);
+      unsupportedElements.push(localTag);
+    }
+    const attrs = parseAttributes(attrPart);
+    if (!rootSeen) {
+      if (localTag !== "svg") {
+        throw new Error("Elemen root SVG harus berupa <svg>.");
+      }
+      rootSeen = true;
+      dims = extractDimensions(attrs);
+    }
+    for (const attr of attrs) {
+      const attrNameLower = attr.name.toLowerCase();
+      const attrLocal = attrNameLower.includes(":") ? attrNameLower.split(":").slice(1).join(":") : attrNameLower;
+      if (attrLocal.startsWith("on")) {
+        throw new Error(
+          `Event handler inline "${attr.name}" diblokir dari SVG demi keamanan.`
+        );
+      }
+      const isXmlns = attrNameLower === "xmlns" || attrNameLower.startsWith("xmlns:");
+      if (!isXmlns && EXTERNAL_URL_RE.test(attr.value)) {
+        throw new Error(
+          `URL eksternal atau skrip berbahaya pada atribut "${attr.name}" diblokir.`
+        );
+      }
+      if (EMBEDDED_RASTER_RE.test(attr.value)) {
+        hasEmbeddedRaster = true;
+        if (pureVector) {
+          throw new Error(
+            "Mode pure vector menolak gambar raster PNG/JPG yang disematkan (data:image/*)."
+          );
+        }
+      }
+      if (localTag === "path" && attrLocal === "d") {
+        validateSvgPathD(attr.value);
+      }
+    }
+    if (VECTOR_PRIMITIVE_TAGS.has(localTag)) {
+      primitiveCount++;
+      if (primitiveCount > MAX_VECTOR_PRIMITIVES) {
+        throw new Error(
+          `Jumlah objek vektor (${primitiveCount}) melebihi batas aman (${MAX_VECTOR_PRIMITIVES}).`
+        );
+      }
+      if (localTag === "path" && !attrs.some((a) => a.name.toLowerCase() === "d")) {
+        throw new Error("Elemen <path> wajib memiliki atribut d.");
+      }
+    }
+    if (!selfClosing && !VOID_OR_AUTO_CLOSE_SKIP.has(localTag)) {
+      stack.push(localTag);
+    } else if (localTag === "svg" && selfClosing) {
+      rootClosed = true;
+    }
+  }
+  if (cursor !== stripped.length) {
+    throw new Error("XML SVG mengandung fragmen tag tidak lengkap atau rusak.");
+  }
+  if (!rootSeen || stack.length > 0 || !rootClosed) {
+    throw new Error("Struktur XML <svg> tidak lengkap atau ada tag yang belum ditutup.");
+  }
+  if (pureVector && primitiveCount === 0) {
+    throw new Error(
+      "SVG mode pure vector wajib memiliki minimal satu objek vektor (<path>, <polygon>, <rect>, <circle>, dll.)."
+    );
+  }
+  let normalizedSvg = svg;
+  if (!/\bxmlns\s*=/i.test(normalizedSvg.slice(0, normalizedSvg.indexOf(">") + 1))) {
+    normalizedSvg = normalizedSvg.replace(
+      /^<svg\b/i,
+      '<svg xmlns="http://www.w3.org/2000/svg"'
+    );
+  }
+  if (!dims.hasViewBox) {
+    normalizedSvg = normalizedSvg.replace(
+      /^<svg\b/i,
+      `<svg viewBox="0 0 ${dims.width} ${dims.height}"`
+    );
+    warnings.push("ViewBox default ditambahkan otomatis agar kanvas editor sinkron.");
+  }
+  if (unsupportedElements.length > 0) {
+    warnings.push(
+      `Elemen berikut belum didukung penuh oleh editor layer dan dapat dilewati saat diedit per-layer: ${unsupportedElements.map((t) => `<${t}>`).join(", ")}.`
+    );
+  }
+  return {
+    svg: normalizedSvg,
+    primitiveCount,
+    hasEmbeddedRaster,
+    vectorOnly: !hasEmbeddedRaster && primitiveCount > 0,
+    unsupportedElements,
+    warnings,
+    width: dims.width,
+    height: dims.height
+  };
+}
+function validateAndSanitizeSvg(rawSvg, options = {}) {
+  try {
+    const res = assertSafeSvg(rawSvg, options);
+    return { valid: true, ...res };
+  } catch (err) {
+    return {
+      valid: false,
+      svg: "",
+      error: err instanceof Error ? err.message : "SVG gagal melewati validasi keamanan.",
+      primitiveCount: 0,
+      hasEmbeddedRaster: false,
+      vectorOnly: false,
+      unsupportedElements: [],
+      warnings: [],
+      width: 0,
+      height: 0
+    };
+  }
+}
+
+// src/services/aiVectorizerHelpers.ts
+var MAX_AI_VECTOR_IMAGE_BYTES = 10 * 1024 * 1024;
+var DEFAULT_AI_VECTOR_TIMEOUT_MS = 9e4;
+var DATA_URL_MIME_RE = /^data:image\/(png|jpeg|jpg|webp);base64,/i;
+function detectImageFormatFromBytes(bytes) {
+  if (bytes.length < 12) return null;
+  if (bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) {
+    return "image/png";
+  }
+  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) {
+    return "image/jpeg";
+  }
+  if (bytes[0] === 82 && bytes[1] === 73 && bytes[2] === 70 && bytes[3] === 70 && bytes[8] === 87 && bytes[9] === 69 && bytes[10] === 66 && bytes[11] === 80) {
+    return "image/webp";
+  }
+  return null;
+}
+function validateAiVectorizeInput(body) {
+  if (!body || typeof body !== "object") {
+    return { ok: false, status: 400, error: "Payload permintaan JSON tidak valid." };
+  }
+  const obj = body;
+  const rawImage = obj.imageBase64;
+  if (typeof rawImage !== "string" || rawImage.trim().length < 16) {
+    return { ok: false, status: 400, error: "Data gambar imageBase64 tidak ditemukan." };
+  }
+  const trimmed = rawImage.trim();
+  if (trimmed.length > 145e5) {
+    return {
+      ok: false,
+      status: 413,
+      error: "Ukuran gambar melebihi batas maksimal 10 MB."
+    };
+  }
+  const dataUrlMatch = trimmed.match(DATA_URL_MIME_RE);
+  if (trimmed.startsWith("data:") && !dataUrlMatch) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Format gambar tidak didukung. Hanya PNG, JPG/JPEG, dan WebP yang diizinkan."
+    };
+  }
+  const cleanB64 = trimmed.replace(DATA_URL_MIME_RE, "");
+  if (!/^[A-Za-z0-9+/=\r\n]+$/.test(cleanB64)) {
+    return { ok: false, status: 400, error: "Encoding base64 gambar tidak valid." };
+  }
+  const bytes = Buffer.from(cleanB64, "base64");
+  if (bytes.length === 0 || bytes.length > MAX_AI_VECTOR_IMAGE_BYTES) {
+    return {
+      ok: false,
+      status: 413,
+      error: "Ukuran gambar kosong atau melebihi batas maksimal 10 MB."
+    };
+  }
+  const detectedMime = detectImageFormatFromBytes(bytes);
+  if (!detectedMime) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Berkas bukan gambar PNG, JPG, atau WebP yang valid."
+    };
+  }
+  const rawMaxLen = Number(obj.maxLength ?? 2048);
+  const maxLength = Number.isFinite(rawMaxLen) ? Math.max(256, Math.min(8192, Math.round(rawMaxLen))) : 2048;
+  const outputMode = obj.outputMode === "editable_svg" ? "editable_svg" : "pure_vector";
+  return {
+    ok: true,
+    value: {
+      imageBase64: `data:${detectedMime};base64,${bytes.toString("base64")}`,
+      mimeType: detectedMime,
+      byteLength: bytes.length,
+      maxLength,
+      outputMode
+    }
+  };
+}
+function buildVectorSpaceStatusFromHealth(params) {
+  if (!params.configured) {
+    return {
+      configured: false,
+      available: false,
+      modelLoaded: false,
+      gpuAvailable: false,
+      model: "starvector/starvector-1b-im2svg",
+      device: null,
+      message: "VECTOR_SPACE_URL belum dikonfigurasi. Anda tetap bisa memakai Classic Vectorizer lokal."
+    };
+  }
+  if (!params.reachable) {
+    return {
+      configured: true,
+      available: false,
+      modelLoaded: false,
+      gpuAvailable: false,
+      model: "starvector/starvector-1b-im2svg",
+      device: null,
+      message: params.httpStatus ? `Vector Space merespons HTTP ${params.httpStatus}. Pastikan Space aktif dan tidak error.` : "Tidak dapat terhubung ke Vector Space (Hugging Face Space mungkin sedang tidur atau URL salah)."
+    };
+  }
+  const p = params.healthPayload ?? {};
+  const isCombinedMlSpace = "checkpoint_loaded" in p || "upscale_loaded" in p || "has_vectorize" in p || "starvector_lazy" in p;
+  const hasVectorize = Boolean(p.has_vectorize ?? !isCombinedMlSpace);
+  if (!hasVectorize) {
+    return {
+      configured: true,
+      available: false,
+      modelLoaded: false,
+      gpuAvailable: Boolean(p.gpu_available),
+      model: "starvector/starvector-1b-im2svg",
+      device: typeof p.device === "string" ? p.device : null,
+      message: "Space ML terhubung, namun pembaruan endpoint /v1/vectorize (StarVector 1B) belum di-upload ke Space tersebut. Classic Vectorizer tetap aktif."
+    };
+  }
+  const model = typeof p.starvector_model === "string" && p.starvector_model.trim() ? p.starvector_model.trim() : typeof p.model === "string" && p.model.trim() ? p.model.trim() : "starvector/starvector-1b-im2svg";
+  const starvectorLazy = Boolean(p.starvector_lazy);
+  const modelLoaded = Boolean(p.starvector_loaded ?? p.model_loaded);
+  const gpuAvailable = Boolean(p.gpu_available);
+  const device = typeof p.device === "string" ? p.device : null;
+  const loadErr = typeof p.starvector_error === "string" && p.starvector_error.trim() ? p.starvector_error.trim() : typeof p.error === "string" && p.error.trim() ? p.error.trim() : null;
+  let message;
+  if (loadErr) {
+    message = `Space terhubung, namun model StarVector bermasalah: ${loadErr}`;
+  } else if (!modelLoaded && starvectorLazy) {
+    message = `Model ${model} siap di Space (lazy-load: otomatis dimuat saat tombol AI Vectorize dijalankan).`;
+  } else if (!modelLoaded) {
+    message = "Space terhubung, namun model StarVector 1B belum termuat.";
+  } else if (!gpuAvailable) {
+    message = `Model ${model} termuat (${device ?? "cpu"}), menunggu slot ZeroGPU / GPU CUDA.`;
+  } else {
+    message = `Model ${model} aktif pada ${device ?? "cuda"} dan siap memvektorisasi.`;
+  }
+  return {
+    configured: true,
+    available: hasVectorize && !loadErr,
+    modelLoaded,
+    gpuAvailable,
+    model,
+    device,
+    message
+  };
+}
+function processUpstreamVectorizeResponse(upstreamJson, outputMode) {
+  const rawSvg = typeof upstreamJson.svg === "string" ? upstreamJson.svg : "";
+  if (!rawSvg.trim()) {
+    return {
+      ok: false,
+      status: 502,
+      error: "Hugging Face Space tidak mengembalikan data SVG."
+    };
+  }
+  const pureVector = outputMode === "pure_vector";
+  const check = validateAndSanitizeSvg(rawSvg, { pureVector });
+  if (!check.valid) {
+    return {
+      ok: false,
+      status: 422,
+      error: check.error ?? "Output SVG gagal melewati validasi keamanan."
+    };
+  }
+  return {
+    ok: true,
+    data: {
+      svg: check.svg,
+      model: typeof upstreamJson.model === "string" && upstreamJson.model.trim() ? upstreamJson.model.trim() : "starvector/starvector-1b-im2svg",
+      device: typeof upstreamJson.device === "string" && upstreamJson.device.trim() ? upstreamJson.device.trim() : "cuda",
+      editable: Boolean(upstreamJson.editable ?? true),
+      vectorOnly: check.vectorOnly,
+      primitiveCount: check.primitiveCount,
+      width: check.width,
+      height: check.height,
+      warnings: check.warnings,
+      unsupportedElements: check.unsupportedElements
+    }
+  };
+}
+
 // src/services/paymentHelpers.ts
 import crypto from "crypto";
 
@@ -336,6 +846,25 @@ function buildMlUpstreamHeaders(extra) {
   }
   return headers;
 }
+function resolveVectorSpaceTarget() {
+  const dedicated = validateMlInferenceBaseUrl(process.env.VECTOR_SPACE_URL);
+  if (dedicated) {
+    return { url: dedicated, usingMlFallback: false };
+  }
+  const shared = validateMlInferenceBaseUrl(process.env.ML_INFERENCE_URL);
+  return { url: shared, usingMlFallback: Boolean(shared) };
+}
+function buildVectorSpaceHeaders(extra, usingMlFallback = false) {
+  const headers = {
+    Accept: "application/json",
+    ...extra
+  };
+  const spaceToken = process.env.VECTOR_SPACE_TOKEN?.trim() || (usingMlFallback ? process.env.ML_INFERENCE_SECRET?.trim() : "");
+  if (spaceToken) {
+    headers.Authorization = `Bearer ${spaceToken}`;
+  }
+  return headers;
+}
 var RATE_LIMIT_WINDOW_MS = 10 * 60 * 1e3;
 var RATE_LIMIT_MAX_REQUESTS = 10;
 function createRateLimiter(maxRequests, windowMs) {
@@ -396,7 +925,13 @@ async function startServer() {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     const hasKey = Boolean(apiKey && apiKey !== "MY_GEMINI_API_KEY");
     const hasMlUrl = Boolean(validateMlInferenceBaseUrl(process.env.ML_INFERENCE_URL));
-    res.type("application/json").json({ ok: true, hasApiKey: hasKey, hasMlInference: hasMlUrl });
+    const hasVectorSpaceUrl = Boolean(resolveVectorSpaceTarget().url);
+    res.type("application/json").json({
+      ok: true,
+      hasApiKey: hasKey,
+      hasMlInference: hasMlUrl,
+      hasAiVectorizer: hasVectorSpaceUrl
+    });
   });
   const probeOptional3dSpace = async () => {
     const url3d = validateMlInferenceBaseUrl(process.env.ML_3D_URL);
@@ -912,6 +1447,123 @@ async function startServer() {
       });
     }
   });
+  app.get("/api/vectorize/ai/status", async (_req, res) => {
+    const { url: spaceUrl, usingMlFallback } = resolveVectorSpaceTarget();
+    if (!spaceUrl) {
+      res.type("application/json").json(
+        buildVectorSpaceStatusFromHealth({
+          configured: false,
+          reachable: false
+        })
+      );
+      return;
+    }
+    try {
+      const target = new URL("/health", spaceUrl);
+      const upstream = await fetch(target.toString(), {
+        method: "GET",
+        signal: AbortSignal.timeout(8e3),
+        headers: buildVectorSpaceHeaders(void 0, usingMlFallback)
+      });
+      if (!upstream.ok) {
+        res.type("application/json").json(
+          buildVectorSpaceStatusFromHealth({
+            configured: true,
+            reachable: false,
+            httpStatus: upstream.status
+          })
+        );
+        return;
+      }
+      const payload = await upstream.json();
+      res.type("application/json").json(
+        buildVectorSpaceStatusFromHealth({
+          configured: true,
+          reachable: true,
+          healthPayload: payload
+        })
+      );
+    } catch {
+      res.type("application/json").json(
+        buildVectorSpaceStatusFromHealth({
+          configured: true,
+          reachable: false
+        })
+      );
+    }
+  });
+  app.post("/api/vectorize/ai", requireFirebaseAuth, heavyApiRateLimiter, async (req, res) => {
+    const validated = validateAiVectorizeInput(req.body);
+    if (!validated.ok) {
+      res.status(validated.status).type("application/json").json({
+        errorCode: "INVALID_IMAGE_INPUT",
+        error: validated.error
+      });
+      return;
+    }
+    const { url: spaceUrl, usingMlFallback } = resolveVectorSpaceTarget();
+    if (!spaceUrl) {
+      res.status(503).type("application/json").json({
+        errorCode: "VECTOR_SPACE_NOT_CONFIGURED",
+        error: "VECTOR_SPACE_URL / ML_INFERENCE_URL belum dikonfigurasi di server. Gunakan Classic Vectorizer lokal atau hubungkan Hugging Face Space terlebih dahulu."
+      });
+      return;
+    }
+    const rawTimeout = Number(process.env.VECTOR_SPACE_TIMEOUT_MS || DEFAULT_AI_VECTOR_TIMEOUT_MS);
+    const timeoutMs = Number.isFinite(rawTimeout) ? Math.max(1e4, Math.min(18e4, Math.round(rawTimeout))) : DEFAULT_AI_VECTOR_TIMEOUT_MS;
+    try {
+      const target = new URL("/v1/vectorize", spaceUrl);
+      const upstream = await fetch(target.toString(), {
+        method: "POST",
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: buildVectorSpaceHeaders(
+          {
+            "Content-Type": "application/json"
+          },
+          usingMlFallback
+        ),
+        body: JSON.stringify({
+          image_base64: validated.value.imageBase64,
+          max_length: validated.value.maxLength,
+          output_mode: validated.value.outputMode
+        })
+      });
+      const rawText = await upstream.text();
+      let payload = {};
+      try {
+        payload = JSON.parse(rawText);
+      } catch {
+        payload = {};
+      }
+      if (!upstream.ok) {
+        const detail = upstream.status === 404 ? "Endpoint /v1/vectorize belum ditemukan di Space Hugging Face. Upload pembaruan file ml/hf_space/ (app.py, requirements.txt, svg_security.py) ke Space Anda lalu Restart Space." : typeof payload.detail === "string" && payload.detail.trim() ? payload.detail.trim() : `Space Hugging Face merespons HTTP ${upstream.status}.`;
+        const mappedStatus = upstream.status === 503 || upstream.status === 429 || upstream.status === 404 ? 503 : upstream.status === 422 ? 422 : upstream.status === 401 || upstream.status === 403 ? 502 : 502;
+        res.status(mappedStatus).type("application/json").json({
+          errorCode: upstream.status === 404 ? "VECTOR_ENDPOINT_NOT_DEPLOYED" : upstream.status === 503 ? "GPU_OR_MODEL_UNAVAILABLE" : upstream.status === 401 || upstream.status === 403 ? "SPACE_AUTH_FAILED" : "VECTOR_INFERENCE_FAILED",
+          error: upstream.status === 401 || upstream.status === 403 ? "Autentikasi ke Vector Space gagal. Periksa VECTOR_SPACE_TOKEN di konfigurasi server." : detail
+        });
+        return;
+      }
+      const checked = processUpstreamVectorizeResponse(
+        payload,
+        validated.value.outputMode
+      );
+      if (!checked.ok) {
+        res.status(checked.status).type("application/json").json({
+          errorCode: "SVG_SECURITY_REJECTED",
+          error: checked.error
+        });
+        return;
+      }
+      res.type("application/json").json(checked.data);
+    } catch (err) {
+      const isTimeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError" || /timeout|aborted/i.test(err.message));
+      res.status(isTimeout ? 504 : 502).type("application/json").json({
+        errorCode: isTimeout ? "INFERENCE_TIMEOUT" : "SPACE_CONNECTION_FAILED",
+        error: isTimeout ? `Inferensi StarVector 1B melewati batas waktu (${Math.round(timeoutMs / 1e3)} detik). Coba gambar yang lebih sederhana atau gunakan Classic Vectorizer.` : "Gagal terhubung ke Hugging Face Vector Space. Pastikan Space berjalan."
+      });
+    }
+  });
   app.post("/api/ai/analyze", requireFirebaseAuth, heavyApiRateLimiter, async (req, res) => {
     const ai = getGeminiClient();
     if (!ai) {
@@ -949,7 +1601,10 @@ Tugas Anda:
    - max_colors: gunakan 0 (otomatis) untuk menjaga seluruh warna asli pada ilustrasi/stiker multi-warna, atau tentukan angka tepat (misal 2 atau 3) untuk logo/tipografi dua-warna yang mengalami halo warna campuran JPEG agar tepi teks bersih
    - min_area_px: 0.125 untuk gambar bersih, atau 1.5-3.0 untuk gambar bergerigi/pecah/artefak JPEG
    - palette_tolerance: 12-22 untuk gambar bersih/ilustrasi (agar warna mirip seperti putih vs krem tidak tergabung), 28-40 untuk gambar kompresi/JPEG dengan halo tepi
-   - restoration_mode: 'off' (gambar vektor/bersih sangat tajam), 'light' (anti-aliasing kasar/tepi bergerigi ringan), atau 'strong' (gambar pecah/resolusi rendah/artefak JPEG/tepi bergerigi parah)
+   - restoration_mode: 'off' (gambar vektor/bersih sangat tajam), 'light' (anti-aliasing kasar/tepi bergerigi ringan), 'strong' (gambar pecah/resolusi rendah/artefak JPEG/tepi bergerigi parah), atau 'flat' (ilustrasi datar dengan transisi warna halus)
+   - color_mode: 'full_color' (ilustrasi kaya warna), 'limited_color' (logo/DTF/sablon warna terbatas 2-16), 'grayscale' (abu-abu), 'monochrome' (hitam-putih stiker/cutting/CNC), atau 'pure_outline' (garis sketsa/outline saja)
+   - detail_level: 'low' (sederhana/logo tegas/stiker besar), 'medium' (seimbang untuk kebanyakan logo & sablon), atau 'high' (ilustrasi detail/maskot/tipografi halus)
+   - path_optimization: 'minimal' (presisi tinggi, pertahankan detail mikro), 'balanced' (seimbang ukuran file & bentuk), atau 'aggressive' (ringkas node maksimum untuk plotter cutting/stiker/logo bersih)
    - curve_error_tolerance: 0.35-0.48 untuk presisi tajam, 0.55-0.85 untuk meratakan kurva huruf/tepi yang bergerigi
    - shape_stacking: 'cutouts' atau 'stacked'
    - flatten_parameterized: boolean
@@ -1007,6 +1662,9 @@ Tugas Anda:
                       min_area_px: { type: Type.NUMBER },
                       palette_tolerance: { type: Type.INTEGER },
                       restoration_mode: { type: Type.STRING },
+                      color_mode: { type: Type.STRING },
+                      detail_level: { type: Type.STRING },
+                      path_optimization: { type: Type.STRING },
                       curve_error_tolerance: { type: Type.NUMBER },
                       shape_stacking: { type: Type.STRING },
                       flatten_parameterized: { type: Type.BOOLEAN },
@@ -1018,6 +1676,9 @@ Tugas Anda:
                       "min_area_px",
                       "palette_tolerance",
                       "restoration_mode",
+                      "color_mode",
+                      "detail_level",
+                      "path_optimization",
                       "curve_error_tolerance",
                       "shape_stacking",
                       "flatten_parameterized",
@@ -1059,7 +1720,10 @@ Tugas Anda:
       if (lastErr) throw lastErr;
       const rawParsed = JSON.parse(responseText);
       const rawRec = rawParsed.recommendedConfig ?? {};
-      const restMode = rawRec.restoration_mode === "light" || rawRec.restoration_mode === "strong" ? rawRec.restoration_mode : "off";
+      const restMode = rawRec.restoration_mode === "light" || rawRec.restoration_mode === "strong" || rawRec.restoration_mode === "flat" ? rawRec.restoration_mode : "off";
+      const colorMode = rawRec.color_mode === "limited_color" || rawRec.color_mode === "grayscale" || rawRec.color_mode === "monochrome" || rawRec.color_mode === "pure_outline" ? rawRec.color_mode : "full_color";
+      const detailLevel = rawRec.detail_level === "low" || rawRec.detail_level === "high" ? rawRec.detail_level : "medium";
+      const pathOptimization = rawRec.path_optimization === "minimal" || rawRec.path_optimization === "aggressive" ? rawRec.path_optimization : "balanced";
       const stacking = rawRec.shape_stacking === "stacked" ? "stacked" : "cutouts";
       const preset = rawRec.curve_preset === "illustrator" || rawRec.curve_preset === "cad" ? rawRec.curve_preset : "full";
       const normalized = {
@@ -1083,6 +1747,9 @@ Tugas Anda:
             Math.min(96, Math.round(Number(rawRec.palette_tolerance ?? 24) || 24))
           ),
           restoration_mode: restMode,
+          color_mode: colorMode,
+          detail_level: detailLevel,
+          path_optimization: pathOptimization,
           curve_error_tolerance: Math.max(
             0.2,
             Math.min(1.5, Number(rawRec.curve_error_tolerance ?? 0.45) || 0.45)

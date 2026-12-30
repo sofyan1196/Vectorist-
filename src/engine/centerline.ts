@@ -342,18 +342,28 @@ function extractSkeletonChains(
       if (curr === startIdx) break;
     }
 
-    if (rawIdx.length < 3) return null;
+    if (rawIdx.length < 5) return null;
 
-    const isClosed = rawIdx.length >= 5 && rawIdx[0] === rawIdx[rawIdx.length - 1];
-    const pts: Point2D[] = rawIdx.map((idx) => ({
-      x: (idx % width) + 0.5,
-      y: Math.floor(idx / width) + 0.5,
-    }));
+    const isClosed = rawIdx[0] === rawIdx[rawIdx.length - 1];
+    const startDeg = degree[rawIdx[0]];
+    const endDeg = degree[rawIdx[rawIdx.length - 1]];
 
     // Average local stroke width = 2 * mean distance transform along chain
     const widths = rawIdx.map((idx) => Math.max(0.5, dist[idx] * 2));
     widths.sort((a, b) => a - b);
     const strokeWidth = widths[Math.floor(widths.length * 0.5)] || 1.5;
+
+    // Prune short dead-end spur twigs caused by pixel bumps or serif corners
+    const isJunctionSpur =
+      !isClosed && ((startDeg >= 3 && endDeg === 1) || (startDeg === 1 && endDeg >= 3));
+    if (isJunctionSpur && rawIdx.length < Math.max(8, Math.round(strokeWidth * 1.8))) {
+      return null;
+    }
+
+    const pts: Point2D[] = rawIdx.map((idx) => ({
+      x: (idx % width) + 0.5,
+      y: Math.floor(idx / width) + 0.5,
+    }));
 
     const simplified = rdpSimplify(pts, Math.max(0.35, simplifyTol));
     if (simplified.length < 2) return null;

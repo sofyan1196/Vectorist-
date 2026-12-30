@@ -54,6 +54,11 @@ import {
   MlInferenceGuidance,
   MlServiceStatus,
 } from '../services/mlInferenceClient';
+import {
+  AiVectorizerOutputMode,
+  AiVectorizeResponse,
+  AiVectorizerStatus,
+} from '../services/aiVectorizerClient';
 import { CornerPanel } from './CornerPanel';
 import { EditorToolMode } from './EditorCanvas';
 import { LayerPanel } from './LayerPanel';
@@ -115,6 +120,19 @@ interface InspectorPanelProps {
   onEndCornerDrag?: () => void;
   onResetCornerEdit?: () => void;
   onCloseMobileSheet?: () => void;
+  vectorEngineMode?: 'classic' | 'ai';
+  appliedVectorEngine?: 'classic' | 'ai';
+  onChangeVectorEngineMode?: (mode: 'classic' | 'ai') => void;
+  aiVectorizerStatus?: AiVectorizerStatus | null;
+  aiVectorLoading?: boolean;
+  aiVectorError?: string | null;
+  aiVectorResult?: AiVectorizeResponse | null;
+  onRunAiVectorize?: (options: {
+    maxLength: number;
+    outputMode: AiVectorizerOutputMode;
+  }) => void;
+  onApplyAiVectorToEditor?: () => void;
+  onUseClassicVectorizerFallback?: () => void;
 }
 
 const CURVE_LABELS: Record<CurvePrimitiveType, string> = {
@@ -168,9 +186,23 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onEndCornerDrag,
   onResetCornerEdit,
   onCloseMobileSheet,
+  vectorEngineMode = 'classic',
+  appliedVectorEngine = 'classic',
+  onChangeVectorEngineMode,
+  aiVectorizerStatus,
+  aiVectorLoading = false,
+  aiVectorError,
+  aiVectorResult,
+  onRunAiVectorize,
+  onApplyAiVectorToEditor,
+  onUseClassicVectorizerFallback,
 }) => {
   const [internalActiveTab, setInternalActiveTab] =
     useState<InspectorTab>('parameters');
+  const [aiVectorMaxLength, setAiVectorMaxLength] = useState<number>(2048);
+  const [aiVectorOutputMode, setAiVectorOutputMode] =
+    useState<AiVectorizerOutputMode>('pure_vector');
+  const [aiAppliedFeedback, setAiAppliedFeedback] = useState(false);
   const activeTab = controlledActiveTab ?? internalActiveTab;
   const setActiveTab = (tab: InspectorTab) => {
     setInternalActiveTab(tab);
@@ -506,6 +538,50 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         </div>
 
       <div className="p-4 flex flex-col gap-5">
+        {onChangeVectorEngineMode && (
+          <div className="p-2.5 rounded-lg bg-surface-2 border border-hairline space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-ink">Engine Vectorizer</span>
+              <span className="font-mono text-xs text-ink-subtle">
+                Aktif: {appliedVectorEngine === 'ai' ? 'AI StarVector' : 'Classic'}
+              </span>
+            </div>
+            <div
+              role="group"
+              aria-label="Pilih mode engine vectorization"
+              className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-surface-1 border border-hairline"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeVectorEngineMode('classic');
+                  if (activeTab === 'ai') setActiveTab('parameters');
+                }}
+                className={`py-1.5 px-2 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  vectorEngineMode === 'classic'
+                    ? 'bg-surface-3 text-ink font-semibold'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                Classic Vectorizer
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeVectorEngineMode('ai');
+                  setActiveTab('ai');
+                }}
+                className={`py-1.5 px-2 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  vectorEngineMode === 'ai'
+                    ? 'bg-primary text-white font-semibold'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                AI Vectorizer
+              </button>
+            </div>
+          </div>
+        )}
         {activeTab === 'warna' && palettePanel}
         {(activeTab === 'latar' || activeTab === 'palet' || activeTab === 'geometri') && toolPanel}
         {activeTab === 'parameters' && (
@@ -1435,6 +1511,207 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
         {activeTab === 'ai' && (
           <div className="flex flex-col gap-4">
+            <div className="p-3.5 rounded-lg bg-surface-2 border border-hairline-strong space-y-3 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-ink">
+                    AI Image → Editable SVG
+                  </h3>
+                  <p className="text-xs font-mono text-ink-subtle mt-0.5">
+                    {aiVectorizerStatus?.model ?? 'starvector/starvector-1b-im2svg'}
+                  </p>
+                </div>
+                <span
+                  data-testid="ai-vectorizer-status-label"
+                  className={`font-mono text-xs font-semibold px-2 py-0.5 rounded shrink-0 border ${
+                    aiVectorizerStatus?.available && aiVectorizerStatus?.modelLoaded
+                      ? 'bg-surface-1 text-success border-success/40'
+                      : aiVectorizerStatus?.configured
+                        ? 'bg-surface-1 text-warning border-warning/40'
+                        : 'bg-surface-1 text-ink-muted border-hairline'
+                  }`}
+                >
+                  {aiVectorizerStatus?.available && aiVectorizerStatus?.modelLoaded
+                    ? `Aktif · ${aiVectorizerStatus.device ?? 'cuda'}`
+                    : aiVectorizerStatus?.configured
+                      ? 'Belum Siap'
+                      : 'Space Belum Diset'}
+                </span>
+              </div>
+
+              <p className="text-xs text-ink-muted leading-relaxed">
+                {aiVectorizerStatus?.message ??
+                  'Menggunakan StarVector 1B di Hugging Face Space khusus untuk menghasilkan pure editable SVG dari PNG/JPG.'}
+              </p>
+
+              <div className="p-2 rounded bg-surface-1 border border-hairline text-xs text-ink-muted leading-relaxed">
+                Cakupan Tahap 1: Optimal untuk logo, ikon, tipografi, diagram, dan grafis datar. Foto alamiah/gradasi kompleks masih disarankan memakai <span className="font-semibold text-ink">Classic Vectorizer</span>.
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label
+                    htmlFor="ai-vector-output-mode"
+                    className="block text-xs font-medium text-ink-muted mb-1"
+                  >
+                    Mode Output
+                  </label>
+                  <select
+                    id="ai-vector-output-mode"
+                    value={aiVectorOutputMode}
+                    onChange={(e) =>
+                      setAiVectorOutputMode(e.target.value as AiVectorizerOutputMode)
+                    }
+                    className="w-full px-2 py-1.5 text-xs font-mono bg-surface-1 border border-hairline-strong rounded-lg text-ink"
+                  >
+                    <option value="pure_vector">Pure Vector (Tanpa Raster)</option>
+                    <option value="editable_svg">Editable SVG Standar</option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="ai-vector-max-length"
+                    className="block text-xs font-medium text-ink-muted mb-1"
+                  >
+                    Panjang Token
+                  </label>
+                  <select
+                    id="ai-vector-max-length"
+                    value={aiVectorMaxLength}
+                    onChange={(e) => setAiVectorMaxLength(Number(e.target.value))}
+                    className="w-full px-2 py-1.5 text-xs font-mono bg-surface-1 border border-hairline-strong rounded-lg text-ink"
+                  >
+                    <option value={1024}>1024 token (Cepat)</option>
+                    <option value={2048}>2048 token (Standar)</option>
+                    <option value={3072}>3072 token (Detail)</option>
+                  </select>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                data-testid="btn-ai-vectorize"
+                disabled={aiVectorLoading || !onRunAiVectorize}
+                onClick={() => {
+                  setAiAppliedFeedback(false);
+                  onRunAiVectorize?.({
+                    maxLength: aiVectorMaxLength,
+                    outputMode: aiVectorOutputMode,
+                  });
+                }}
+                className="w-full py-2.5 px-4 bg-primary hover:bg-primary-hover disabled:bg-surface-3 disabled:text-ink-subtle disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                {aiVectorLoading
+                  ? 'Memproses AI Vectorize (StarVector 1B)...'
+                  : 'AI Vectorize'}
+              </button>
+
+              {aiVectorLoading && (
+                <div
+                  role="status"
+                  className="p-2.5 rounded-lg bg-surface-1 border border-primary/40 text-xs text-ink-muted flex items-center gap-2"
+                >
+                  <span className="w-2.5 h-2.5 rounded-full bg-primary animate-pulse shrink-0" />
+                  <span>Menghubungi Space StarVector 1B &amp; memvalidasi keamanan SVG...</span>
+                </div>
+              )}
+
+              {aiVectorError && !aiVectorLoading && (
+                <div
+                  role="alert"
+                  data-testid="ai-vectorize-error"
+                  className="p-2.5 rounded-lg bg-surface-1 border border-danger/50 text-xs space-y-2"
+                >
+                  <div className="text-danger font-medium leading-relaxed">
+                    {aiVectorError}
+                  </div>
+                  {onUseClassicVectorizerFallback && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUseClassicVectorizerFallback();
+                        setActiveTab('parameters');
+                      }}
+                      className="w-full py-1.5 px-2.5 rounded-lg bg-surface-2 hover:bg-surface-3 border border-hairline-strong text-ink font-semibold cursor-pointer"
+                    >
+                      Jalankan Classic Vectorizer (Hasil Classic Vectorizer)
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {aiVectorResult?.active && aiVectorResult.svg && !aiVectorLoading && (
+                <div
+                  data-testid="ai-vectorize-result"
+                  className="pt-2.5 border-t border-hairline space-y-2.5"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-ink">
+                      Preview Hasil SVG ({aiVectorResult.primitiveCount ?? 0} objek vektor)
+                    </span>
+                    <span className="font-mono text-ink-muted">
+                      {aiVectorResult.device ?? 'cuda'} ·{' '}
+                      {aiVectorResult.vectorOnly ? 'Pure Vector' : 'SVG'}
+                    </span>
+                  </div>
+
+                  <div className="checkerboard-bg border border-hairline rounded-lg p-2 flex items-center justify-center max-h-44 overflow-hidden">
+                    <img
+                      src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+                        aiVectorResult.svg
+                      )}`}
+                      alt="Preview SVG hasil AI Vectorizer StarVector 1B"
+                      className="max-h-36 w-auto object-contain"
+                    />
+                  </div>
+
+                  <div className="font-mono text-xs text-ink-muted">
+                    Model: {aiVectorResult.model} · Editable: {aiVectorResult.editable ? 'Ya' : 'Tidak'}
+                  </div>
+
+                  {((aiVectorResult.unsupportedElements?.length ?? 0) > 0 ||
+                    (aiVectorResult.warnings?.length ?? 0) > 0) && (
+                    <div
+                      role="status"
+                      className="p-2 rounded bg-surface-1 border border-warning/50 text-xs text-warning leading-relaxed"
+                    >
+                      {aiVectorResult.warnings?.join(' ')}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="btn-apply-ai-to-editor"
+                      disabled={!onApplyAiVectorToEditor}
+                      onClick={() => {
+                        onApplyAiVectorToEditor?.();
+                        setAiAppliedFeedback(true);
+                      }}
+                      className="py-2 px-3 bg-primary hover:bg-primary-hover text-white text-xs font-semibold rounded-lg cursor-pointer"
+                    >
+                      {aiAppliedFeedback ? 'Diterapkan ke Editor ✓' : 'Apply to Editor'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="btn-download-ai-svg"
+                      onClick={() =>
+                        handleDownload(
+                          aiVectorResult.svg!,
+                          'vektoris-starvector.svg',
+                          'image/svg+xml'
+                        )
+                      }
+                      className="inline-flex items-center justify-center gap-1 py-2 px-3 bg-surface-1 hover:bg-surface-3 border border-hairline-strong text-ink text-xs font-semibold rounded-lg cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download SVG</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div>
               <h3 className="text-sm font-semibold text-ink mb-1">
                 Analisis Struktur AI Vision

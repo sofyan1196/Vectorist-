@@ -1264,6 +1264,249 @@ export function segmentImageColors(
     }
   }
 
+  // 2d. JPEG Edge-Overshoot & Near-Duplicate Minor Shade Absorption:
+  // Catches artifacts that Stage 2c intentionally misses:
+  //  - Dark/light JPEG overshoot crusts (e.g. #030403 wrapping #111211 line art) that sit
+  //    OUTSIDE the [A, B] blend segment (non-monotonic endpoint overshoot) with ~0% 5x5 core.
+  //  - Near-duplicate minor shades (e.g. #25114F beside #251257, dRGB=8) split by darkBoost
+  //    or JPEG ringing when auto-detecting palette colors at moderate+ tolerance.
+  if (finalCentroids.length >= 2 && tolerance >= 10) {
+    const lockedLabelSet2d = new Set<number>();
+    for (let lid = 0; lid < finalHexes.length; lid++) {
+      const rgba = hexToRgba(finalHexes[lid]);
+      if (
+        paletteRules.some(
+          (r) =>
+            (r.locked || r.action === 'remap' || r.action === 'merge') &&
+            (r.targetHex === finalHexes[lid] ||
+              argbDistance(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance))
+        )
+      ) {
+        lockedLabelSet2d.add(lid);
+      }
+    }
+
+    const rDeep2d = 2 * scaleStep;
+    const coreCount2d = new Int32Array(finalHexes.length);
+    for (let y = rDeep2d; y < height - rDeep2d; y++) {
+      const row = y * width;
+      for (let x = rDeep2d; x < width - rDeep2d; x++) {
+        const i = row + x;
+        const lid = labelMap[i];
+        if (lid < 0) continue;
+        let allSame = true;
+        for (let d = 1; d <= rDeep2d; d++) {
+          if (
+            labelMap[i + d] !== lid ||
+            labelMap[i - d] !== lid ||
+            labelMap[i + d * width] !== lid ||
+            labelMap[i - d * width] !== lid
+          ) {
+            allSame = false;
+            break;
+          }
+        }
+        if (allSame) {
+          const diagD = scaleStep;
+          if (
+            labelMap[(y - diagD) * width + (x - diagD)] === lid &&
+            labelMap[(y - diagD) * width + (x + diagD)] === lid &&
+            labelMap[(y + diagD) * width + (x - diagD)] === lid &&
+            labelMap[(y + diagD) * width + (x + diagD)] === lid
+          ) {
+            coreCount2d[lid]++;
+          }
+        }
+      }
+    }
+
+    const countBefore2d = new Int32Array(counts);
+    const isAnchor = new Uint8Array(finalHexes.length);
+    let anchorCount = 0;
+    for (let lid = 0; lid < finalHexes.length; lid++) {
+      const c = countBefore2d[lid];
+      if (c <= 0 || finalCentroids[lid].a < 200) continue;
+      if (
+        lockedLabelSet2d.has(lid) ||
+        coreCount2d[lid] >= Math.max(24, Math.floor(c * 0.25))
+      ) {
+        isAnchor[lid] = 1;
+        anchorCount++;
+      }
+    }
+
+    if (anchorCount >= 1) {
+      // Build 4-neighbor inter-label contact matrix
+      const numLabels = finalHexes.length;
+      const contacts = new Map<number, Map<number, number>>();
+      const addContact = (a: number, b: number) => {
+        if (a === b || a < 0 || b < 0) return;
+        let mA = contacts.get(a);
+        if (!mA) {
+          mA = new Map<number, number>();
+          contacts.set(a, mA);
+        }
+        mA.set(b, (mA.get(b) || 0) + 1);
+        let mB = contacts.get(b);
+        if (!mB) {
+          mB = new Map<number, number>();
+          contacts.set(b, mB);
+        }
+        mB.set(a, (mB.get(a) || 0) + 1);
+      };
+
+      for (let y = 0; y < height; y++) {
+        const row = y * width;
+        for (let x = 0; x < width; x++) {
+          const i = row + x;
+          const l = labelMap[i];
+          if (l < 0) continue;
+          if (x + 1 < width) {
+            const lr = labelMap[i + 1];
+            if (lr >= 0 && lr !== l) addContact(l, lr);
+          }
+          if (y + 1 < height) {
+            const ld = labelMap[i + width];
+            if (ld >= 0 && ld !== l) addContact(l, ld);
+          }
+        }
+      }
+
+      const lumaOf = (c: RgbaColor) => 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+      const rgbDistOf = (a: RgbaColor, b: RgbaColor) =>
+        Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
+
+      const mergeTarget = new Int32Array(numLabels);
+      for (let i = 0; i < numLabels; i++) mergeTarget[i] = i;
+
+      const resolveRoot = (id: number): number => {
+        let cur = id;
+        while (mergeTarget[cur] !== cur) cur = mergeTarget[cur];
+        return cur;
+      };
+
+      // Pass A: Zero-deep-core JPEG edge-overshoot ribbons (e.g. #030403 on #111211,
+      // #1C1A13/#14120C/#0F0D06/#050301 on #24231F, #22062D/#23051F/#1D0A42 on #251257).
+      const proxLimit = Math.max(28, tolerance * 1.65);
+      for (let iter = 0; iter < 5; iter++) {
+        let mergedAny = false;
+        for (let lid = 0; lid < numLabels; lid++) {
+          if (mergeTarget[lid] !== lid || isAnchor[lid] || lockedLabelSet2d.has(lid)) continue;
+          const cCount = countBefore2d[lid];
+          if (cCount <= 0 || cCount > nonEmptyPixels * 0.08) continue;
+          const cc = finalCentroids[lid];
+          if (cc.a < 200) continue;
+          const coreRatio = coreCount2d[lid] / Math.max(1, cCount);
+          if (coreRatio > 0.05) continue;
+
+          const nbMap = contacts.get(lid);
+          if (!nbMap || nbMap.size === 0) continue;
+
+          // Aggregate border contacts by resolved root label
+          const rootContacts = new Map<number, number>();
+          let totalBorder = 0;
+          for (const [nbId, cnt] of nbMap.entries()) {
+            const rootNb = resolveRoot(nbId);
+            if (rootNb === lid) continue;
+            totalBorder += cnt;
+            rootContacts.set(rootNb, (rootContacts.get(rootNb) || 0) + cnt);
+          }
+          if (totalBorder === 0) continue;
+
+          const lumaC = lumaOf(cc);
+          let bestAnchor = -1;
+          let bestDist = Infinity;
+          for (const [rootNb, cnt] of rootContacts.entries()) {
+            if (!isAnchor[rootNb]) continue;
+            const contactRatio = cnt / totalBorder;
+            if (contactRatio < 0.2) continue;
+            const ca = finalCentroids[rootNb];
+            const dRgb = rgbDistOf(cc, ca);
+            const lumaA = lumaOf(ca);
+            const isCloseRgb = dRgb <= proxLimit;
+            const isDarkInkOvershoot =
+              lumaC <= 52 &&
+              lumaA <= 58 &&
+              Math.abs(lumaC - lumaA) <= 24 &&
+              dRgb <= 68;
+            if ((isCloseRgb || isDarkInkOvershoot) && dRgb < bestDist) {
+              bestDist = dRgb;
+              bestAnchor = rootNb;
+            }
+          }
+
+          if (bestAnchor >= 0) {
+            mergeTarget[lid] = bestAnchor;
+            mergedAny = true;
+          }
+        }
+        if (!mergedAny) break;
+      }
+
+      // Pass B: Near-duplicate minor shades (auto-palette only, tolerance >= 12).
+      // Collapses slight JPEG shade splits like #25114F -> #251257 (dRGB=8) or
+      // #FDC211 -> #FEC805 (dRGB=13.5) without touching distinct dark/cream pairs (dRGB >= 29).
+      if (maxColors === 0 && tolerance >= 12) {
+        const dupLimit = Math.min(18, tolerance * 0.78);
+        for (let lid = 0; lid < numLabels; lid++) {
+          if (mergeTarget[lid] !== lid || lockedLabelSet2d.has(lid)) continue;
+          const cCount = countBefore2d[lid];
+          if (cCount <= 0) continue;
+          const cc = finalCentroids[lid];
+          if (cc.a < 200) continue;
+
+          const nbMap = contacts.get(lid);
+          if (!nbMap || nbMap.size === 0) continue;
+          let totalBorder = 0;
+          const rootContacts = new Map<number, number>();
+          for (const [nbId, cnt] of nbMap.entries()) {
+            const rootNb = resolveRoot(nbId);
+            if (rootNb === lid) continue;
+            totalBorder += cnt;
+            rootContacts.set(rootNb, (rootContacts.get(rootNb) || 0) + cnt);
+          }
+          if (totalBorder === 0) continue;
+
+          let bestAnchor = -1;
+          let bestDist = Infinity;
+          for (const [rootNb, cnt] of rootContacts.entries()) {
+            if (!isAnchor[rootNb] || rootNb === lid) continue;
+            if (cCount > countBefore2d[rootNb] * 0.12) continue;
+            if (cnt / totalBorder < 0.25) continue;
+            const dRgb = rgbDistOf(cc, finalCentroids[rootNb]);
+            if (dRgb <= dupLimit && dRgb < bestDist) {
+              bestDist = dRgb;
+              bestAnchor = rootNb;
+            }
+          }
+          if (bestAnchor >= 0) {
+            mergeTarget[lid] = bestAnchor;
+          }
+        }
+      }
+
+      // Apply merged label remapping if any fake color was absorbed
+      let anyRemapped = false;
+      const finalMergeRoot = new Int32Array(numLabels);
+      for (let i = 0; i < numLabels; i++) {
+        const r = resolveRoot(i);
+        finalMergeRoot[i] = r;
+        if (r !== i) anyRemapped = true;
+      }
+      if (anyRemapped) {
+        counts.fill(0);
+        for (let i = 0; i < totalPixels; i++) {
+          const lid = labelMap[i];
+          if (lid >= 0) {
+            const nextL = finalMergeRoot[lid];
+            labelMap[i] = nextL;
+            counts[nextL]++;
+          }
+        }
+      }
+    }
+  }
+
   // Refine finalHexes toward exact mean of interior opaque pixels (unless overridden by an explicit palette rule)
   if (finalHexes.length > 0) {
     const hasExplicitRule = finalHexes.map((hex) => {

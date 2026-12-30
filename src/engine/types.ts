@@ -478,7 +478,7 @@ export const DEFAULT_CONFIG: VectorizerConfig = {
     monochrome_threshold: -1,
     palette: [],
     shapes: {
-      min_area_px: 1.5,
+      min_area_px: 2.0,
     },
   },
   output: {

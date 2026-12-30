@@ -67,7 +67,7 @@ export function classifyRasterImage(
   const totalPx = Math.max(1, width * height);
   const step = Math.max(1, Math.floor(Math.sqrt(totalPx / 9000)));
 
-  const colorBins = new Set<number>();
+  const colorBins = new Map<number, number>();
   let opaqueSamples = 0;
   let transparentSamples = 0;
   let darkInkSamples = 0;
@@ -76,6 +76,8 @@ export function classifyRasterImage(
   let gradEdges = 0;
   let sharpEdges = 0;
   let totalEdges = 0;
+  let flatInteriorSamples = 0;
+  let neighborChecks = 0;
 
   for (let y = 0; y < height; y += step) {
     for (let x = 0; x < width; x += step) {
@@ -92,7 +94,8 @@ export function classifyRasterImage(
       const b = data[idx + 2];
 
       // 4-bit per channel bin (~4096 max bins) for fast color complexity estimation
-      colorBins.add(((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4));
+      const bin = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+      colorBins.set(bin, (colorBins.get(bin) ?? 0) + 1);
 
       const maxC = Math.max(r, g, b);
       const minC = Math.min(r, g, b);
@@ -110,6 +113,10 @@ export function classifyRasterImage(
         const dy =
           Math.abs(r - data[id]) + Math.abs(g - data[id + 1]) + Math.abs(b - data[id + 2]);
         const grad = Math.max(dx, dy);
+        neighborChecks++;
+        if (grad <= 6) {
+          flatInteriorSamples++;
+        }
         if (grad >= 2) {
           totalEdges++;
           if (grad >= 95) {
@@ -125,6 +132,25 @@ export function classifyRasterImage(
   const allSamples = Math.max(1, opaqueSamples + transparentSamples);
   const opaqueDenom = Math.max(1, opaqueSamples);
   const uniqueColorEstimate = colorBins.size;
+  const domThreshold = Math.max(4, Math.floor(opaqueSamples * 0.004));
+  let dominantColorCount = 0;
+  let dominantMass = 0;
+  for (const cnt of colorBins.values()) {
+    if (cnt >= domThreshold) {
+      dominantColorCount++;
+      dominantMass += cnt;
+    }
+  }
+  const dominantMassRatio = dominantMass / opaqueDenom;
+  const flatInteriorRatio = neighborChecks > 0 ? flatInteriorSamples / neighborChecks : 1;
+  // JPEG compression adds dozens of tiny ringing bins around flat ink edges; require high dominant-bin mass so smooth continuous gradients stay classified as photograph
+  const isFlatPaletteArtwork =
+    dominantColorCount >= 1 &&
+    dominantColorCount <= 16 &&
+    dominantMassRatio >= 0.78 &&
+    flatInteriorRatio >= 0.5;
+  const effectiveColors = isFlatPaletteArtwork ? dominantColorCount : uniqueColorEstimate;
+
   const transparencyRatio = transparentSamples / allSamples;
   const edgeSharpnessRatio = totalEdges > 0 ? sharpEdges / totalEdges : 1;
   const gradientRatio = totalEdges > 0 ? gradEdges / totalEdges : 0;
@@ -135,11 +161,11 @@ export function classifyRasterImage(
   let category: ImageCategory = 'flat_illustration';
   let confidence = 0.7;
 
-  if (saturationMean < 0.08 && uniqueColorEstimate <= 26 && darkInkRatio >= 0.05) {
+  if (saturationMean < 0.08 && effectiveColors <= 26 && darkInkRatio >= 0.05) {
     category = 'line_drawing';
     confidence = 0.88;
   } else if (
-    uniqueColorEstimate <= 16 &&
+    effectiveColors <= 16 &&
     edgeSharpnessRatio >= 0.55 &&
     darkInkRatio >= 0.12 &&
     saturationMean < 0.25 &&
@@ -148,24 +174,33 @@ export function classifyRasterImage(
     category = 'typography';
     confidence = 0.82;
   } else if (
+    !isFlatPaletteArtwork &&
     uniqueColorEstimate >= 120 &&
     (gradientRatio >= 0.42 || edgeSharpnessRatio < 0.25)
   ) {
     category = 'photograph';
     confidence = 0.86;
-  } else if (uniqueColorEstimate >= 75 && gradientRatio >= 0.28) {
+  } else if (!isFlatPaletteArtwork && uniqueColorEstimate >= 75 && gradientRatio >= 0.28) {
     category = 'ai_artwork';
     confidence = 0.76;
   } else if (
-    uniqueColorEstimate <= 24 &&
+    effectiveColors <= 24 &&
     (transparencyRatio >= 0.12 || edgeSharpnessRatio >= 0.62)
   ) {
     category = 'logo';
     confidence = 0.84;
-  } else if (highSatRatio >= 0.35 && uniqueColorEstimate >= 8 && uniqueColorEstimate <= 45) {
+  } else if (
+    highSatRatio >= 0.35 &&
+    ((isFlatPaletteArtwork && dominantColorCount >= 3) ||
+      (uniqueColorEstimate >= 8 && uniqueColorEstimate <= 45))
+  ) {
     category = 'tshirt_graphic';
     confidence = 0.77;
-  } else if (darkInkRatio >= 0.12 && uniqueColorEstimate >= 10 && uniqueColorEstimate <= 65) {
+  } else if (
+    darkInkRatio >= 0.12 &&
+    ((isFlatPaletteArtwork && dominantColorCount >= 3) ||
+      (uniqueColorEstimate >= 10 && uniqueColorEstimate <= 65))
+  ) {
     category = 'mascot';
     confidence = 0.75;
   } else {

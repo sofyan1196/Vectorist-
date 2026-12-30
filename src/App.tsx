@@ -31,7 +31,10 @@ import { TopBar, WorkspaceId } from './components/TopBar';
 import { VectorViewport, ViewportMode } from './components/VectorViewport';
 import { buildWhatsAppUrl, SUPPORT_WHATSAPP_DISPLAY } from './utils/contact';
 import { recommendLocalTracingConfig } from './utils/autoAnalyze';
-import { hydrateVectorDocumentFromSvg } from './editor/svgHydrator';
+import {
+  hydrateAiSvgToDocument,
+  hydrateVectorDocumentFromSvg,
+} from './editor/svgHydrator';
 import { useEditorHistory } from './editor/useEditorHistory';
 import {
   createVectorDocumentFromResult,
@@ -102,6 +105,13 @@ import {
   MlServiceStatus,
   runMlSegmentAnalysis,
 } from './services/mlInferenceClient';
+import {
+  AiVectorizerOutputMode,
+  AiVectorizeResponse,
+  AiVectorizerStatus,
+  fetchAiVectorizerStatus,
+  runAiVectorize,
+} from './services/aiVectorizerClient';
 import {
   consumeUserCredit,
   ensureUserSubscription,
@@ -373,6 +383,13 @@ export default function App() {
   const [mlStatus, setMlStatus] = useState<MlServiceStatus | null>(null);
   const [mlGuidance, setMlGuidance] = useState<MlInferenceGuidance | null>(null);
   const [mlLoading, setMlLoading] = useState(false);
+  const [vectorEngineMode, setVectorEngineMode] = useState<'classic' | 'ai'>('classic');
+  const [appliedVectorEngine, setAppliedVectorEngine] = useState<'classic' | 'ai'>('classic');
+  const [aiVectorizerStatus, setAiVectorizerStatus] = useState<AiVectorizerStatus | null>(null);
+  const [aiVectorLoading, setAiVectorLoading] = useState(false);
+  const [aiVectorError, setAiVectorError] = useState<string | null>(null);
+  const [aiVectorResult, setAiVectorResult] = useState<AiVectorizeResponse | null>(null);
+  const [aiEditorWarning, setAiEditorWarning] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [degradedReport, setDegradedReport] =
     useState<RasterDegradationReport | null>(null);
@@ -427,11 +444,14 @@ export default function App() {
     };
   }, []);
 
-  // Check optional external PyTorch ML_INFERENCE_URL status once on mount
+  // Check optional external PyTorch ML_INFERENCE_URL and StarVector VECTOR_SPACE_URL status once on mount
   useEffect(() => {
     let cancelled = false;
     fetchMlServiceStatus().then((status) => {
       if (!cancelled) setMlStatus(status);
+    });
+    fetchAiVectorizerStatus().then((status) => {
+      if (!cancelled) setAiVectorizerStatus(status);
     });
     return () => {
       cancelled = true;
@@ -760,6 +780,10 @@ export default function App() {
       });
       setSelectedLayerId(null);
       setToolMode('select');
+      setAppliedVectorEngine('classic');
+      setAiVectorResult(null);
+      setAiVectorError(null);
+      setAiEditorWarning(null);
       setAiAnalysis(null);
       setAiError(null);
       setUploadError(null);
@@ -818,9 +842,10 @@ export default function App() {
   useEffect(() => {
     if (!activeVariant || !jobClientRef.current) return;
 
-    // Skip worker vectorization when viewing an SVG snapshot directly hydrated from cloud history
+    // Skip worker vectorization when viewing a saved history snapshot or applied AI Vectorizer document
     if (
-      activeVariant.sourceKey.startsWith('history-') &&
+      (activeVariant.sourceKey.startsWith('history-') ||
+        appliedVectorEngine === 'ai') &&
       present.docSyncedRev === present.configRev
     ) {
       return;
@@ -890,7 +915,14 @@ export default function App() {
         },
       }
     );
-  }, [activeVariant, config, present.configRev, present.docSyncedRev, replacePresent]);
+  }, [
+    activeVariant,
+    appliedVectorEngine,
+    config,
+    present.configRev,
+    present.docSyncedRev,
+    replacePresent,
+  ]);
 
   const handleFileUpload = (file: File) => {
     if (!file.type.startsWith('image/')) {
@@ -993,6 +1025,10 @@ export default function App() {
         });
         setSelectedLayerId(null);
         setToolMode('select');
+        setAppliedVectorEngine('classic');
+        setAiVectorResult(null);
+        setAiVectorError(null);
+        setAiEditorWarning(null);
         setDegradedReport(
           degradation.shouldSuggestRestoration ? degradation : null
         );
@@ -1078,6 +1114,103 @@ export default function App() {
     setConfig((prev) => applyRestorationMode(prev, mode));
   };
 
+  const handleRunAiVectorize = async (options: {
+    maxLength: number;
+    outputMode: AiVectorizerOutputMode;
+  }) => {
+    const imgPayload = source?.highQuality.dataUrl ?? source?.aiThumbnailDataUrl;
+    if (!imgPayload) {
+      setAiVectorError('Unggah gambar PNG atau JPG terlebih dahulu.');
+      return;
+    }
+    if (
+      user?.uid &&
+      !entitlement.isUnlimited &&
+      subscription &&
+      !hasEnoughCredits(subscription, 'ml_segment')
+    ) {
+      setAiVectorError(
+        `Kredit tidak cukup untuk AI Vectorizer (butuh ${CREDIT_COSTS.ml_segment} kredit, tersisa ${subscription.creditsRemaining}).`
+      );
+      return;
+    }
+
+    setAiVectorLoading(true);
+    setAiVectorError(null);
+    try {
+      const resp = await runAiVectorize({
+        imageBase64: imgPayload,
+        maxLength: options.maxLength,
+        outputMode: options.outputMode,
+      });
+      if (!resp.active || !resp.svg) {
+        setAiVectorResult(null);
+        setAiVectorError(
+          resp.error ?? 'Gagal menjalankan AI Vectorizer (StarVector 1B).'
+        );
+        return;
+      }
+      setAiVectorResult(resp);
+      await handleConsumeCredit(
+        'ml_segment',
+        source?.fileName || source?.sampleId || 'AI Vectorizer (StarVector 1B)'
+      );
+    } finally {
+      setAiVectorLoading(false);
+    }
+  };
+
+  const handleApplyAiVectorToEditor = useCallback(() => {
+    if (!aiVectorResult?.active || !aiVectorResult.svg) return;
+    const outcome = hydrateAiSvgToDocument(aiVectorResult.svg, config, {
+      pureVector: aiVectorResult.vectorOnly ?? true,
+      canvasBackground: doc?.canvasBackground ?? null,
+      fallbackDims: source
+        ? {
+            width: source.assessment.naturalWidth,
+            height: source.assessment.naturalHeight,
+          }
+        : undefined,
+    });
+    if (!outcome.valid || !outcome.doc || !outcome.result) {
+      setAiVectorError(
+        outcome.error ?? 'SVG hasil AI Vectorizer tidak valid untuk dimuat ke editor.'
+      );
+      return;
+    }
+
+    const warnings = outcome.warnings.filter(Boolean);
+    setAiEditorWarning(warnings.length > 0 ? warnings.join(' ') : null);
+    setAppliedVectorEngine('ai');
+    setVectorEngineMode('ai');
+
+    const nextRev = ++nextConfigRevRef.current;
+    commit({
+      config,
+      doc: outcome.doc,
+      configRev: nextRev,
+      docSyncedRev: nextRev,
+      hasManualDocEdits: true,
+    });
+    setResult(outcome.result);
+    setIsProcessing(false);
+    setProgress(null);
+    setSelectedLayerId(outcome.doc.layers[0]?.id ?? null);
+    setToolMode('select');
+    setViewMode('vector');
+  }, [aiVectorResult, commit, config, doc?.canvasBackground, source]);
+
+  const handleUseClassicVectorizer = useCallback(() => {
+    setAppliedVectorEngine('classic');
+    setVectorEngineMode('classic');
+    setAiEditorWarning(null);
+    prevSourceKeyRef.current = '';
+    setConfig((prev) => ({
+      ...prev,
+      processing: { ...prev.processing },
+    }));
+  }, [setConfig]);
+
   const handleSendUpscaledToStudio = useCallback(
     async (payload: {
       dataUrl: string;
@@ -1138,6 +1271,10 @@ export default function App() {
       });
       setSelectedLayerId(null);
       setToolMode('select');
+      setAppliedVectorEngine('classic');
+      setAiVectorResult(null);
+      setAiVectorError(null);
+      setAiEditorWarning(null);
       setDegradedReport(null);
       setAiAnalysis(null);
       setAiError(null);
@@ -1629,6 +1766,10 @@ export default function App() {
     setProgress(null);
     setSelectedLayerId(null);
     setToolMode('select');
+    setAppliedVectorEngine('classic');
+    setAiVectorResult(null);
+    setAiVectorError(null);
+    setAiEditorWarning(null);
     setDegradedReport(null);
     setAiAnalysis(null);
     setAiError(null);
@@ -2535,6 +2676,30 @@ export default function App() {
               </div>
             )}
 
+          {appliedVectorEngine === 'ai' && (
+            <div className="mb-3 px-4 py-2.5 rounded-lg bg-surface-2 border border-primary/40 flex flex-wrap items-center justify-between gap-3 text-xs text-ink shrink-0">
+              <div className="space-y-0.5">
+                <div>
+                  Dokumen editor aktif menggunakan{' '}
+                  <span className="font-semibold text-primary-text">
+                    AI Vectorizer ({aiVectorResult?.model ?? 'starvector/starvector-1b-im2svg'})
+                  </span>
+                  . Klik objek di kanvas atau buka tab Layer untuk mengedit warna, path, ukuran, dan posisi.
+                </div>
+                {aiEditorWarning && (
+                  <div className="text-warning font-medium">{aiEditorWarning}</div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={handleUseClassicVectorizer}
+                className="px-2.5 py-1 rounded-lg bg-surface-1 border border-hairline-strong hover:bg-surface-3 text-ink font-medium cursor-pointer shrink-0"
+              >
+                Kembali ke Classic Vectorizer
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_300px] lg:grid-cols-[272px_minmax(0,1fr)_320px] gap-4 lg:gap-3 lg:flex-1 lg:min-h-0 items-stretch">
             {isDesktop && (
               <div className="lg:min-h-0 lg:overflow-y-auto">
@@ -2686,6 +2851,22 @@ export default function App() {
               onPreviewCornerEdit={handlePreviewCornerEdit}
               onEndCornerDrag={handleEndCornerDrag}
               onResetCornerEdit={handleResetAllCorners}
+              vectorEngineMode={vectorEngineMode}
+              appliedVectorEngine={appliedVectorEngine}
+              onChangeVectorEngineMode={(mode) => {
+                if (mode === 'classic' && appliedVectorEngine === 'ai') {
+                  handleUseClassicVectorizer();
+                } else {
+                  setVectorEngineMode(mode);
+                }
+              }}
+              aiVectorizerStatus={aiVectorizerStatus}
+              aiVectorLoading={aiVectorLoading}
+              aiVectorError={aiVectorError}
+              aiVectorResult={aiVectorResult}
+              onRunAiVectorize={handleRunAiVectorize}
+              onApplyAiVectorToEditor={handleApplyAiVectorToEditor}
+              onUseClassicVectorizerFallback={handleUseClassicVectorizer}
             />
             </div>
           </div>

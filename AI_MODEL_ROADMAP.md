@@ -47,3 +47,21 @@ Input Image
 ## 4. Dokumentasi Re-Training
 
 Lihat **`ml/README.md`** untuk perintah lengkap instalasi `ml/requirements.txt`, pembuatan dataset, eksekusi `train.py` & `evaluate.py`, ekspor ONNX, serta menjalankan server FastAPI.
+
+---
+
+## 5. AI Image-to-SVG Bertahap (`ml/hf_space_vector/`)
+
+### Fase 1 — StarVector 1B (`starvector/starvector-1b-im2svg`) — **TERIMPLEMENTASI**
+- **Direktori Space terpisah:** `ml/hf_space_vector/` (`app.py`, `svg_security.py`, `requirements.txt`, `README.md`, `tests/test_vectorize.py`).
+- **Endpoint API:** `GET /health` & `POST /v1/vectorize` (ZeroGPU `@spaces.GPU` ready), terhubung ke backend `server.ts` melalui `GET /api/vectorize/ai/status` & `POST /api/vectorize/ai`.
+- **Cakupan jujur Fase 1:** Ditujukan untuk **ikon, logo, tipografi, diagram, dan ilustrasi flat/grafis sederhana** dalam format PNG/JPG ke *pure editable SVG*.
+- **Keamanan:** `svg_security.py` + `src/engine/svgSecurity.ts` memblokir `<script>`, `on*`, URL eksternal, `<foreignObject>`, XML/path rusak, dan menolak raster tersemat (`<image>`, `data:image/*`) pada mode `pure_vector`.
+
+### Fase 2 — Foto Alamiah & Ilustrasi Kompleks (*Roadmap*)
+- Model awal StarVector 1B belum ditujukan untuk foto alamiah bergradasi penuh atau pemandangan fotografi padat.
+- Rancangan Fase 2 untuk target *ALL IMAGE TYPES*:
+  1. **Pre-segmentation Semantik (SAM2 / BiRefNet / VectorUNet)** untuk memisahkan objek utama & wilayah warna berlapis sebelum pembuatan path.
+  2. **Differentiable Vector Graphics / Layered Vectorizer (Live / DiffVG / VTracer-guided Neural Curves)** untuk menghasilkan layer gradien & kurva Bezier tersusun rapi tanpa menyematkan raster.
+  3. **Routing Otomatis Jenis Gambar:** classifier ringan memilih Classic Vectorizer (planar/foto detail tinggi), StarVector 1B (logo/ikon/grafis), atau model Fase 2 ketika sudah tervalidasi pada benchmark hold-out.
+

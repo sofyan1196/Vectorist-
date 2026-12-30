@@ -178,9 +178,11 @@ test('1. JPEG70 logo significantly reduces near-white ghost shapes & SVG bloat',
 
   assertBufferUnchanged(snap, src);
   assert.ok(adp.adaptivePreprocess, 'adaptivePreprocess diagnostic must be present');
+  const legGhosts = countNearWhiteGhosts(leg.shapes);
+  const adpGhosts = countNearWhiteGhosts(adp.shapes);
   assert.ok(
-    countNearWhiteGhosts(adp.shapes) < countNearWhiteGhosts(leg.shapes) * 0.25,
-    `Expected strong ghost reduction: legacy=${countNearWhiteGhosts(leg.shapes)}, adaptive=${countNearWhiteGhosts(adp.shapes)}`
+    legGhosts === 0 ? adpGhosts === 0 : adpGhosts < legGhosts * 0.25,
+    `Expected strong ghost reduction: legacy=${legGhosts}, adaptive=${adpGhosts}`
   );
   assert.ok(
     adp.stats.outputShapes < leg.stats.outputShapes * 0.5,

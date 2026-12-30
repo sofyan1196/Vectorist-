@@ -10,7 +10,9 @@ import {
   EyeOff,
   Layers,
   Lock,
+  Move,
   PenTool,
+  RotateCw,
   Scissors,
   Trash2,
   Unlock,
@@ -21,10 +23,12 @@ import {
   inspectLayerCorners,
 } from '../editor/cornerEditor';
 import {
+  getLayerBounds,
   getNeighborLayers,
   mergeRegions,
   removeBackgroundRegions,
   splitHoleToLayer,
+  transformLayer,
   VectorDocument,
   VectorLayer,
 } from '../editor/VectorDocument';
@@ -99,6 +103,8 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
   const selectedRgba = selectedLayer
     ? parseHexRgba(selectedLayer.colorHex)
     : null;
+
+  const selectedBounds = selectedLayer ? getLayerBounds(selectedLayer) : null;
 
   const activeCorner =
     cornerList.length > 0 ? cornerList[Math.min(cornerIdx, cornerList.length - 1)] : null;
@@ -209,6 +215,117 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
               </span>
             </div>
           </div>
+
+          {selectedBounds && (
+            <div className="pt-2 border-t border-hairline space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-ink inline-flex items-center gap-1">
+                  <Move className="w-3.5 h-3.5 text-primary-text" />
+                  Posisi &amp; Ukuran Objek
+                </span>
+                <span className="font-mono tabular-nums text-ink-muted">
+                  {Math.round(selectedBounds.width)}×{Math.round(selectedBounds.height)} px
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-xs font-mono tabular-nums text-ink-muted">
+                <div>X: {Math.round(selectedBounds.minX)} px</div>
+                <div>Y: {Math.round(selectedBounds.minY)} px</div>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                <button
+                  type="button"
+                  disabled={selectedLayer.locked}
+                  aria-label="Geser objek ke kiri 5px"
+                  onClick={() =>
+                    onApplyDocTransform((d) =>
+                      transformLayer(d, selectedLayer.id, { dx: -5 })
+                    )
+                  }
+                  className="py-1 px-1.5 rounded bg-surface-1 hover:bg-surface-3 border border-hairline-strong disabled:opacity-40 text-xs font-mono text-ink cursor-pointer"
+                >
+                  ← 5px
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedLayer.locked}
+                  aria-label="Geser objek ke atas 5px"
+                  onClick={() =>
+                    onApplyDocTransform((d) =>
+                      transformLayer(d, selectedLayer.id, { dy: -5 })
+                    )
+                  }
+                  className="py-1 px-1.5 rounded bg-surface-1 hover:bg-surface-3 border border-hairline-strong disabled:opacity-40 text-xs font-mono text-ink cursor-pointer"
+                >
+                  ↑ 5px
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedLayer.locked}
+                  aria-label="Geser objek ke bawah 5px"
+                  onClick={() =>
+                    onApplyDocTransform((d) =>
+                      transformLayer(d, selectedLayer.id, { dy: 5 })
+                    )
+                  }
+                  className="py-1 px-1.5 rounded bg-surface-1 hover:bg-surface-3 border border-hairline-strong disabled:opacity-40 text-xs font-mono text-ink cursor-pointer"
+                >
+                  ↓ 5px
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedLayer.locked}
+                  aria-label="Geser objek ke kanan 5px"
+                  onClick={() =>
+                    onApplyDocTransform((d) =>
+                      transformLayer(d, selectedLayer.id, { dx: 5 })
+                    )
+                  }
+                  className="py-1 px-1.5 rounded bg-surface-1 hover:bg-surface-3 border border-hairline-strong disabled:opacity-40 text-xs font-mono text-ink cursor-pointer"
+                >
+                  → 5px
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                <button
+                  type="button"
+                  disabled={selectedLayer.locked}
+                  onClick={() =>
+                    onApplyDocTransform((d) =>
+                      transformLayer(d, selectedLayer.id, { scaleX: 0.9, scaleY: 0.9 })
+                    )
+                  }
+                  className="py-1 px-1.5 rounded bg-surface-1 hover:bg-surface-3 border border-hairline-strong disabled:opacity-40 text-xs font-mono text-ink cursor-pointer"
+                >
+                  -10%
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedLayer.locked}
+                  onClick={() =>
+                    onApplyDocTransform((d) =>
+                      transformLayer(d, selectedLayer.id, { scaleX: 1.1, scaleY: 1.1 })
+                    )
+                  }
+                  className="py-1 px-1.5 rounded bg-surface-1 hover:bg-surface-3 border border-hairline-strong disabled:opacity-40 text-xs font-mono text-ink cursor-pointer"
+                >
+                  +10%
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedLayer.locked}
+                  onClick={() =>
+                    onApplyDocTransform((d) =>
+                      transformLayer(d, selectedLayer.id, { rotateDeg: 15 })
+                    )
+                  }
+                  className="inline-flex items-center justify-center gap-1 py-1 px-1.5 rounded bg-surface-1 hover:bg-surface-3 border border-hairline-strong disabled:opacity-40 text-xs font-mono text-ink cursor-pointer"
+                >
+                  <RotateCw className="w-3 h-3" />
+                  <span>15°</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Operasi Region Vector Graph */}
           <div className="pt-2 border-t border-hairline space-y-1.5">

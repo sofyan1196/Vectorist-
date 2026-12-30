@@ -12,6 +12,12 @@ import {
   validateMlInferenceBaseUrl,
 } from './src/services/mlStatusHelpers.ts';
 import {
+  buildVectorSpaceStatusFromHealth,
+  DEFAULT_AI_VECTOR_TIMEOUT_MS,
+  processUpstreamVectorizeResponse,
+  validateAiVectorizeInput,
+} from './src/services/aiVectorizerHelpers.ts';
+import {
   createMidtransOrderId,
   getMidtransSnapEndpoint,
   isSafeMidtransRedirectUrl,
@@ -141,6 +147,35 @@ function buildMlUpstreamHeaders(
   return headers;
 }
 
+function resolveVectorSpaceTarget(): {
+  url: URL | null;
+  usingMlFallback: boolean;
+} {
+  const dedicated = validateMlInferenceBaseUrl(process.env.VECTOR_SPACE_URL);
+  if (dedicated) {
+    return { url: dedicated, usingMlFallback: false };
+  }
+  const shared = validateMlInferenceBaseUrl(process.env.ML_INFERENCE_URL);
+  return { url: shared, usingMlFallback: Boolean(shared) };
+}
+
+function buildVectorSpaceHeaders(
+  extra?: Record<string, string>,
+  usingMlFallback = false
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...extra,
+  };
+  const spaceToken =
+    process.env.VECTOR_SPACE_TOKEN?.trim() ||
+    (usingMlFallback ? process.env.ML_INFERENCE_SECRET?.trim() : '');
+  if (spaceToken) {
+    headers.Authorization = `Bearer ${spaceToken}`;
+  }
+  return headers;
+}
+
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 10;
 
@@ -211,7 +246,13 @@ async function startServer() {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     const hasKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
     const hasMlUrl = Boolean(validateMlInferenceBaseUrl(process.env.ML_INFERENCE_URL));
-    res.type('application/json').json({ ok: true, hasApiKey: hasKey, hasMlInference: hasMlUrl });
+    const hasVectorSpaceUrl = Boolean(resolveVectorSpaceTarget().url);
+    res.type('application/json').json({
+      ok: true,
+      hasApiKey: hasKey,
+      hasMlInference: hasMlUrl,
+      hasAiVectorizer: hasVectorSpaceUrl,
+    });
   });
 
   const probeOptional3dSpace = async (): Promise<{
@@ -870,6 +911,164 @@ async function startServer() {
         active: false,
         fallbackEngine: 'local_relief_3d',
         reason: 'Timeout atau gagal terhubung ke layanan AI 3D Hugging Face.',
+      });
+    }
+  });
+
+  app.get('/api/vectorize/ai/status', async (_req, res) => {
+    const { url: spaceUrl, usingMlFallback } = resolveVectorSpaceTarget();
+    if (!spaceUrl) {
+      res.type('application/json').json(
+        buildVectorSpaceStatusFromHealth({
+          configured: false,
+          reachable: false,
+        })
+      );
+      return;
+    }
+
+    try {
+      const target = new URL('/health', spaceUrl);
+      const upstream = await fetch(target.toString(), {
+        method: 'GET',
+        signal: AbortSignal.timeout(8000),
+        headers: buildVectorSpaceHeaders(undefined, usingMlFallback),
+      });
+      if (!upstream.ok) {
+        res.type('application/json').json(
+          buildVectorSpaceStatusFromHealth({
+            configured: true,
+            reachable: false,
+            httpStatus: upstream.status,
+          })
+        );
+        return;
+      }
+      const payload = (await upstream.json()) as Record<string, unknown>;
+      res.type('application/json').json(
+        buildVectorSpaceStatusFromHealth({
+          configured: true,
+          reachable: true,
+          healthPayload: payload,
+        })
+      );
+    } catch {
+      res.type('application/json').json(
+        buildVectorSpaceStatusFromHealth({
+          configured: true,
+          reachable: false,
+        })
+      );
+    }
+  });
+
+  app.post('/api/vectorize/ai', requireFirebaseAuth, heavyApiRateLimiter, async (req, res) => {
+    const validated = validateAiVectorizeInput(req.body);
+    if (!validated.ok) {
+      res.status(validated.status).type('application/json').json({
+        errorCode: 'INVALID_IMAGE_INPUT',
+        error: validated.error,
+      });
+      return;
+    }
+
+    const { url: spaceUrl, usingMlFallback } = resolveVectorSpaceTarget();
+    if (!spaceUrl) {
+      res.status(503).type('application/json').json({
+        errorCode: 'VECTOR_SPACE_NOT_CONFIGURED',
+        error:
+          'VECTOR_SPACE_URL / ML_INFERENCE_URL belum dikonfigurasi di server. Gunakan Classic Vectorizer lokal atau hubungkan Hugging Face Space terlebih dahulu.',
+      });
+      return;
+    }
+
+    const rawTimeout = Number(process.env.VECTOR_SPACE_TIMEOUT_MS || DEFAULT_AI_VECTOR_TIMEOUT_MS);
+    const timeoutMs = Number.isFinite(rawTimeout)
+      ? Math.max(10_000, Math.min(180_000, Math.round(rawTimeout)))
+      : DEFAULT_AI_VECTOR_TIMEOUT_MS;
+
+    try {
+      const target = new URL('/v1/vectorize', spaceUrl);
+      const upstream = await fetch(target.toString(), {
+        method: 'POST',
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: buildVectorSpaceHeaders(
+          {
+            'Content-Type': 'application/json',
+          },
+          usingMlFallback
+        ),
+        body: JSON.stringify({
+          image_base64: validated.value.imageBase64,
+          max_length: validated.value.maxLength,
+          output_mode: validated.value.outputMode,
+        }),
+      });
+
+      const rawText = await upstream.text();
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        payload = {};
+      }
+
+      if (!upstream.ok) {
+        const detail =
+          upstream.status === 404
+            ? 'Endpoint /v1/vectorize belum ditemukan di Space Hugging Face. Upload pembaruan file ml/hf_space/ (app.py, requirements.txt, svg_security.py) ke Space Anda lalu Restart Space.'
+            : typeof payload.detail === 'string' && payload.detail.trim()
+              ? payload.detail.trim()
+              : `Space Hugging Face merespons HTTP ${upstream.status}.`;
+        const mappedStatus =
+          upstream.status === 503 || upstream.status === 429 || upstream.status === 404
+            ? 503
+            : upstream.status === 422
+              ? 422
+              : upstream.status === 401 || upstream.status === 403
+                ? 502
+                : 502;
+        res.status(mappedStatus).type('application/json').json({
+          errorCode:
+            upstream.status === 404
+              ? 'VECTOR_ENDPOINT_NOT_DEPLOYED'
+              : upstream.status === 503
+                ? 'GPU_OR_MODEL_UNAVAILABLE'
+                : upstream.status === 401 || upstream.status === 403
+                  ? 'SPACE_AUTH_FAILED'
+                  : 'VECTOR_INFERENCE_FAILED',
+          error:
+            upstream.status === 401 || upstream.status === 403
+              ? 'Autentikasi ke Vector Space gagal. Periksa VECTOR_SPACE_TOKEN di konfigurasi server.'
+              : detail,
+        });
+        return;
+      }
+
+      const checked = processUpstreamVectorizeResponse(
+        payload,
+        validated.value.outputMode
+      );
+      if (!checked.ok) {
+        res.status(checked.status).type('application/json').json({
+          errorCode: 'SVG_SECURITY_REJECTED',
+          error: checked.error,
+        });
+        return;
+      }
+
+      res.type('application/json').json(checked.data);
+    } catch (err: unknown) {
+      const isTimeout =
+        err instanceof Error &&
+        (err.name === 'TimeoutError' ||
+          err.name === 'AbortError' ||
+          /timeout|aborted/i.test(err.message));
+      res.status(isTimeout ? 504 : 502).type('application/json').json({
+        errorCode: isTimeout ? 'INFERENCE_TIMEOUT' : 'SPACE_CONNECTION_FAILED',
+        error: isTimeout
+          ? `Inferensi StarVector 1B melewati batas waktu (${Math.round(timeoutMs / 1000)} detik). Coba gambar yang lebih sederhana atau gunakan Classic Vectorizer.`
+          : 'Gagal terhubung ke Hugging Face Vector Space. Pastikan Space berjalan.',
       });
     }
   });
