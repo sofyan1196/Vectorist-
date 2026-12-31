@@ -1546,6 +1546,164 @@ export function segmentImageColors(
           }
         }
       }
+
+      // Pass A2: Zero-core global AA/JPEG blend-halo absorption (auto-palette only).
+      // Catches phantom blended colors (e.g. #C8925C sitting strictly between #251055 purple
+      // and #FAAC2F gold with 0.01% deep core) that escape Stage 2c because the same label is
+      // also shared along nearby multi-color letter edges (e.g. orange-on-purple text).
+      if (maxColors === 0 && tolerance >= 10) {
+        const haloBridgeLabels: Array<{ lid: number; anchorA: number; anchorB: number; anchors: number[] }> = [];
+        for (let lid = 0; lid < numLabels; lid++) {
+          if (isAnchor[lid] || lockedLabelSet2d.has(lid)) continue;
+          const cCount = counts[lid];
+          if (cCount <= 0 || cCount > nonEmptyPixels * 0.06) continue;
+          const cc = finalCentroids[lid];
+          if (cc.a < 200) continue;
+          const coreRatio = coreCount2d[lid] / Math.max(1, cCount);
+          if (coreCount2d[lid] > 8 || coreRatio > 0.015) continue;
+
+          // Compute fresh border contacts for this label against active anchors
+          const localContacts = new Map<number, number>();
+          let totalB = 0;
+          for (let y = 0; y < height; y++) {
+            const row = y * width;
+            for (let x = 0; x < width; x++) {
+              const i = row + x;
+              if (labelMap[i] !== lid) continue;
+              if (x + 1 < width) {
+                const n = labelMap[i + 1];
+                if (n >= 0 && n !== lid) { totalB++; localContacts.set(n, (localContacts.get(n) || 0) + 1); }
+              }
+              if (x > 0) {
+                const n = labelMap[i - 1];
+                if (n >= 0 && n !== lid) { totalB++; localContacts.set(n, (localContacts.get(n) || 0) + 1); }
+              }
+              if (y + 1 < height) {
+                const n = labelMap[i + width];
+                if (n >= 0 && n !== lid) { totalB++; localContacts.set(n, (localContacts.get(n) || 0) + 1); }
+              }
+              if (y > 0) {
+                const n = labelMap[i - width];
+                if (n >= 0 && n !== lid) { totalB++; localContacts.set(n, (localContacts.get(n) || 0) + 1); }
+              }
+            }
+          }
+          if (totalB < 12) continue;
+
+          const topAnchors = Array.from(localContacts.entries())
+            .filter(([nl, cnt]) => isAnchor[nl] && counts[nl] > cCount && cnt / totalB >= 0.15)
+            .sort((a, b) => b[1] - a[1]);
+          if (topAnchors.length < 2) continue;
+
+          const [anchorA, cntA] = topAnchors[0];
+          const [anchorB, cntB] = topAnchors[1];
+          if (cntA + cntB < totalB * 0.6) continue;
+
+          const ca = finalCentroids[anchorA];
+          const cb = finalCentroids[anchorB];
+          if (
+            !isBlendBetweenCentroids(cc, [ca, cb], 56, true, 'oklab')
+          ) {
+            continue;
+          }
+
+          haloBridgeLabels.push({
+            lid,
+            anchorA,
+            anchorB,
+            anchors: topAnchors.map(([a]) => a),
+          });
+        }
+
+        if (haloBridgeLabels.length > 0) {
+          const haloSet = new Map<number, { anchorA: number; anchorB: number; anchors: number[] }>();
+          for (const entry of haloBridgeLabels) haloSet.set(entry.lid, entry);
+          const pending = new Int32Array(totalPixels);
+          let pendingLen = 0;
+          for (let i = 0; i < totalPixels; i++) {
+            if (haloSet.has(labelMap[i])) pending[pendingLen++] = i;
+          }
+
+          // Reassign halo pixels outward-in using local 5x5 contacting anchors so
+          // orange-on-purple text edges snap to orange/purple (never gold).
+          for (let pass = 0; pass < 3 && pendingLen > 0; pass++) {
+            const updatesIdx: number[] = [];
+            const updatesLabel: number[] = [];
+            const nextPending = new Int32Array(pendingLen);
+            let nextLen = 0;
+
+            for (let k = 0; k < pendingLen; k++) {
+              const i = pending[k];
+              const lid = labelMap[i];
+              const info = haloSet.get(lid);
+              if (!info) continue;
+              const px = i % width;
+              const py = (i - px) / width;
+
+              const seen = new Set<number>();
+              for (let dy = -2; dy <= 2; dy++) {
+                const ny = py + dy;
+                if (ny < 0 || ny >= height) continue;
+                const nRow = ny * width;
+                for (let dx = -2; dx <= 2; dx++) {
+                  const nx = px + dx;
+                  if (nx < 0 || nx >= width) continue;
+                  const nl = labelMap[nRow + nx];
+                  if (nl >= 0 && !haloSet.has(nl) && isAnchor[nl]) {
+                    seen.add(nl);
+                  }
+                }
+              }
+
+              const candidates =
+                seen.size > 0
+                  ? Array.from(seen)
+                  : pass < 2
+                    ? null
+                    : info.anchors;
+              if (!candidates) {
+                nextPending[nextLen++] = i;
+                continue;
+              }
+
+              const pIdx = i * 4;
+              const pColor: RgbaColor = {
+                r: data[pIdx],
+                g: data[pIdx + 1],
+                b: data[pIdx + 2],
+                a: data[pIdx + 3],
+              };
+              let bestL = candidates[0];
+              let bestD = Infinity;
+              for (const cand of candidates) {
+                const cCen = finalCentroids[cand];
+                const d =
+                  colorSpace === 'oklab'
+                    ? oklabDeltaE(pColor, cCen)
+                    : perceptualColorDistance(pColor, cCen);
+                if (d < bestD) {
+                  bestD = d;
+                  bestL = cand;
+                }
+              }
+              updatesIdx.push(i);
+              updatesLabel.push(bestL);
+            }
+
+            if (updatesIdx.length === 0) break;
+            for (let u = 0; u < updatesIdx.length; u++) {
+              const idx = updatesIdx[u];
+              const oldL = labelMap[idx];
+              const newL = updatesLabel[u];
+              labelMap[idx] = newL;
+              counts[oldL]--;
+              counts[newL]++;
+            }
+            pendingLen = nextLen;
+            for (let k = 0; k < nextLen; k++) pending[k] = nextPending[k];
+          }
+        }
+      }
     }
   }
 

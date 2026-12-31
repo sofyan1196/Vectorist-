@@ -511,3 +511,66 @@ test('rounded rectangle ring preserves all 4 straight walls and circular arcs on
   );
 });
 
+test('sharp rotated rectangles keep crisp 90-degree corners without false capsule rounding', () => {
+  const w = 240;
+  const h = 240;
+  const data = new Uint8ClampedArray(w * h * 4);
+  data.fill(255);
+
+  const drawRotatedRect = (
+    cx: number,
+    cy: number,
+    rw: number,
+    rh: number,
+    deg: number
+  ) => {
+    const rad = (-deg * Math.PI) / 180;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dx = x - cx;
+        const dy = y - cy;
+        const u = dx * c - dy * s;
+        const v = dx * s + dy * c;
+        if (Math.abs(u) <= rw * 0.5 && Math.abs(v) <= rh * 0.5) {
+          const idx = (y * w + x) * 4;
+          data[idx] = 15;
+          data[idx + 1] = 15;
+          data[idx + 2] = 15;
+          data[idx + 3] = 255;
+        }
+      }
+    }
+  };
+
+  drawRotatedRect(92, 148, 30, 118, -40);
+  drawRotatedRect(98, 86, 56, 26, -40);
+  drawRotatedRect(136, 128, 38, 26, -40);
+  drawRotatedRect(172, 166, 56, 26, -40);
+
+  const res = vectorizeImageData(data, w, h, DEFAULT_CONFIG);
+  const darkShapes = res.shapes.filter(
+    (s) => !s.colorHex.toUpperCase().startsWith('#FFFFFF')
+  );
+  assert.equal(darkShapes.length, 4, `Expected 4 dark bars, got ${darkShapes.length}`);
+
+  for (const sh of darkShapes) {
+    if (sh.parameterized) {
+      assert.equal(
+        sh.parameterized.kind,
+        'rounded_rect',
+        `Unexpected primitive kind ${sh.parameterized.kind}`
+      );
+      assert.equal(
+        sh.parameterized.cornerRadius ?? 0,
+        0,
+        `Sharp rotated rect must not get rounded corners (got ${sh.parameterized.cornerRadius})`
+      );
+    }
+  }
+  assert.ok(
+    !/<rect\b[^>]*\brx="/.test(res.svg),
+    `Sharp rotated rect SVG must not emit rounded rx attribute: ${res.svg}`
+  );
+});

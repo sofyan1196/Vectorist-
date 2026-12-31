@@ -255,6 +255,122 @@ function fitExactCircle(
   return { cx, cy, r: sumR / n };
 }
 
+function cross2(o: Point2D, a: Point2D, b: Point2D): number {
+  return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+}
+
+/** Andrew's monotone chain convex hull (CCW, without duplicate closing point). */
+function computeConvexHull(points: Point2D[]): Point2D[] {
+  if (points.length <= 2) return points.slice();
+  const sorted = points
+    .slice()
+    .sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
+  const lower: Point2D[] = [];
+  for (const p of sorted) {
+    while (lower.length >= 2 && cross2(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
+      lower.pop();
+    }
+    lower.push(p);
+  }
+  const upper: Point2D[] = [];
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const p = sorted[i];
+    while (upper.length >= 2 && cross2(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
+      upper.pop();
+    }
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+interface OrientedRectFit {
+  cx: number;
+  cy: number;
+  width: number;
+  height: number;
+  angleRad: number;
+}
+
+/** Exact minimum-area oriented bounding box over the convex hull of points. */
+function computeMinAreaRect(points: Point2D[]): OrientedRectFit | null {
+  const hull = computeConvexHull(points);
+  if (hull.length < 3) return null;
+
+  let bestArea = Infinity;
+  let best: OrientedRectFit | null = null;
+
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i];
+    const b = hull[(i + 1) % hull.length];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) continue;
+
+    const ux = dx / len;
+    const uy = dy / len;
+    const vx = -uy;
+    const vy = ux;
+
+    let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+    for (const p of hull) {
+      const pu = p.x * ux + p.y * uy;
+      const pv = p.x * vx + p.y * vy;
+      if (pu < uMin) uMin = pu;
+      if (pu > uMax) uMax = pu;
+      if (pv < vMin) vMin = pv;
+      if (pv > vMax) vMax = pv;
+    }
+
+    const w = uMax - uMin;
+    const h = vMax - vMin;
+    const area = w * h;
+    if (area < bestArea) {
+      bestArea = area;
+      const uMid = (uMin + uMax) * 0.5;
+      const vMid = (vMin + vMax) * 0.5;
+      const cx = uMid * ux + vMid * vx;
+      const cy = uMid * uy + vMid * vy;
+      // Keep angle normalized into (-pi/2, pi/2] so transform rotate() stays intuitive
+      let ang = Math.atan2(uy, ux);
+      let rw = w;
+      let rh = h;
+      while (ang > Math.PI * 0.5) {
+        ang -= Math.PI;
+      }
+      while (ang <= -Math.PI * 0.5) {
+        ang += Math.PI;
+      }
+      // Match width/height axes to the chosen angle
+      if (Math.abs(Math.cos(ang) * ux + Math.sin(ang) * uy) < 0.5) {
+        rw = h;
+        rh = w;
+      }
+      best = { cx, cy, width: rw, height: rh, angleRad: ang };
+    }
+  }
+
+  return best;
+}
+
+/** Exact signed distance from local point (u, v) to an axis-aligned rounded box. */
+function signedDistRoundedBox(
+  u: number,
+  v: number,
+  halfW: number,
+  halfH: number,
+  r: number
+): number {
+  const cr = Math.max(0, Math.min(r, halfW, halfH));
+  const qx = Math.abs(u) - (halfW - cr);
+  const qy = Math.abs(v) - (halfH - cr);
+  const outDist = Math.hypot(Math.max(qx, 0), Math.max(qy, 0));
+  const inDist = Math.min(Math.max(qx, qy), 0);
+  return outDist + inDist - cr;
+}
+
 /**
  * Attempts to recognize geometric parameterized shapes:
  * circle, ellipse, rounded_rect, isosceles_triangle, star, d_shape.
@@ -565,42 +681,86 @@ export function detectParameterizedShape(
             }
           }
 
-          // Rotated Rectangle / Rounded Rectangle test
-          if (rotFill > 0.8 && rotFill <= 1.04) {
-            const eps = Math.max(1.4, Math.min(rw, rh) * 0.06);
-            let edgeHits = 0;
-            for (const p of pcaPts) {
-              const dx = p.x - rCx;
-              const dy = p.y - rCy;
-              const u = dx * cosT - dy * sinT;
-              const v = dx * sinT + dy * cosT;
-              if (
-                Math.abs(Math.abs(u) - rw * 0.5) < eps ||
-                Math.abs(Math.abs(v) - rh * 0.5) < eps
-              ) {
-                edgeHits++;
+          // Rotated Rectangle / Rounded Rectangle test using exact minimum-area OBB
+          const obb = computeMinAreaRect(pcaPts);
+          if (obb && obb.width >= 8 && obb.height >= 8) {
+            const obbDeg = (obb.angleRad * 180) / Math.PI;
+            const obbNormDeg = (((obbDeg + 45) % 90) + 90) % 90 - 45;
+            if (Math.abs(obbNormDeg) >= 4 && Math.abs(obbNormDeg) <= 45) {
+              const oc = Math.cos(-obb.angleRad);
+              const os = Math.sin(-obb.angleRad);
+              const hw = obb.width * 0.5;
+              const hh = obb.height * 0.5;
+              const obbArea = obb.width * obb.height;
+              const obbFill = trueArea / obbArea;
+
+              if (obbFill > 0.78 && obbFill <= 1.03) {
+                const sharpSpan = Math.max(2.5, Math.min(obb.width, obb.height) * 0.09);
+                const localCorners: Array<[number, number]> = [
+                  [-hw, -hh],
+                  [hw, -hh],
+                  [hw, hh],
+                  [-hw, hh],
+                ];
+                let sharpCornersHit = 0;
+                for (const [cu, cv] of localCorners) {
+                  const hit = pcaPts.some((p) => {
+                    const dx = p.x - obb.cx;
+                    const dy = p.y - obb.cy;
+                    const u = dx * oc - dy * os;
+                    const v = dx * os + dy * oc;
+                    return Math.hypot(u - cu, v - cv) <= sharpSpan;
+                  });
+                  if (hit) sharpCornersHit++;
+                }
+
+                // Prefer sharp rectangle whenever >= 3 corners are actually present on the boundary
+                const estR =
+                  (sharpCornersHit >= 3 && obbFill >= 0.935) || obbFill > 0.975
+                    ? 0
+                    : Math.min(
+                        Math.min(obb.width, obb.height) * 0.5,
+                        Math.max(
+                          1.5,
+                          Math.sqrt(Math.max(0, obbArea - trueArea) / (4 - Math.PI))
+                        )
+                      );
+
+                const isConsistentRect =
+                  (estR === 0 && sharpCornersHit >= 3) ||
+                  (estR > 0 && sharpCornersHit === 0);
+
+                if (isConsistentRect) {
+                  const maxTol = Math.max(1.8, Math.min(obb.width, obb.height) * 0.06);
+                  const eps = Math.max(1.4, Math.min(obb.width, obb.height) * 0.045);
+                  let maxErr = 0;
+                  let edgeHits = 0;
+                  for (const p of pcaPts) {
+                    const dx = p.x - obb.cx;
+                    const dy = p.y - obb.cy;
+                    const u = dx * oc - dy * os;
+                    const v = dx * os + dy * oc;
+                    const err = Math.abs(signedDistRoundedBox(u, v, hw, hh, estR));
+                    if (err > maxErr) maxErr = err;
+                    if (err <= eps) edgeHits++;
+                  }
+
+                  if (maxErr <= maxTol && edgeHits / pcaPts.length >= 0.8) {
+                    return {
+                      kind: 'rounded_rect',
+                      cx: obb.cx,
+                      cy: obb.cy,
+                      rx: estR,
+                      ry: estR,
+                      width: obb.width,
+                      height: obb.height,
+                      cornerRadius: estR,
+                      rotationDeg: Number(obbDeg.toFixed(2)),
+                      confidence: estR === 0 ? 0.94 : 0.91,
+                    };
+                  }
+                }
               }
-            }
-            if (edgeHits / pcaPts.length >= 0.72) {
-              const estR =
-                rotFill > 0.965
-                  ? 0
-                  : Math.min(
-                      Math.min(rw, rh) * 0.42,
-                      Math.max(1.5, Math.sqrt(Math.max(0, rw * rh - area) / (4 - Math.PI)))
-                    );
-              return {
-                kind: 'rounded_rect',
-                cx: rCx,
-                cy: rCy,
-                rx: estR,
-                ry: estR,
-                width: rw,
-                height: rh,
-                cornerRadius: estR,
-                rotationDeg: Number(rotDegRaw.toFixed(2)),
-                confidence: 0.89,
-              };
             }
           }
         }
