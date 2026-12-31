@@ -11,11 +11,14 @@ import {
   injectThinRidgeRibbons,
 } from './thinRidges';
 import {
+  computeGuidanceMapsSignature,
   computeRasterSignature,
   JobCancelledError,
+  normalizeMlGuidanceMaps,
   PipelineStageCache,
 } from './stageCache';
 import {
+  MlGuidanceMaps,
   PaletteEntry,
   PaletteRule,
   PipelineProgress,
@@ -27,6 +30,7 @@ import {
 export interface VectorizePipelineOptions {
   cache?: PipelineStageCache;
   sourceKey?: string;
+  guidanceMaps?: MlGuidanceMaps;
   onProgress?: (progress: PipelineProgress) => void;
   shouldCancel?: () => boolean;
 }
@@ -208,7 +212,9 @@ export function vectorizeWithPipeline(
   // ---------------- STAGE 3: PLANAR TOPOLOGY ----------------
   checkCancel();
   const s3Start = nowMs();
-  const s3Key = `${s2Key}|area:${config.processing.shapes.min_area_px}|sub:${config.subpixel_precision}`;
+  const validGuidance = normalizeMlGuidanceMaps(options.guidanceMaps);
+  const guidanceKeySeg = computeGuidanceMapsSignature(validGuidance);
+  const s3Key = `${s2Key}|area:${config.processing.shapes.min_area_px}|sub:${config.subpixel_precision}|ml:${guidanceKeySeg}`;
   let topology = cache.stage3?.key === s3Key ? cache.stage3.topology : null;
   let thinRibbons = cache.stage3?.key === s3Key ? cache.stage3.thinRibbons ?? [] : [];
   if (topology) {
@@ -237,6 +243,7 @@ export function vectorizeWithPipeline(
         minAreaPx: config.processing.shapes.min_area_px * scaleSq,
         subpixelPrecision: config.subpixel_precision,
         sampleScale: prep.scale,
+        guidanceMaps: validGuidance,
       }
     );
     cache.stage3 = { key: s3Key, topology, thinRibbons };
@@ -275,6 +282,7 @@ export function vectorizeWithPipeline(
       curveErrorTolerance: effectiveCurveTol,
       allowedCurves: config.output.allowed_curves,
       pathOptimization: pathOpt,
+      guidanceMaps: validGuidance,
     });
     if (thinRibbons.length > 0) {
       graph = injectThinRidgeRibbons(graph, thinRibbons, 1);

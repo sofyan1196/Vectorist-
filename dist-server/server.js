@@ -36,6 +36,59 @@ function createFallbackMlStatus(message) {
     message
   };
 }
+var MAX_ML_MAP_BASE64_CHARS = 4e6;
+var MAX_ML_MAP_DIMENSION = 2048;
+var MAX_ML_SEGMENT_RESPONSE_BYTES = 14e6;
+var PNG_MAGIC_BYTES = [137, 80, 78, 71, 13, 10, 26, 10];
+var STRICT_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+function decodeFirstBase64Bytes(cleanB64, maxBytes) {
+  const sliceLen = Math.min(cleanB64.length, Math.ceil(maxBytes / 3) * 4);
+  const head = cleanB64.slice(0, sliceLen);
+  if (typeof Buffer !== "undefined") {
+    const buf = Buffer.from(head, "base64");
+    return new Uint8Array(buf.buffer, buf.byteOffset, Math.min(buf.byteLength, maxBytes));
+  }
+  if (typeof atob === "function") {
+    const bin = atob(head);
+    const len = Math.min(bin.length, maxBytes);
+    const out = new Uint8Array(len);
+    for (let i = 0; i < len; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  return null;
+}
+function validateGuidanceMapPngBase64(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed.length < 16 || trimmed.length > MAX_ML_MAP_BASE64_CHARS || trimmed.length % 4 !== 0) {
+    return null;
+  }
+  if (!STRICT_BASE64_RE.test(trimmed)) return null;
+  const header = decodeFirstBase64Bytes(trimmed, PNG_MAGIC_BYTES.length);
+  if (!header || header.length < PNG_MAGIC_BYTES.length) return null;
+  for (let i = 0; i < PNG_MAGIC_BYTES.length; i++) {
+    if (header[i] !== PNG_MAGIC_BYTES[i]) return null;
+  }
+  return trimmed;
+}
+function validateMlGuidancePayload(payload, returnMapsRequested) {
+  if (!returnMapsRequested) return {};
+  const rawW = payload.width;
+  const rawH = payload.height;
+  const validDims = typeof rawW === "number" && typeof rawH === "number" && Number.isInteger(rawW) && Number.isInteger(rawH) && rawW > 0 && rawH > 0 && rawW <= MAX_ML_MAP_DIMENSION && rawH <= MAX_ML_MAP_DIMENSION;
+  if (!validDims) return {};
+  const maskPngBase64 = validateGuidanceMapPngBase64(payload.mask_png_base64);
+  const edgePngBase64 = validateGuidanceMapPngBase64(payload.edge_png_base64);
+  const cornerPngBase64 = validateGuidanceMapPngBase64(payload.corner_png_base64);
+  if (!maskPngBase64 && !edgePngBase64 && !cornerPngBase64) return {};
+  return {
+    mapWidth: rawW,
+    mapHeight: rawH,
+    ...maskPngBase64 ? { maskPngBase64 } : {},
+    ...edgePngBase64 ? { edgePngBase64 } : {},
+    ...cornerPngBase64 ? { cornerPngBase64 } : {}
+  };
+}
 
 // src/engine/svgSecurity.ts
 var MAX_SVG_BYTES = 2 * 1024 * 1024;
@@ -1023,13 +1076,14 @@ async function startServer() {
     }
   });
   app.post("/api/ml/segment", requireFirebaseAuth, heavyApiRateLimiter, async (req, res) => {
-    const { imageBase64 } = req.body;
+    const { imageBase64, returnMaps } = req.body;
     if (typeof imageBase64 !== "string" || imageBase64.length < 16 || imageBase64.length > 1e7) {
       res.status(400).type("application/json").json({
         error: "Data imageBase64 tidak valid atau melebihi batas ukuran (10 MB)."
       });
       return;
     }
+    const wantMaps = returnMaps === true;
     const baseUrl = validateMlInferenceBaseUrl(process.env.ML_INFERENCE_URL);
     if (!baseUrl) {
       res.type("application/json").json({
@@ -1039,6 +1093,7 @@ async function startServer() {
       });
       return;
     }
+    const maxResponseBytes = wantMaps ? MAX_ML_SEGMENT_RESPONSE_BYTES : 256e3;
     try {
       const target = new URL("/v1/infer/restore-segment", baseUrl);
       const upstream = await fetch(target.toString(), {
@@ -1049,10 +1104,57 @@ async function startServer() {
         }),
         body: JSON.stringify({
           image_base64: imageBase64,
-          return_maps: false
+          return_maps: wantMaps
         })
       });
-      const payload = await upstream.json();
+      const contentLenHeader = upstream.headers.get("content-length");
+      if (contentLenHeader) {
+        const declaredBytes = Number(contentLenHeader);
+        if (Number.isFinite(declaredBytes) && declaredBytes > maxResponseBytes) {
+          res.type("application/json").json({
+            active: false,
+            fallbackEngine: "typescript_planar_worker",
+            reason: "Respons layanan inferensi ML melebihi batas ukuran aman."
+          });
+          return;
+        }
+      }
+      let rawText = "";
+      if (upstream.body) {
+        const reader = upstream.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let totalBytes = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            totalBytes += value.byteLength;
+            if (totalBytes > maxResponseBytes) {
+              await reader.cancel().catch(() => {
+              });
+              res.type("application/json").json({
+                active: false,
+                fallbackEngine: "typescript_planar_worker",
+                reason: "Respons layanan inferensi ML melebihi batas ukuran aman."
+              });
+              return;
+            }
+            rawText += decoder.decode(value, { stream: true });
+          }
+        }
+        rawText += decoder.decode();
+      } else {
+        rawText = await upstream.text();
+        if (Buffer.byteLength(rawText, "utf8") > maxResponseBytes) {
+          res.type("application/json").json({
+            active: false,
+            fallbackEngine: "typescript_planar_worker",
+            reason: "Respons layanan inferensi ML melebihi batas ukuran aman."
+          });
+          return;
+        }
+      }
+      const payload = JSON.parse(rawText);
       if (!upstream.ok) {
         res.type("application/json").json({
           active: false,
@@ -1061,6 +1163,7 @@ async function startServer() {
         });
         return;
       }
+      const validatedMaps = validateMlGuidancePayload(payload, wantMaps);
       res.type("application/json").json({
         active: true,
         fallbackEngine: "typescript_planar_worker",
@@ -1070,7 +1173,8 @@ async function startServer() {
         edgeDensity: payload.edge_density,
         cornerCountEstimate: payload.corner_count_estimate,
         primitiveHint: payload.primitive_hint,
-        recommendedRestoration: payload.recommended_restoration
+        recommendedRestoration: payload.recommended_restoration,
+        ...validatedMaps
       });
     } catch {
       res.type("application/json").json({

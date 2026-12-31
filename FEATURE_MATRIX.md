@@ -14,14 +14,14 @@ Legenda Status:
 | Fitur / Kapabilitas | Status Saat Ini | Detail Implementasi / Kesenjangan |
 |---|---|---|
 | Upload PNG, JPG, JPEG, WEBP | **Tersedia** | Dimensi asli dipertahankan (`High Quality`) + pilihan `Fast Preview` (≤800px) dan peringatan memori untuk gambar besar (`resolutionPolicy.ts`). Masih belum mendukung impor TIFF/SVG input. |
-| Automatic image preprocessing | **Tersedia** | `preprocess.ts`: deteksi degradasi, bilateral filter, edge-directed 2× upsample, Gaussian AA, serta konversi `grayscale` & `monochrome` (Otsu/manual threshold). |
+| Automatic image preprocessing | **Tersedia** | `preprocess.ts` + Stage 2B/2C (`adaptivePreprocess.ts`) dengan mode auto-gating `adaptive_preprocess: boolean \| 'auto'` (aktif hanya untuk profil terdegradasi/JPEG; jalur clean/thin-line/text tetap legacy 0 drift, cache `s1Key` terisolasi), bilateral filter, 2× upsample, `grayscale`, & `monochrome`. |
 | Automatic background detection | **Tersedia** | `detectBorderBackgroundColor` di `quantize.ts` memindai perimeter & sudut gambar secara deterministik saat `auto_remove_background` aktif, plus opsi AI Vision & hapus manual di palet. |
-| Object segmentation | **Parsial** | Berbasis regionalisasi warna 4-connected + resolusi saddle diagonal (`planarGraph.ts`), belum berbasis semantik objek (Deep Learning). |
-| Edge detection & sub-pixel tracing | **Tersedia** | Tracing half-edge planar dengan bobot anti-aliasing sub-piksel (`computeSubpixelAaRing`). |
+| Object segmentation | **Parsial** | Berbasis regionalisasi warna 4-connected + resolusi saddle diagonal (`planarGraph.ts`). Kontrak opsional *ML probability guidance maps* (`MlGuidanceMaps`) sudah *ready-to-wire*, tetapi bobot `model.pt` belum ada/belum terlatih sehingga default memakai geometri lokal. |
+| Edge detection & sub-pixel tracing | **Tersedia** | Tracing half-edge planar dengan bobot anti-aliasing sub-piksel (`computeSubpixelAaRing`) dan hook opsional *soft-weighting* `edgeProb` / `cornerProb` saat `MlGuidanceMaps` valid tersedia (tanpa map = byte-identical). |
 | Contour extraction & hole nesting | **Tersedia** | Loop luar positif + loop lubang negatif + containment hierarchy (`cutouts` & `stacked`). |
-| Color recognition & quantization | **Tersedia** | Kuantisasi 32-bit ARGB, jarak *redmean*, median-cut + k-means, pembersihan halo JPEG/AA. |
-| Bezier curve fitting & path opt | **Tersedia** | 5 primitif (`line`, `cubic`, `quadratic`, `circular_arc`, `elliptical_arc`), Taubin smoothing, Schneider spline. |
-| Noise removal | **Tersedia** | `min_area_px` + bilateral denoise + pembersihan komponen kecil. |
+| Color recognition & quantization | **Tersedia** | Kuantisasi 32-bit ARGB, default `color_space: 'redmean'` (`palette_tolerance: 22`, `min_area_px: 3.0`), `oklabDeltaE` unscaled standar (`A-10`), konsistensi OKLab pada `medianCut`/`isBlendBetweenCentroids`/`paletteRules` (`A-01`), pembobotan alpha centroid di `averageBucket`, serta cutoff `a < 124` dipertahankan demi `AlphaExact` (`A-05`; stroke tipis seragam `alpha < 124` masih terbuang). |
+| Bezier curve fitting & path opt | **Tersedia** | 5 primitif (`line`, `cubic`, `quadratic`, `circular_arc`, `elliptical_arc`), Taubin smoothing, Schneider spline, serta fitting `tryFitEllipticalArc` berbasis Halíř–Flusser (1998) + validasi `sampleEllipticalArc`. |
+| Noise removal | **Tersedia** | `min_area_px` (default `3.0`) + bilateral denoise + pembersihan komponen kecil. |
 | Automatic vector generation (non-raster SVG) | **Tersedia** | Menghasilkan `<path>`, `<circle>`, `<ellipse>`, `<rect>` murni tanpa `<image>` tertanam. |
 
 ---
@@ -35,7 +35,7 @@ Legenda Status:
 | Arsitektur AI (U-Net, DeepLabV3+, Edge/Corner Heads) | **Tersedia (Kode)** | `ml/models/architectures.py` mengimplementasikan `VectorUNet` & `DeepLabV3PlusBackbone` multi-task + ekspor ONNX (belum dilatih bobot `model.pt` di repo). |
 | Training & validation scripts + metrics logging | **Tersedia** | `ml/training/train.py` mendukung AMP CUDA/CPU, Dice+BCE+Edge loss, logging CSV/JSON (`train_loss`, `val_loss`, `mIoU`, `boundary_f1`, `chamfer_px`), serta evaluasi hold-out test di `ml/evaluation/evaluate.py`. |
 | Checkpoint & model versioning | **Tersedia** | Checkpoint terversi disimpan ke `ml/checkpoints/v{version}/` beserta `config.yaml`, `metrics.json`, dan `latest.json` (bobot belum disertakan sebelum training dijalankan di env PyTorch). |
-| Inference API terpisah + fallback CPU | **Tersedia** | `ml/inference/app.py` (FastAPI) & proxy `/api/ml/status`, `/api/ml/segment` di `server.ts` dengan fallback penuh ke engine TypeScript Web Worker. |
+| Inference API terpisah + fallback CPU | **Tersedia (Siap Pakai / Tanpa Bobot `model.pt`)** | `ml/inference/app.py` (FastAPI, kini mendukung `corner_png_base64` opsional saat `return_maps=True`) & proxy `/api/ml/status`, `/api/ml/segment` (`returnMaps` opsional default `false`, validasi ketat magic PNG + base64 + batas ukuran respons) terhubung ke `MlGuidanceMaps` & isolasi cache Stage 3/4. Bobot `model.pt` terlatih belum ada; teruji dengan *synthetic guidance maps* dan fallback penuh ke engine TypeScript Web Worker. |
 
 ---
 
@@ -45,8 +45,8 @@ Legenda Status:
 |---|---|---|
 | Detail level (`low` / `medium` / `high` / `custom`) | **Tersedia** | Preset terpadu di `InspectorPanel.tsx` & `presets.ts` yang otomatis menyetel `min_area_px`, `curve_error_tolerance`, dan `path_optimization` (atau kembali ke `custom` saat diubah manual). |
 | Number of colors (`max_colors`) | **Tersedia** | 0 (Otomatis) hingga 256 warna, serta mode `limited_color` yang mengunci batas warna maksimum (`<= 16`). |
-| Color precision / tolerance | **Tersedia** | `palette_tolerance` (2–96). |
-| Noise reduction / Restoration | **Tersedia** | `restoration_mode` (`off`, `light`, `strong`). |
+| Color precision / tolerance | **Tersedia** | `palette_tolerance` (2–96, default `22`) dan `color_space` (`'redmean'` default / `'oklab'`). |
+| Noise reduction / Restoration | **Tersedia** | `restoration_mode` (`off`, `light`, `strong`, `flat`) + `adaptive_preprocess` (`false` / `true` / `'auto'`). |
 | Corner threshold | **Tersedia** | `corner_threshold_deg` (`15°–120°`) terhubung langsung dari `InspectorPanel.tsx` ke `fitPlanarCurves` di `planarGraph.ts`. |
 | Curve smoothness | **Tersedia** | Slider `curve_error_tolerance` (0.20–1.50 px). |
 | Path optimization (`minimal` / `balanced` / `aggressive`) | **Tersedia** | Mengatur toleransi penyederhanaan kurva, penggabungan segmen kolinear (`aggressive`), dan presisi angka SVG (`3` / `2` / `1` desimal). |
@@ -86,7 +86,7 @@ Legenda Status:
 | PDF (Vector) | **Tersedia** | `pdfExporter.ts`: generator PDF 1.4 vektor murni (`m`/`l`/`c`/`h`/`f`/`f*`/`S`, `/ExtGState` alfa parsial, tanpa gambar raster). |
 | EPS (PostScript Vector) | **Tersedia** | `epsExporter.ts`: generator vektor `EPSF-3.0` (`moveto`/`lineto`/`curveto`/`eofill`/`stroke`) dengan komposit latar untuk Illustrator/CorelDRAW. |
 | PNG (Rasterized High-DPI Export) | **Tersedia** | `pngExporter.ts`: ekspor PNG `1×`, `2×`, `4×` dengan pilihan latar transparan atau warna solid kustom. |
-| Pembersihan metadata & optimasi ukuran file | **Tersedia** | `svgOptimizer.ts`: penghapusan `data-*`/`id`, pembulatan koordinat (`1d/2d/3d`), minifikasi spasi & path `d`, serta laporan persentase penghematan ukuran file. |
+| Pembersihan metadata & optimasi ukuran file | **Tersedia** | `svgOptimizer.ts` & `output.compact_export` (`omitGapFiller`, `mergeSameColorPaths` compound `evenodd`, penghapusan `data-*`/`id`, pembulatan koordinat, minifikasi path `d`). Trade-off: `omitGapFiller` mengecilkan SVG signifikan (~40% pada dataset real-world) namun berpotensi memunculkan celah anti-alias tipis antar-shape bila tanpa `<g id="gap-filler">`. |
 
 ---
 

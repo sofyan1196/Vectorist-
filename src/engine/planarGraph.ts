@@ -3,14 +3,48 @@ import {
   sampleEllipticalArc,
 } from './curveSampling';
 import { averageHexColors, hexToRgba, RgbaColor } from './quantize';
+import { normalizeMlGuidanceMaps } from './stageCache';
 import {
   CurvePrimitiveType,
   CurveSegment,
+  MlGuidanceMaps,
   PathOptimizationLevel,
   PlanarEdge,
   PlanarLoop,
   Point2D,
 } from './types';
+
+function sampleGuidanceBilinear(
+  plane: Uint8Array,
+  mapW: number,
+  mapH: number,
+  x: number,
+  y: number,
+  dstW: number,
+  dstH: number
+): number {
+  const gx =
+    dstW > 1 && mapW > 1
+      ? Math.max(0, Math.min(mapW - 1, (x / Math.max(1, dstW)) * mapW))
+      : 0;
+  const gy =
+    dstH > 1 && mapH > 1
+      ? Math.max(0, Math.min(mapH - 1, (y / Math.max(1, dstH)) * mapH))
+      : 0;
+  const x0 = Math.floor(gx);
+  const y0 = Math.floor(gy);
+  const x1 = Math.min(mapW - 1, x0 + 1);
+  const y1 = Math.min(mapH - 1, y0 + 1);
+  const fx = gx - x0;
+  const fy = gy - y0;
+  const v00 = plane[y0 * mapW + x0];
+  const v10 = plane[y0 * mapW + x1];
+  const v01 = plane[y1 * mapW + x0];
+  const v11 = plane[y1 * mapW + x1];
+  const top = v00 + (v10 - v00) * fx;
+  const bot = v01 + (v11 - v01) * fx;
+  return Math.max(0, Math.min(1, (top + (bot - top) * fy) / 255));
+}
 
 export interface RegionInfo {
   regionId: number;
@@ -33,6 +67,7 @@ export interface PlanarGraphData {
 
 export interface PlanarTopologyData {
   width: number;
+  height?: number;
   sampleScale: number;
   subpixelPrecision: boolean;
   regions: Map<number, RegionInfo>;
@@ -40,6 +75,7 @@ export interface PlanarTopologyData {
   edgeAaRings: Point2D[][];
   removedNoiseShapes: number;
   vertexCount: number;
+  guidanceMaps?: MlGuidanceMaps | null;
 }
 
 /**
@@ -58,9 +94,11 @@ export function extractPlanarTopology(
     minAreaPx: number;
     subpixelPrecision: boolean;
     sampleScale?: number;
+    guidanceMaps?: MlGuidanceMaps | null;
   }
 ): PlanarTopologyData {
   const sampleScale = Math.max(1, options.sampleScale ?? 1);
+  const validGuidance = normalizeMlGuidanceMaps(options.guidanceMaps);
   const total = width * height;
   const regionMap = new Int32Array(total).fill(-1);
   const regions = new Map<number, RegionInfo>();
@@ -776,13 +814,15 @@ export function extractPlanarTopology(
           edgeColors[idx].right,
           regionMap,
           edge.leftRegion,
-          edge.rightRegion
+          edge.rightRegion,
+          validGuidance
         )
       : edge.rawPoints.map((p) => ({ ...p }))
   );
 
   return {
     width,
+    height,
     sampleScale,
     subpixelPrecision: options.subpixelPrecision,
     regions,
@@ -790,6 +830,7 @@ export function extractPlanarTopology(
     edgeAaRings,
     removedNoiseShapes,
     vertexCount: isJunction.size,
+    ...(validGuidance ? { guidanceMaps: validGuidance } : {}),
   };
 }
 
@@ -804,10 +845,26 @@ export function fitPlanarCurves(
     curveErrorTolerance: number;
     allowedCurves: Record<CurvePrimitiveType, boolean>;
     pathOptimization?: PathOptimizationLevel;
+    guidanceMaps?: MlGuidanceMaps | null;
   }
 ): PlanarGraphData {
   const { width, sampleScale, subpixelPrecision, removedNoiseShapes, vertexCount } =
     topology;
+  const height = topology.height ?? 0;
+  const validGuidance =
+    options.guidanceMaps !== undefined
+      ? normalizeMlGuidanceMaps(options.guidanceMaps)
+      : normalizeMlGuidanceMaps(topology.guidanceMaps);
+  const cornerGuidance =
+    validGuidance?.cornerProb && height > 0
+      ? {
+          plane: validGuidance.cornerProb,
+          mapW: validGuidance.width,
+          mapH: validGuidance.height,
+          dstW: width,
+          dstH: height,
+        }
+      : undefined;
 
   const pathOpt = options.pathOptimization ?? 'balanced';
   const optMult =
@@ -838,7 +895,8 @@ export function fitPlanarCurves(
           topology.edgeAaRings[idx],
           edge.isClosedLoop,
           options.cornerThresholdDeg,
-          sampleScale
+          sampleScale,
+          cornerGuidance
         )
       : topology.edgeAaRings[idx].map((p) => ({ ...p }))
   );
@@ -854,7 +912,13 @@ export function fitPlanarCurves(
     const corners = addStraightRunCorners(
       topology.edgeAaRings[idx],
       subpixelPts,
-      detectCorners(subpixelPts, edge.isClosedLoop, options.cornerThresholdDeg, sampleScale),
+      detectCorners(
+        subpixelPts,
+        edge.isClosedLoop,
+        options.cornerThresholdDeg,
+        sampleScale,
+        cornerGuidance
+      ),
       edge.isClosedLoop,
       sampleScale
     );
@@ -1090,7 +1154,8 @@ function computeSubpixelAaRing(
   rightColor: RgbaColor,
   regionMap: Int32Array,
   leftRegion: number,
-  rightRegion: number
+  rightRegion: number,
+  guidanceMaps?: MlGuidanceMaps | null
 ): Point2D[] {
   const n = raw.length;
   const ringLen = isClosed ? n - 1 : n;
@@ -1231,6 +1296,18 @@ function computeSubpixelAaRing(
         regionAt(Math.floor(mx - nx * 1.5), Math.floor(my - ny * 1.5)) !== rightRegion) shift *= 0.5;
     if (shift < 0 && leftRegion >= 0 &&
         regionAt(Math.floor(mx + nx * 1.5), Math.floor(my + ny * 1.5)) !== leftRegion) shift *= 0.5;
+    if (guidanceMaps?.edgeProb) {
+      const pEdge = sampleGuidanceBilinear(
+        guidanceMaps.edgeProb,
+        guidanceMaps.width,
+        guidanceMaps.height,
+        mx,
+        my,
+        width,
+        height
+      );
+      shift *= 0.75 + 0.5 * pEdge;
+    }
     wallShiftX[k] = -nx * shift;
     wallShiftY[k] = -ny * shift;
   }
@@ -1679,7 +1756,14 @@ function taubinSmoothRing(
   aaRing: Point2D[],
   isClosed: boolean,
   cornerThresholdDeg: number,
-  sampleScale = 1
+  sampleScale = 1,
+  cornerGuidance?: {
+    plane: Uint8Array;
+    mapW: number;
+    mapH: number;
+    dstW: number;
+    dstH: number;
+  }
 ): Point2D[] {
   const ringLen = aaRing.length;
   if (ringLen < 3) {
@@ -1702,11 +1786,35 @@ function taubinSmoothRing(
 
   // Pin true macro-corners (staircase-immune detection so jagged steps remain free to smooth)
   const closedForDetect = isClosed ? [...aaRing, { ...aaRing[0] }] : aaRing;
-  const macroCorners = detectCorners(closedForDetect, isClosed, cornerThresholdDeg, sampleScale);
+  const macroCorners = detectCorners(
+    closedForDetect,
+    isClosed,
+    cornerThresholdDeg,
+    sampleScale,
+    cornerGuidance
+  );
   const pinnedMask = new Uint8Array(ringLen);
   for (const cIdx of macroCorners) {
     if (cIdx >= 0 && cIdx < ringLen) {
       pinnedMask[cIdx] = 1;
+    }
+  }
+  const cornerDamp = cornerGuidance ? new Float64Array(ringLen) : null;
+  if (cornerGuidance && cornerDamp) {
+    for (let i = 0; i < ringLen; i++) {
+      const pCorner = sampleGuidanceBilinear(
+        cornerGuidance.plane,
+        cornerGuidance.mapW,
+        cornerGuidance.mapH,
+        aaRing[i].x,
+        aaRing[i].y,
+        cornerGuidance.dstW,
+        cornerGuidance.dstH
+      );
+      if (pCorner >= 0.55) {
+        pinnedMask[i] = 1;
+      }
+      cornerDamp[i] = 1 - 0.65 * pCorner;
     }
   }
 
@@ -1781,8 +1889,9 @@ function taubinSmoothRing(
         targetX = (prev.x + nxt.x) * 0.5;
         targetY = (prev.y + nxt.y) * 0.5;
       }
-      let nx = curr.x + factor * (targetX - curr.x);
-      let ny = curr.y + factor * (targetY - curr.y);
+      const effFactor = cornerDamp ? factor * cornerDamp[i] : factor;
+      let nx = curr.x + effFactor * (targetX - curr.x);
+      let ny = curr.y + effFactor * (targetY - curr.y);
       if (isStaircased) {
         const dx0 = nx - aaRing[i].x;
         const dy0 = ny - aaRing[i].y;
@@ -1865,7 +1974,14 @@ function detectCorners(
   pts: Point2D[],
   isClosed: boolean,
   thresholdDeg: number,
-  sampleScale = 1
+  sampleScale = 1,
+  cornerGuidance?: {
+    plane: Uint8Array;
+    mapW: number;
+    mapH: number;
+    dstW: number;
+    dstH: number;
+  }
 ): number[] {
   const n = pts.length;
   const ringLen = isClosed ? n - 1 : n;
@@ -1968,24 +2084,39 @@ function detectCorners(
   const endIdx = isClosed ? ringLen - 1 : ringLen - 2;
 
   for (let i = startIdx; i <= endIdx; i++) {
+    const pCorner = cornerGuidance
+      ? sampleGuidanceBilinear(
+          cornerGuidance.plane,
+          cornerGuidance.mapW,
+          cornerGuidance.mapH,
+          pts[i].x,
+          pts[i].y,
+          cornerGuidance.dstW,
+          cornerGuidance.dstH
+        )
+      : 0;
+    const mlSupported = pCorner >= 0.6;
     signedTight[i] = measureSignedChordAngle(work1, i, armTightPx, 1.5 * sc);
     const aScale = Math.abs(measureSignedChordAngle(work2, i, armScalePx, 2.2 * sc));
-    if (aScale < thresholdRad) continue;
+    if (aScale < (mlSupported ? thresholdRad * 0.72 : thresholdRad)) continue;
     const aTight = Math.abs(signedTight[i]);
-    if (aTight < thresholdRad * 0.65) continue;
+    if (aTight < (mlSupported ? thresholdRad * 0.5 : thresholdRad * 0.65)) continue;
 
     // Macro turn check over work4: suppresses oscillating 2px staircase teeth on smooth edges
     const aMacro = perimPx >= 24 * sc
       ? Math.abs(measureSignedChordAngle(work4, i, armMacroPx, 2.6 * sc))
       : aScale;
     macroAngles[i] = aMacro;
-    if (perimPx >= 28 * sc && aMacro < thresholdRad * 0.72) continue;
+    if (perimPx >= 28 * sc && aMacro < (mlSupported ? thresholdRad * 0.55 : thresholdRad * 0.72)) {
+      continue;
+    }
 
     // Require sharp angular concentration at the apex (tighter ratio for 36-56deg bends so R>=5px lobes stay smooth)
     const aMicro = Math.abs(measureSignedChordAngle(work1, i, armMicroPx, 1.0 * sc));
     const reqMicroRatio = aScale < 0.98 ? 0.68 : 0.52;
     if (aMicro >= Math.max(0.45, aScale * reqMicroRatio)) {
-      scores[i] = aScale + aTight * 0.35;
+      const baseScore = aScale + aTight * 0.35;
+      scores[i] = cornerGuidance ? baseScore * (1 + 0.45 * pCorner) : baseScore;
     }
   }
 

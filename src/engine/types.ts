@@ -240,6 +240,19 @@ export interface AdaptivePreprocessSummary {
   durationMs: number;
 }
 
+/**
+ * Optional synchronous ML probability maps (0..255 grayscale typed arrays).
+ * PNG decoding happens outside the engine (client/worker); invalid or mismatched
+ * buffers are ignored safely with automatic fallback to local geometry.
+ */
+export interface MlGuidanceMaps {
+  width: number;
+  height: number;
+  segMask?: Uint8Array;
+  edgeProb?: Uint8Array;
+  cornerProb?: Uint8Array;
+}
+
 export interface VectorizerConfig {
   processing: {
     max_colors: number; // 0 = auto, 2..256

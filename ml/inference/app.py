@@ -83,6 +83,7 @@ class InferenceResponse(BaseModel):
     recommended_restoration: str
     mask_png_base64: Optional[str] = None
     edge_png_base64: Optional[str] = None
+    corner_png_base64: Optional[str] = None
 
 
 class UpscaleRequest(BaseModel):
@@ -488,6 +489,7 @@ def infer_restore_segment(req: InferenceRequest) -> InferenceResponse:
         recommended_restoration=restoration,
         mask_png_base64=_encode_gray_png(seg_prob) if req.return_maps else None,
         edge_png_base64=_encode_gray_png(edge_prob) if req.return_maps else None,
+        corner_png_base64=_encode_gray_png(corner_prob) if req.return_maps else None,
     )
 
 

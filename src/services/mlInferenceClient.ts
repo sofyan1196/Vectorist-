@@ -18,6 +18,11 @@ export interface MlInferenceGuidance {
   cornerCountEstimate?: number;
   primitiveHint?: string;
   recommendedRestoration?: 'off' | 'light' | 'strong';
+  mapWidth?: number;
+  mapHeight?: number;
+  maskPngBase64?: string;
+  edgePngBase64?: string;
+  cornerPngBase64?: string;
   reason?: string;
 }
 
@@ -96,8 +101,10 @@ export async function fetchMlServiceStatus(): Promise<MlServiceStatus> {
 }
 
 export async function runMlSegmentAnalysis(
-  imageBase64: string
+  imageBase64: string,
+  options?: { returnMaps?: boolean }
 ): Promise<MlInferenceGuidance> {
+  const returnMaps = options?.returnMaps === true;
   try {
     const authHeaders = await getFirebaseAuthHeaders();
     const res = await fetch('/api/ml/segment', {
@@ -108,7 +115,7 @@ export async function runMlSegmentAnalysis(
         Accept: 'application/json',
         ...authHeaders,
       },
-      body: JSON.stringify({ imageBase64 }),
+      body: JSON.stringify({ imageBase64, returnMaps }),
     });
     const raw = (await res.json()) as MlInferenceGuidance & { error?: string };
     if (!res.ok) {

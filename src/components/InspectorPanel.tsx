@@ -31,6 +31,7 @@ import {
 } from '../engine/presets';
 import { CornerMarker } from '../engine/cornerModel';
 import {
+  AdaptivePreprocessMode,
   AIAnalysisResult,
   ColorMode,
   CornerEditSettings,
@@ -216,9 +217,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const [exportSelectedOnly, setExportSelectedOnly] = useState(false);
   const [optimizeSvgEnabled, setOptimizeSvgEnabled] = useState(true);
   const [svgPrecision, setSvgPrecision] = useState<1 | 2 | 3>(2);
+  const [mergeSameColorPaths, setMergeSameColorPaths] = useState(false);
+  const [omitGapFiller, setOmitGapFiller] = useState(false);
   const [pngScale, setPngScale] = useState<PngExportScale>(2);
   const [pngExporting, setPngExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+
+  const canMergeSameColorPaths =
+    config.output.shape_stacking === 'cutouts' &&
+    config.processing.color_mode !== 'pure_outline';
 
   const selectedLayer = useMemo(
     () =>
@@ -246,12 +253,26 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         )
       : result;
 
+    const shouldMergePaths = canMergeSameColorPaths && mergeSameColorPaths;
+    // Annotate exported VectorDocument SVG only inside the optimizer input when safe cutouts mode is active.
+    const exportSourceSvg =
+      shouldMergePaths &&
+      activeResult.svg.includes('<g id="vector-shapes">') &&
+      !activeResult.svg.includes('data-stacking=')
+        ? activeResult.svg.replace(
+            '<g id="vector-shapes">',
+            '<g id="vector-shapes" data-stacking="cutouts">'
+          )
+        : activeResult.svg;
+
     const svgForExport = optimizeSvgEnabled
-      ? optimizeSvg(activeResult.svg, {
+      ? optimizeSvg(exportSourceSvg, {
           stripEditorMetadata: true,
           precision: svgPrecision,
           minifyWhitespace: true,
           backgroundColor: effectiveExportBg,
+          mergeSameColorPaths: shouldMergePaths,
+          omitGapFiller,
         })
       : {
           svg: effectiveExportBg
@@ -285,10 +306,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     };
   }, [
     activeTab,
+    canMergeSameColorPaths,
     config,
     doc,
     effectiveExportBg,
     effectiveSelectedOnly,
+    mergeSameColorPaths,
+    omitGapFiller,
     optimizeSvgEnabled,
     result,
     selectedLayer,
@@ -1110,6 +1134,51 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     untuk denoise bilateral, super-sampling 2×, dan pembuangan bintik.
                   </p>
 
+                  <div className="pt-2 border-t border-hairline space-y-1.5">
+                    <div className="text-xs text-ink-muted">
+                      Pra-pemrosesan Adaptif (Anti-JPEG)
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 p-1 bg-surface-2 rounded-lg">
+                      {(
+                        [
+                          [false, 'Nonaktif'],
+                          ['auto', 'Otomatis'],
+                          [true, 'Aktif (2C)'],
+                        ] as Array<[AdaptivePreprocessMode, string]>
+                      ).map(([mode, label]) => {
+                        const activeMode: AdaptivePreprocessMode =
+                          config.processing.adaptive_preprocess ?? false;
+                        const isSelected = activeMode === mode;
+                        return (
+                          <button
+                            key={String(mode)}
+                            type="button"
+                            onClick={() =>
+                              onChangeConfig({
+                                ...config,
+                                processing: {
+                                  ...config.processing,
+                                  adaptive_preprocess: mode,
+                                },
+                              })
+                            }
+                            className={`py-1.5 px-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-text focus-visible:outline-offset-2 ${
+                              isSelected
+                                ? 'bg-surface-3 text-ink'
+                                : 'text-ink-muted hover:text-ink'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-xs text-ink-subtle leading-relaxed">
+                      <span className="font-medium text-ink-muted">Otomatis (Disarankan)</span>{' '}
+                      mengaktifkan Stage 2C hanya untuk input terkompresi/ber-noise JPEG; logo bersih, garis tipis, dan teks tajam tetap memakai jalur Legacy.
+                    </p>
+                  </div>
+
                   <div>
                     <div className="flex items-center justify-between text-xs mb-1">
                       <label
@@ -1787,6 +1856,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 {mlStatus?.message ??
                   'Memeriksa status layanan ML_INFERENCE_URL...'}
               </p>
+              <p className="text-xs text-ink-subtle leading-relaxed">
+                {mlStatus?.available && mlStatus?.checkpointLoaded
+                  ? 'Guidance maps opsional siap dipakai untuk pembobotan tepi/sudut.'
+                  : 'Kontrak guidance maps opsional siap pakai, namun bobot model.pt belum dimuat — rekonstruksi memakai engine Geometri Komputasi lokal.'}
+              </p>
               <button
                 type="button"
                 disabled={mlLoading || !result || !mlStatus?.configured}
@@ -2126,6 +2200,43 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       ))}
                     </div>
                   </div>
+                  <div className="pt-1.5 border-t border-hairline space-y-2">
+                    <label
+                      className={`flex items-start justify-between gap-2 text-xs ${
+                        canMergeSameColorPaths
+                          ? 'text-ink-muted cursor-pointer'
+                          : 'text-ink-subtle cursor-not-allowed'
+                      }`}
+                    >
+                      <span>Gabungkan Path Sewarna (compound evenodd)</span>
+                      <input
+                        type="checkbox"
+                        checked={canMergeSameColorPaths && mergeSameColorPaths}
+                        disabled={!canMergeSameColorPaths}
+                        onChange={(e) => setMergeSameColorPaths(e.target.checked)}
+                        className="rounded accent-primary w-4 h-4 cursor-pointer disabled:cursor-not-allowed shrink-0 mt-0.5"
+                      />
+                    </label>
+                    {!canMergeSameColorPaths && (
+                      <p className="text-xs text-ink-subtle leading-relaxed">
+                        Hanya aman pada mode <span className="font-mono">cutouts</span> (bukan <span className="font-mono">stacked</span> atau <span className="font-mono">pure_outline</span>).
+                      </p>
+                    )}
+
+                    <label className="flex items-start justify-between gap-2 text-xs text-ink-muted cursor-pointer">
+                      <span>Hapus Gap-Filler Saat Ekspor (Ultra-Ringkas Web)</span>
+                      <input
+                        type="checkbox"
+                        checked={omitGapFiller}
+                        onChange={(e) => setOmitGapFiller(e.target.checked)}
+                        className="rounded accent-primary w-4 h-4 cursor-pointer shrink-0 mt-0.5"
+                      />
+                    </label>
+                    <p className="text-xs text-ink-subtle leading-relaxed">
+                      Memangkas ukuran SVG ~35–40% tanpa mengubah editor node kanvas; berpotensi memunculkan celah anti-alias tipis pada beberapa artwork kompleks.
+                    </p>
+                  </div>
+
                   {exportArtifacts && (
                     <div className="text-xs font-mono tabular-nums text-ink-muted pt-1.5 border-t border-hairline flex items-center justify-between">
                       <span>

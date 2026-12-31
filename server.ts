@@ -9,6 +9,8 @@ import { getAuth } from 'firebase-admin/auth';
 import helmet from 'helmet';
 import {
   createFallbackMlStatus,
+  MAX_ML_SEGMENT_RESPONSE_BYTES,
+  validateMlGuidancePayload,
   validateMlInferenceBaseUrl,
 } from './src/services/mlStatusHelpers.ts';
 import {
@@ -370,7 +372,10 @@ async function startServer() {
   });
 
   app.post('/api/ml/segment', requireFirebaseAuth, heavyApiRateLimiter, async (req, res) => {
-    const { imageBase64 } = req.body as { imageBase64?: unknown };
+    const { imageBase64, returnMaps } = req.body as {
+      imageBase64?: unknown;
+      returnMaps?: unknown;
+    };
     if (
       typeof imageBase64 !== 'string' ||
       imageBase64.length < 16 ||
@@ -381,6 +386,7 @@ async function startServer() {
       });
       return;
     }
+    const wantMaps = returnMaps === true;
 
     const baseUrl = validateMlInferenceBaseUrl(process.env.ML_INFERENCE_URL);
     if (!baseUrl) {
@@ -392,6 +398,7 @@ async function startServer() {
       return;
     }
 
+    const maxResponseBytes = wantMaps ? MAX_ML_SEGMENT_RESPONSE_BYTES : 256_000;
     try {
       const target = new URL('/v1/infer/restore-segment', baseUrl);
       const upstream = await fetch(target.toString(), {
@@ -402,10 +409,57 @@ async function startServer() {
         }),
         body: JSON.stringify({
           image_base64: imageBase64,
-          return_maps: false,
+          return_maps: wantMaps,
         }),
       });
-      const payload = (await upstream.json()) as Record<string, unknown>;
+      const contentLenHeader = upstream.headers.get('content-length');
+      if (contentLenHeader) {
+        const declaredBytes = Number(contentLenHeader);
+        if (Number.isFinite(declaredBytes) && declaredBytes > maxResponseBytes) {
+          res.type('application/json').json({
+            active: false,
+            fallbackEngine: 'typescript_planar_worker',
+            reason: 'Respons layanan inferensi ML melebihi batas ukuran aman.',
+          });
+          return;
+        }
+      }
+      let rawText = '';
+      if (upstream.body) {
+        const reader = upstream.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let totalBytes = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            totalBytes += value.byteLength;
+            if (totalBytes > maxResponseBytes) {
+              await reader.cancel().catch(() => {});
+              res.type('application/json').json({
+                active: false,
+                fallbackEngine: 'typescript_planar_worker',
+                reason: 'Respons layanan inferensi ML melebihi batas ukuran aman.',
+              });
+              return;
+            }
+            rawText += decoder.decode(value, { stream: true });
+          }
+        }
+        rawText += decoder.decode();
+      } else {
+        rawText = await upstream.text();
+        if (Buffer.byteLength(rawText, 'utf8') > maxResponseBytes) {
+          res.type('application/json').json({
+            active: false,
+            fallbackEngine: 'typescript_planar_worker',
+            reason: 'Respons layanan inferensi ML melebihi batas ukuran aman.',
+          });
+          return;
+        }
+      }
+
+      const payload = JSON.parse(rawText) as Record<string, unknown>;
       if (!upstream.ok) {
         res.type('application/json').json({
           active: false,
@@ -414,6 +468,7 @@ async function startServer() {
         });
         return;
       }
+      const validatedMaps = validateMlGuidancePayload(payload, wantMaps);
       res.type('application/json').json({
         active: true,
         fallbackEngine: 'typescript_planar_worker',
@@ -424,6 +479,7 @@ async function startServer() {
         cornerCountEstimate: payload.corner_count_estimate,
         primitiveHint: payload.primitive_hint,
         recommendedRestoration: payload.recommended_restoration,
+        ...validatedMaps,
       });
     } catch {
       res.type('application/json').json({

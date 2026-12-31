@@ -444,9 +444,12 @@ export function detectThinSubpixelRidges(
     const chain: RidgeSample[] = [...backward, seed, ...forward];
     if (chain.length < 10) continue;
 
-    // Count how many cross-sections actually suffered sub-pixel thresholding gaps
+    // Count how many interior cross-sections actually suffered sub-pixel thresholding gaps.
+    // Exclude outermost butt-cap endpoints so an otherwise continuous line whose center
+    // transitions into solid ink (rgbDist <= 28) is never sliced into a detached tip stub.
     let gapCount = 0;
-    for (const s of chain) {
+    for (let ci = 1; ci < chain.length - 1; ci++) {
+      const s = chain[ci];
       let hasInkLabel = false;
       const dx = s.axis === 1 ? 0 : 1;
       const dy = s.axis === 2 ? 0 : 1;

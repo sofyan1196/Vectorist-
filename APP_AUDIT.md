@@ -1,15 +1,15 @@
 # APP_AUDIT.md — Audit Menyeluruh Aplikasi Vektoris Studio
 
 **Tanggal Audit Awal:** 2026-12-10  
-**Pembaruan Terakhir:** 2026-12-24 (Pasca Prioritas 7 Benchmark 10 Kategori & `DEPLOYMENT_GUIDE.md`)  
+**Pembaruan Terakhir:** 2026-12-30 (Pasca Prompt 1–4: Auto-Gating Stage 2C & Compact Export, Halíř–Flusser Elliptical Arc, Konsistensi Oklab `A-01`/`A-10` & Evaluasi `A-05`, Kontrak Opsional `MlGuidanceMaps`)  
 **Target Referensi:** Kelas platform profesional (seperti `id.vectorizer.ai`)  
-**Aturan Audit:** Seluruh status diverifikasi langsung terhadap implementasi aktual, unit test (`44/44` TypeScript + `10/10` kategori benchmark + `3/3` Python `unittest` & `py_compile`), ESLint security rules (`npx eslint firestore.rules`), `npm run lint`, dan `npm run build`. Tidak ada fitur lama yang dihapus.
+**Aturan Audit:** Seluruh status diverifikasi langsung terhadap implementasi aktual: `npx tsx --test src/engine/*.test.ts src/services/*.test.ts bench/realworld.test.ts` (**234 tests / 5 suites / 232 pass / 1 fail pre-existing di `bugfixes.test.ts:406` / 1 todo `M-06b`**), `bench/realworld.ts --scale=2` (0 drift pada 75 baris baseline tanpa map), `python3 -m py_compile ml/inference/app.py`, `npm run lint`, dan `npm run build`. Tidak ada laporan historis `docs/accuracy/PHASE_*` yang diubah.
 
 ---
 
 ## 1. Ringkasan Eksekutif & Status Saat Ini
 
-Vektoris Studio adalah **aplikasi SPA React + Vite dengan server Express ringan** yang menjalankan mesin vektorisasi **Geometri Komputasi deterministik berbasis Web Worker (`src/workers/vectorizer.worker.ts`) dengan Transferable `ArrayBuffer` & Stage Caching 5 tahap** (`src/engine/*`), **Interactive Vector Editor (`src/editor/*`, `EditorCanvas.tsx`, `LayerPanel.tsx`)**, **Persistensi Cloud Firebase Firestore + Google Auth (`src/firebase.ts`, `src/services/historyService.ts`, `HistoryDrawer.tsx`)**, **AI Vision Advisor** (`/api/ai/analyze` via `@google/genai`), serta **Pipeline Deep Learning Python & PyTorch terisolasi (`ml/`)** yang terhubung opsional melalui `/api/ml/status` & `/api/ml/segment` dengan *graceful fallback* penuh ke mesin Geometri Komputasi TypeScript (bobot `model.pt` terlatih belum disertakan sebelum `train.py` & `evaluate.py` dijalankan di lingkungan PyTorch target).
+Vektoris Studio adalah **aplikasi SPA React + Vite dengan server Express ringan** yang menjalankan mesin vektorisasi **Geometri Komputasi deterministik berbasis Web Worker (`src/workers/vectorizer.worker.ts`) dengan Transferable `ArrayBuffer` & Stage Caching 5 tahap** (`src/engine/*`, default `palette_tolerance: 22`, `min_area_px: 3.0`, `color_space: 'redmean'`), **Interactive Vector Editor (`src/editor/*`, `EditorCanvas.tsx`, `LayerPanel.tsx`)**, **Persistensi Cloud Firebase Firestore + Google Auth (`src/firebase.ts`, `src/services/historyService.ts`, `HistoryDrawer.tsx`)**, **AI Vision Advisor** (`/api/ai/analyze` via `@google/genai`), serta **Pipeline Deep Learning Python & PyTorch terisolasi (`ml/`)** yang terhubung opsional melalui `/api/ml/status` & `/api/ml/segment` (mendukung `returnMaps` opsional default `false` + kontrak `MlGuidanceMaps` siap pakai di engine) dengan *graceful fallback* penuh ke mesin Geometri Komputasi TypeScript. **Penting:** bobot model PyTorch `model.pt` terlatih belum ada/belum dimuat; integrasi `MlGuidanceMaps` saat ini berstatus *ready-to-wire* dan teruji menggunakan *synthetic guidance maps*.
 
 ---
 
@@ -40,24 +40,23 @@ Vektoris Studio adalah **aplikasi SPA React + Vite dengan server Express ringan*
   - `pngExporter.ts` — Rasterizer PNG High-DPI (`1×/2×/4×`) berbasis SVG ke Canvas 2D dengan latar transparan atau warna kustom.
   - `dxfExporter.ts` & `index.ts` — Ekspor DXF terpadu & barrel module.
 - `/src/engine`:
-  - `types.ts` — Skema tipe konfigurasi (`ColorMode`, `DetailLevel`, `PathOptimizationLevel`, `InputResolutionMode`, `PipelineProgress`, `PipelineStageReport`), segmen kurva, grafik planar, dan hasil AI.
+  - `types.ts` — Skema tipe konfigurasi (`DEFAULT_CONFIG`: `palette_tolerance: 22`, `min_area_px: 3.0`, `color_space: 'redmean'`), `AdaptivePreprocessMode`, `CompactExportOptions`, `MlGuidanceMaps`, segmen kurva, grafik planar, dan hasil AI.
   - `presets.ts` — Konsolidasi `getAllowedCurvesForPreset`, `normalizeArgbHex`, dan `applyDetailLevelPreset`.
   - `resolutionPolicy.ts` — Kebijakan resolusi asli (`High Quality`), `Fast Preview` (≤800px), deteksi gambar besar, dan estimasi memori RGBA/grafik.
-  - `preprocess.ts` — Deteksi degradasi (`detectRasterDegradation`), filter bilateral, upsampling 2× *edge-directed*, feathering Gaussian, transformasi `grayscale` & `monochrome` (Otsu/manual threshold).
-  - `quantize.ts` — Kuantisasi warna 32-bit ARGB, jarak perseptual *redmean*, *median-cut* + *k-means*, pembersihan halo AA/JPEG multi-pass, deteksi warna background perimeter (`detectBorderBackgroundColor`).
-  - `planarGraph.ts` — Terpisah menjadi **Tahap 3** `extractPlanarTopology` (*Connected components*, saddle Kopf-Lischinski, sub-piksel AA) dan **Tahap 4** `fitPlanarCurves` (Taubin smoothing, `corner_threshold_deg`, fitting 5 primitif kurva, `path_optimization`).
-  - `shapesAndExport.ts` — Deteksi 6 bentuk terparameterisasi, hierarki kontur + lubang, generator SVG (`pure_outline`, `path_optimization` presisi desimal) + DXF (`R12`, `R2000`, `R2018`) dengan sampling adaptif untuk kurva `cubic`, `quadratic`, `circular_arc`, & `elliptical_arc`.
-  - `stageCache.ts` — Cache 5 tahap (`PipelineStageCache`), signature FNV-1a raster (`computeRasterSignature`), dan `JobCancelledError`.
-  - `vectorizer.ts` — Orkestrator pipeline lokal (`vectorizeWithPipeline` dengan stage cache + progress + cancellation, serta wrapper `vectorizeImageData`).
+  - `preprocess.ts` & `adaptivePreprocess.ts` — Deteksi degradasi, bilateral filter, upsampling 2× *edge-directed*, serta Stage 2B/2C dengan auto-gating `adaptive_preprocess: boolean | 'auto'`.
+  - `colorSpace.ts` & `quantize.ts` — `oklabDeltaE` unscaled standar & `OKLAB_LEGACY_DISTANCE_SCALE = 265` (`A-10`), konsistensi OKLab pada `medianCut`/`isBlendBetweenCentroids`/`paletteRules`/dedupe (`A-01`), pembobotan alpha centroid di `averageBucket`, serta cutoff `a < 124` dipertahankan demi `AlphaExact` (`A-05`).
+  - `planarGraph.ts` — Terpisah menjadi **Tahap 3** `extractPlanarTopology` dan **Tahap 4** `fitPlanarCurves`, fitting `tryFitEllipticalArc` berbasis Halíř–Flusser (1998) + verifikasi `sampleEllipticalArc` (`A-02`), serta hook *soft-weighting* opsional `edgeProb`/`cornerProb` dari `MlGuidanceMaps` (byte-identical saat tanpa map).
+  - `shapesAndExport.ts` — Deteksi 6 bentuk terparameterisasi, hierarki kontur + lubang, `compact_export` (`omitGapFiller`, `mergeSameColorPaths`), generator SVG + DXF (`R12`, `R2000`, `R2018`).
+  - `stageCache.ts` — Cache 5 tahap (`PipelineStageCache`), signature FNV-1a raster (`computeRasterSignature`), `normalizeMlGuidanceMaps`, `computeGuidanceMapsSignature` (isolasi Stage 3/4), dan `JobCancelledError`.
+  - `vectorizer.ts` — Orkestrator pipeline lokal (`vectorizeWithPipeline` dengan isolasi cache `s1Key` untuk adaptive mode, `s3Key`/`s4Key` untuk `guidanceMaps`, progress + cancellation, serta wrapper `vectorizeImageData`).
   - `sampleImages.ts` — 3 gambar sampel deterministik berbasis Canvas 2D.
-  - `vectorizer.test.ts` — 44 unit/integration test berbasis `node:test` (`npx tsx --test`).
-  - `benchmark.test.ts` — Suite benchmark otomatis 10 kategori gambar (menguji pure-vector non-raster, warna, kurva, optimasi SVG, dan latensi).
+  - Unit tests engine & service (`src/engine/*.test.ts`, `src/services/*.test.ts`, `bench/realworld.test.ts`): mencakup `autoGateAndCompactExport.test.ts`, `ellipticalArcFit.test.ts`, `colorSpaceAndQuantize.test.ts`, `mlGuidance.test.ts`, dan `benchmark.test.ts` (**234 tests total**).
 - `/src/workers`:
   - `vectorizer.worker.ts` — Web Worker off-main-thread dengan cache buffer per `sourceKey`, stage cache, progres per tahap, dan pembatalan job.
 - `/src/services`:
   - `vectorJobClient.ts` — Klien Web Worker dengan transfer `ArrayBuffer` sekali per gambar, debounce `60ms`, pembatalan job lama, dan guard `jobId` monotonik anti-hasil usang.
   - `historyPayload.ts` & `historyService.ts` — Normalisasi & batasan payload riwayat konversi (`ConversionHistoryPayload`, `MAX_SVG_HISTORY_CHARS`) serta operasi CRUD Firestore `/conversions/{conversionId}` dengan penanganan error `handleFirestoreError`.
-  - `mlInferenceClient.ts` — Validator URL (`ML_INFERENCE_URL` `http:`/`https:`) dan klien status/fallback untuk layanan inferensi PyTorch opsional.
+  - `mlInferenceClient.ts` & `mlStatusHelpers.ts` — Validator URL (`ML_INFERENCE_URL` `http:`/`https:`), `returnMaps` opsional default `false`, validasi ketat magic PNG/base64/ukuran respons (`validateGuidanceMapPngBase64`, `validateMlGuidancePayload`), dan fallback penuh ke TypeScript.
 - `/ml` (Terisolasi dari aplikasi web utama):
   - `requirements.txt`, `README.md`, `configs/default_train.yaml`
   - `datasets/generate_dataset.py` — Generator pasangan ground-truth SVG + raster terdegradasi (split 70/15/15 + hash SHA-256).
@@ -100,8 +99,13 @@ Vektoris Studio adalah **aplikasi SPA React + Vite dengan server Express ringan*
 2. **Duplikasi & Dokumentasi Parameter (Sudah Diperbaiki)**:
    - Preset kurva dan normalisasi hex telah dikonsolidasi ke `src/engine/presets.ts`.
    - `ArchitectureDocs.tsx` telah diperbarui dengan parameter aktif terbaru (`color_mode`, `detail_level`, `corner_threshold_deg`, `path_optimization`, `palette_tolerance`, `curve_error_tolerance`, `subpixel_precision`, `allowed_curves`).
-3. **Aset/Dependensi Sisa (Belum Dibersihkan)**:
-   - `motion`, `autoprefixer`, `bun.lock`, serta 17 berkas lampiran di `public/assets/aistudio/` masih ada di repo (dipertahankan sesuai aturan konservatif fase ini).
+3. **Status Teknis Terbuka Pasca Prompt 1–4**:
+   - **`bugfixes.test.ts:406` (1 fail pre-existing):** Guard `if (currInk && currInk.a >= 220 && rgbDist(...) <= 28) return null;` di `src/engine/thinRidges.ts:103-108` memutus ujung kiri garis tipis 1 (`area=14.9`) dari `ThinRidgeRibbon` (`area=536.0`) baik pada `redmean` maupun `oklab`.
+   - **`M-06b`:** Tetap berstatus `test.todo` di `src/engine/validationMetrics.test.ts`.
+   - **`A-05`:** Cutoff global `a < 124` dipertahankan (+ pembobotan alpha di `averageBucket`) untuk melindungi `AlphaExact` dan mencegah halo white-matte; stroke tipis seragam dengan `alpha < 124` (mis. `alpha=96`) masih terbuang.
+   - **Compact Export (`omitGapFiller`):** Mengecilkan SVG signifikan namun menghapus `<g id="gap-filler">` dapat memunculkan celah anti-alias tipis antar-shape pada beberapa renderer.
+   - **ML `model.pt`:** Endpoint `returnMaps` opsional (`POST /api/ml/segment` & `ml/inference/app.py`) dan hook `MlGuidanceMaps` sudah *ready-to-wire*, tetapi bobot terlatih `model.pt` belum tersedia; klien/worker belum mendekode PNG map secara otomatis ke `MlGuidanceMaps`.
+   - **Aset/Dependensi Sisa:** `motion`, `autoprefixer`, `bun.lock`, serta 17 berkas lampiran di `public/assets/aistudio/` masih dipertahankan.
 
 ---
 
