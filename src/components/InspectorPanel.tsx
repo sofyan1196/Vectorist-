@@ -990,6 +990,24 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   />
                 </label>
 
+                <label className="flex items-center justify-between gap-2 text-xs text-ink-muted cursor-pointer">
+                  <span>Sederhanakan Gradasi (Agresif)</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(config.processing.simplify_gradients)}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        processing: {
+                          ...config.processing,
+                          simplify_gradients: e.target.checked,
+                        },
+                      })
+                    }
+                    className="rounded accent-primary w-4 h-4 cursor-pointer shrink-0"
+                  />
+                </label>
+
                 <div className="space-y-1.5">
                   <div className="text-xs font-medium text-ink">
                     Ruang Warna Kuantisasi

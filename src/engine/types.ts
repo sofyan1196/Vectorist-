@@ -249,6 +249,8 @@ export interface VectorizerConfig {
     detail_level?: DetailLevel;
     quality_preset?: QualityPreset;
     auto_remove_background?: boolean;
+    /** Aggressively merges adjacent similar gradient shades into flatter bands. */
+    simplify_gradients?: boolean;
     monochrome_threshold?: number; // -1 = Otsu auto, 0..255 manual
     palette: PaletteRule[];
     shapes: {
@@ -470,7 +472,7 @@ export interface AIAnalysisResult {
 export const DEFAULT_CONFIG: VectorizerConfig = {
   processing: {
     max_colors: 0,
-    palette_tolerance: 18,
+    palette_tolerance: 22,
     restoration_mode: 'off',
     color_mode: 'full_color',
     detail_level: 'high',
@@ -478,7 +480,7 @@ export const DEFAULT_CONFIG: VectorizerConfig = {
     monochrome_threshold: -1,
     palette: [],
     shapes: {
-      min_area_px: 2.0,
+      min_area_px: 3.0,
     },
   },
   output: {

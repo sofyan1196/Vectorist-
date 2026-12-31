@@ -85,7 +85,7 @@ export function applyQualityPreset(
         detail_level: 'medium',
         restoration_mode: 'off',
         palette_tolerance: 24,
-        shapes: { min_area_px: 2.0 },
+        shapes: { min_area_px: 3.0 },
       },
       output: {
         ...config.output,
@@ -109,7 +109,7 @@ export function applyQualityPreset(
         quality_preset: presetId,
         detail_level: 'high',
         palette_tolerance: 22,
-        shapes: { min_area_px: 1.5 },
+        shapes: { min_area_px: 2.0 },
       },
       output: {
         ...config.output,
@@ -133,7 +133,7 @@ export function applyQualityPreset(
         quality_preset: presetId,
         detail_level: 'high',
         palette_tolerance: 20,
-        shapes: { min_area_px: 1.5 },
+        shapes: { min_area_px: 2.0 },
       },
       output: {
         ...config.output,
@@ -156,10 +156,11 @@ export function applyQualityPreset(
       ...config.processing,
       quality_preset: presetId,
       detail_level: 'medium',
+      restoration_mode: 'light',
       color_mode: 'limited_color',
       max_colors: config.processing.max_colors > 0 ? Math.min(8, config.processing.max_colors) : 8,
-      palette_tolerance: 28,
-      shapes: { min_area_px: 1.5 },
+      palette_tolerance: 30,
+      shapes: { min_area_px: 4.5 },
     },
     output: {
       ...config.output,
@@ -216,10 +217,10 @@ export function applyDetailLevelPreset(
 ): VectorizerConfig {
   const preset =
     level === 'high'
-      ? { minArea: 1.5, curveTol: 0.35, cornerDeg: 38 }
+      ? { minArea: 2.0, curveTol: 0.35, cornerDeg: 38 }
       : level === 'medium'
-        ? { minArea: 2.0, curveTol: 0.55, cornerDeg: 44 }
-        : { minArea: 3.5, curveTol: 0.9, cornerDeg: 56 };
+        ? { minArea: 3.0, curveTol: 0.55, cornerDeg: 44 }
+        : { minArea: 5.0, curveTol: 0.9, cornerDeg: 56 };
 
   return {
     ...config,

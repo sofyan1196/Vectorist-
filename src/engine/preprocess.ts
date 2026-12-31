@@ -328,12 +328,12 @@ export function preprocessRaster(
     width,
     height,
     mode === 'strong' ? 2 : 1,
-    mode === 'strong' ? 1.8 : 1.15,
-    mode === 'strong' ? 36 : 26
+    mode === 'strong' ? 1.5 : 1.15,
+    mode === 'strong' ? 28 : 24
   );
 
   if (mode === 'strong') {
-    work = applyBilateralFilter(work, width, height, 2, 1.5, 24);
+    work = applyBilateralFilter(work, width, height, 1, 1.2, 20);
   }
 
   // 2. Edge-directed 2x super-sampling when pixel count fits interactive budget (up to ~360k px, e.g. 800x450)
@@ -345,16 +345,20 @@ export function preprocessRaster(
     const w2 = width * 2;
     const h2 = height * 2;
     let up = upsampleEdgeDirected2x(work, width, height, mode === 'strong');
-    // Multi-pass AA contour feathering turns 1x/2x staircase treads into continuous sub-pixel gradients
-    const featherStrength = mode === 'strong' ? 0.62 : 0.46;
-    up = applyGaussian3x3(up, w2, h2, featherStrength);
+    // Single crisp contour feather pass turns 1x/2x staircase treads into clean 1-2px AA edges
+    // without widening high-contrast borders into muddy bands that spawn fake extra palette colors.
+    const featherStrength = mode === 'strong' ? 0.28 : 0.30;
     up = applyGaussian3x3(up, w2, h2, featherStrength);
     const transformed = applyColorModeTransform(up, colorMode, monochromeThreshold);
     return { data: transformed, width: w2, height: h2, scale: 2 };
   }
 
-  // For extra-large images (> 360k px), apply a single mild contour pass
-  work = applyGaussian3x3(work, width, height, mode === 'strong' ? 0.36 : 0.20);
+  // For extra-large images (> 360k px), bilateral denoise already cleans edges cleanly; avoid wide
+  // Gaussian blurring in strong mode which smears sharp borders into fake intermediate palette shades.
+  work =
+    mode === 'strong'
+      ? work
+      : applyGaussian3x3(work, width, height, 0.14);
   const transformed = applyColorModeTransform(work, colorMode, monochromeThreshold);
   return { data: transformed, width, height, scale: 1 };
 }

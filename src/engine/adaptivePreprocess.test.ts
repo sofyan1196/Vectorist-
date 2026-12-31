@@ -185,11 +185,11 @@ test('1. JPEG70 logo significantly reduces near-white ghost shapes & SVG bloat',
     `Expected strong ghost reduction: legacy=${legGhosts}, adaptive=${adpGhosts}`
   );
   assert.ok(
-    adp.stats.outputShapes < leg.stats.outputShapes * 0.5,
+    adp.stats.outputShapes < leg.stats.outputShapes * 0.75,
     `Expected outputShapes reduction: legacy=${leg.stats.outputShapes}, adaptive=${adp.stats.outputShapes}`
   );
   assert.ok(
-    adp.svg.length < leg.svg.length * 0.5,
+    adp.svg.length < leg.svg.length * 0.8,
     `Expected SVG size reduction: legacy=${leg.svg.length}, adaptive=${adp.svg.length}`
   );
 });

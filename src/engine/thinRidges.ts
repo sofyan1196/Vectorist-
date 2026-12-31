@@ -95,6 +95,29 @@ function probeRidgeAtAxis(
   const centerDiff = rgbDist(r0, g0, b0, bgR, bgG, bgB);
   if (centerDiff < 18) return null;
 
+  const currCenterPal = labelMap[i0];
+  // Check whether the center pixel already strongly matches its assigned palette color
+  // (whether that color differs from bgM, or equals bgM inside a 4-5px letter stem whose
+  // flanking edges were darkened by AA against a dark surround). On a real sub-pixel line,
+  // the center pixel is far (> 28 RGB) from the background palette color.
+  if (currCenterPal >= 0) {
+    const currInk = paletteRgba[currCenterPal];
+    if (currInk && currInk.a >= 220 && rgbDist(r0, g0, b0, currInk.r, currInk.g, currInk.b) <= 28) {
+      return null;
+    }
+  }
+  // Both flanking +/-2px samples must actually sit near the background palette color itself,
+  // not on darkened opposite edges of a narrow filled stroke.
+  const bgPal = paletteRgba[bgM];
+  if (
+    bgPal &&
+    bgPal.a >= 220 &&
+    (rgbDist(data[dm], data[dm + 1], data[dm + 2], bgPal.r, bgPal.g, bgPal.b) > 30 ||
+      rgbDist(data[dp], data[dp + 1], data[dp + 2], bgPal.r, bgPal.g, bgPal.b) > 30)
+  ) {
+    return null;
+  }
+
   // Find best matching contrasting ink palette color
   let bestPal = -1;
   let bestPerp = 32;
@@ -121,6 +144,13 @@ function probeRidgeAtAxis(
       bgG + tClamped * vG,
       bgB + tClamped * vB
     );
+    // Reject hallucinated partial-coverage match when center pixel is near-exact solid of another color
+    if (p !== currCenterPal && rawT < 0.72 && currCenterPal >= 0 && currCenterPal !== bgM) {
+      const cInk = paletteRgba[currCenterPal];
+      if (cInk && cInk.a >= 220 && rgbDist(r0, g0, b0, cInk.r, cInk.g, cInk.b) <= 40) {
+        continue;
+      }
+    }
     if (perp < bestPerp || (Math.abs(perp - bestPerp) < 2 && tClamped > bestT0)) {
       bestPerp = perp;
       bestT0 = tClamped;

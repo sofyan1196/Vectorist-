@@ -196,7 +196,8 @@ export function segmentImageColors(
   paletteRules: PaletteRule[],
   tolerance: number,
   sampleScale = 1,
-  colorSpace: ColorSpaceMetric = 'redmean'
+  colorSpace: ColorSpaceMetric = 'redmean',
+  simplifyGradients = false
 ): {
   labelMap: Int32Array; // -1 means transparent/empty, 0..N-1 means palette index
   palette: PaletteEntry[];
@@ -1427,8 +1428,8 @@ export function segmentImageColors(
             const isDarkInkOvershoot =
               lumaC <= 52 &&
               lumaA <= 58 &&
-              Math.abs(lumaC - lumaA) <= 24 &&
-              dRgb <= 68;
+              Math.abs(lumaC - lumaA) <= 38 &&
+              dRgb <= 76;
             if ((isCloseRgb || isDarkInkOvershoot) && dRgb < bestDist) {
               bestDist = dRgb;
               bestAnchor = rootNb;
@@ -1443,45 +1444,64 @@ export function segmentImageColors(
         if (!mergedAny) break;
       }
 
-      // Pass B: Near-duplicate minor shades (auto-palette only, tolerance >= 12).
-      // Collapses slight JPEG shade splits like #25114F -> #251257 (dRGB=8) or
-      // #FDC211 -> #FEC805 (dRGB=13.5) without touching distinct dark/cream pairs (dRGB >= 29).
+      // Pass B: Near-duplicate shade merging (auto-palette only, tolerance >= 12).
+      // Collapses slight JPEG shade splits like #25114F -> #251257 (dRGB=8),
+      // #070809 -> #0E1011 (dRGB=12), #DE5828/#DD6631 -> #E9602C (dRGB=14),
+      // #EFEFEE -> #F9F9F9 (dRGB=17), and #F9B820 -> #FDC211 -> #FEC805
+      // without touching cream vs white (dRGB=20.9) or dark #0F172A vs #1E293B (dRGB=29).
       if (maxColors === 0 && tolerance >= 12) {
-        const dupLimit = Math.min(18, tolerance * 0.78);
-        for (let lid = 0; lid < numLabels; lid++) {
-          if (mergeTarget[lid] !== lid || lockedLabelSet2d.has(lid)) continue;
-          const cCount = countBefore2d[lid];
-          if (cCount <= 0) continue;
-          const cc = finalCentroids[lid];
-          if (cc.a < 200) continue;
+        const dupLimitBase = Math.min(18, tolerance * 0.85);
+        const dupLimitTiny = Math.min(24, tolerance * 1.25);
+        for (let iter = 0; iter < 4; iter++) {
+          let mergedB = false;
+          for (let lid = 0; lid < numLabels; lid++) {
+            if (mergeTarget[lid] !== lid || lockedLabelSet2d.has(lid)) continue;
+            const cCount = countBefore2d[lid];
+            if (cCount <= 0) continue;
+            const cc = finalCentroids[lid];
+            if (cc.a < 200) continue;
 
-          const nbMap = contacts.get(lid);
-          if (!nbMap || nbMap.size === 0) continue;
-          let totalBorder = 0;
-          const rootContacts = new Map<number, number>();
-          for (const [nbId, cnt] of nbMap.entries()) {
-            const rootNb = resolveRoot(nbId);
-            if (rootNb === lid) continue;
-            totalBorder += cnt;
-            rootContacts.set(rootNb, (rootContacts.get(rootNb) || 0) + cnt);
-          }
-          if (totalBorder === 0) continue;
+            const isMinorShade =
+              !isAnchor[lid] &&
+              (cCount <= nonEmptyPixels * 0.015 ||
+                coreCount2d[lid] / Math.max(1, cCount) <= 0.1);
+            // Allow merging even larger mottled shade duplicates only when dRGB <= 18 & tolerance >= 16
+            if (isAnchor[lid] && tolerance < 16) continue;
+            const dupLimit = isMinorShade ? dupLimitTiny : dupLimitBase;
 
-          let bestAnchor = -1;
-          let bestDist = Infinity;
-          for (const [rootNb, cnt] of rootContacts.entries()) {
-            if (!isAnchor[rootNb] || rootNb === lid) continue;
-            if (cCount > countBefore2d[rootNb] * 0.12) continue;
-            if (cnt / totalBorder < 0.25) continue;
-            const dRgb = rgbDistOf(cc, finalCentroids[rootNb]);
-            if (dRgb <= dupLimit && dRgb < bestDist) {
-              bestDist = dRgb;
-              bestAnchor = rootNb;
+            const nbMap = contacts.get(lid);
+            if (!nbMap || nbMap.size === 0) continue;
+            let totalBorder = 0;
+            const rootContacts = new Map<number, number>();
+            for (const [nbId, cnt] of nbMap.entries()) {
+              const rootNb = resolveRoot(nbId);
+              if (rootNb === lid) continue;
+              totalBorder += cnt;
+              rootContacts.set(rootNb, (rootContacts.get(rootNb) || 0) + cnt);
+            }
+            if (totalBorder === 0) continue;
+
+            let bestAnchor = -1;
+            let bestDist = Infinity;
+            for (const [rootNb, cnt] of rootContacts.entries()) {
+              if (!isAnchor[rootNb] || rootNb === lid) continue;
+              const maxRatio = isMinorShade ? 0.15 : 0.65;
+              if (cCount > countBefore2d[rootNb] * maxRatio) continue;
+              if (isAnchor[lid] && countBefore2d[rootNb] <= cCount) continue;
+              const minContact = isMinorShade ? 0.2 : 0.15;
+              if (cnt / totalBorder < minContact) continue;
+              const dRgb = rgbDistOf(cc, finalCentroids[rootNb]);
+              if (dRgb <= dupLimit && dRgb < bestDist) {
+                bestDist = dRgb;
+                bestAnchor = rootNb;
+              }
+            }
+            if (bestAnchor >= 0) {
+              mergeTarget[lid] = bestAnchor;
+              mergedB = true;
             }
           }
-          if (bestAnchor >= 0) {
-            mergeTarget[lid] = bestAnchor;
-          }
+          if (!mergedB) break;
         }
       }
 
@@ -1553,6 +1573,331 @@ export function segmentImageColors(
         usedHexes.delete(finalHexes[id]);
         usedHexes.add(refinedHex);
         finalHexes[id] = refinedHex;
+      }
+    }
+  }
+
+  // Stage 2e: Post-refinement near-duplicate shade merge (auto-palette, tolerance >= 16).
+  // After mean refinement, mottled JPEG shade duplicates that had low core density or sat just
+  // above the pre-refinement threshold (e.g. #0E0E0F on #040404 dRGB=17.9, #EFEFEE on #F9F9F9
+  // dRGB=17.9, #070809 on #0E1011 dRGB=13.3, #DE5828 on #E8612C dRGB=14.0) are collapsed into
+  // their larger touching neighbor without touching cream vs white (dRGB=20.9) or slate (dRGB=29).
+  if (maxColors === 0 && tolerance >= 16 && finalHexes.length >= 2) {
+    const dupLimit2e = Math.min(18.5, tolerance * 0.85);
+    const numLabels2e = finalHexes.length;
+    const locked2e = new Uint8Array(numLabels2e);
+    const refinedRgba2e = finalHexes.map((hex) => hexToRgba(hex));
+    for (let lid = 0; lid < numLabels2e; lid++) {
+      const rgba = refinedRgba2e[lid];
+      if (
+        paletteRules.some(
+          (r) =>
+            (r.locked || r.action === 'remap' || r.action === 'merge') &&
+            (r.targetHex === finalHexes[lid] ||
+              argbDistance(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance))
+        )
+      ) {
+        locked2e[lid] = 1;
+      }
+    }
+
+    const contacts2e = new Map<number, Map<number, number>>();
+    const addContact2e = (a: number, b: number) => {
+      if (a === b || a < 0 || b < 0) return;
+      let mA = contacts2e.get(a);
+      if (!mA) {
+        mA = new Map<number, number>();
+        contacts2e.set(a, mA);
+      }
+      mA.set(b, (mA.get(b) || 0) + 1);
+      let mB = contacts2e.get(b);
+      if (!mB) {
+        mB = new Map<number, number>();
+        contacts2e.set(b, mB);
+      }
+      mB.set(a, (mB.get(a) || 0) + 1);
+    };
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      for (let x = 0; x < width; x++) {
+        const i = row + x;
+        const l = labelMap[i];
+        if (l < 0) continue;
+        if (x + 1 < width) {
+          const lr = labelMap[i + 1];
+          if (lr >= 0 && lr !== l) addContact2e(l, lr);
+        }
+        if (y + 1 < height) {
+          const ld = labelMap[i + width];
+          if (ld >= 0 && ld !== l) addContact2e(l, ld);
+        }
+      }
+    }
+
+    const mergeRoot2e = new Int32Array(numLabels2e);
+    for (let i = 0; i < numLabels2e; i++) mergeRoot2e[i] = i;
+    const resolve2e = (id: number): number => {
+      let cur = id;
+      while (mergeRoot2e[cur] !== cur) cur = mergeRoot2e[cur];
+      return cur;
+    };
+
+    const counts2e = new Int32Array(counts);
+    for (let iter = 0; iter < 5; iter++) {
+      let merged = false;
+      // Process smallest labels first so blotches fold cleanly into dominant anchors
+      const order: number[] = [];
+      for (let lid = 0; lid < numLabels2e; lid++) {
+        if (mergeRoot2e[lid] === lid && counts2e[lid] > 0) order.push(lid);
+      }
+      order.sort((a, b) => counts2e[a] - counts2e[b]);
+
+      for (const lid of order) {
+        if (mergeRoot2e[lid] !== lid || locked2e[lid]) continue;
+        const cCount = counts2e[lid];
+        const ca = refinedRgba2e[lid];
+        if (cCount <= 0 || ca.a < 200) continue;
+
+        const nbMap = contacts2e.get(lid);
+        if (!nbMap || nbMap.size === 0) continue;
+        let totalBorder = 0;
+        const rootContacts = new Map<number, number>();
+        for (const [nbId, cnt] of nbMap.entries()) {
+          const rn = resolve2e(nbId);
+          if (rn === lid || counts2e[rn] <= 0) continue;
+          totalBorder += cnt;
+          rootContacts.set(rn, (rootContacts.get(rn) || 0) + cnt);
+        }
+        if (totalBorder === 0) continue;
+
+        let bestNb = -1;
+        let bestDist = Infinity;
+        for (const [rn, cnt] of rootContacts.entries()) {
+          if (counts2e[rn] <= cCount) continue;
+          if (cCount > counts2e[rn] * 0.7) continue;
+          if (cnt / totalBorder < 0.2) continue;
+          const cb = refinedRgba2e[rn];
+          if (cb.a < 200) continue;
+          const dRgb = Math.hypot(ca.r - cb.r, ca.g - cb.g, ca.b - cb.b);
+          if (dRgb <= dupLimit2e && dRgb < bestDist) {
+            bestDist = dRgb;
+            bestNb = rn;
+          }
+        }
+        if (bestNb >= 0) {
+          mergeRoot2e[lid] = bestNb;
+          counts2e[bestNb] += cCount;
+          counts2e[lid] = 0;
+          merged = true;
+        }
+      }
+      if (!merged) break;
+    }
+
+    let anyMerged2e = false;
+    const finalMap2e = new Int32Array(numLabels2e);
+    for (let i = 0; i < numLabels2e; i++) {
+      const r = resolve2e(i);
+      finalMap2e[i] = r;
+      if (r !== i) anyMerged2e = true;
+    }
+    if (anyMerged2e) {
+      counts.fill(0);
+      for (let i = 0; i < totalPixels; i++) {
+        const lid = labelMap[i];
+        if (lid >= 0) {
+          const nextL = finalMap2e[lid];
+          labelMap[i] = nextL;
+          counts[nextL]++;
+        }
+      }
+    }
+  }
+
+  // Stage 2f: Aggressive Gradient Chain Consolidation.
+  // - Auto mode (simplifyGradients === false): triggers ONLY on auto-palette images with
+  //   tolerance >= 18 and >= 8 active opaque colors, so crisp 2-6 color logos (logo_roastery,
+  //   dtf_tiger, cream vs white, slate pairs) remain completely untouched.
+  // - Explicit mode (simplifyGradients === true): consolidates low-contrast gradient chains
+  //   and tiny secondary shade islands even on compact palettes.
+  if (maxColors === 0 && finalHexes.length >= 3 && (simplifyGradients || tolerance >= 18)) {
+    const numLabels2f = finalHexes.length;
+    const refinedRgba2f = finalHexes.map((hex) => hexToRgba(hex));
+    let activeOpaque2f = 0;
+    const locked2f = new Uint8Array(numLabels2f);
+    for (let lid = 0; lid < numLabels2f; lid++) {
+      const rgba = refinedRgba2f[lid];
+      if (counts[lid] > 0 && rgba.a >= 200) activeOpaque2f++;
+      if (
+        paletteRules.some(
+          (r) =>
+            (r.locked || r.action === 'remap' || r.action === 'merge') &&
+            (r.targetHex === finalHexes[lid] ||
+              argbDistance(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance))
+        )
+      ) {
+        locked2f[lid] = 1;
+      }
+    }
+
+    const shouldRun2f = simplifyGradients ? activeOpaque2f >= 3 : activeOpaque2f >= 8;
+    if (shouldRun2f) {
+      const gradRgbLimit = simplifyGradients
+        ? Math.max(38, tolerance * 1.65)
+        : Math.min(31, tolerance * 1.4);
+      const gradLumaLimit = simplifyGradients ? 36 : 28;
+      const gradContactMin = simplifyGradients ? 0.12 : 0.15;
+      const gradHueLimitDeg = simplifyGradients ? 50 : 38;
+      const microIslandMax = simplifyGradients ? nonEmptyPixels * 0.012 : 0;
+
+      const rgbToHsvDeg = (c: RgbaColor) => {
+        const r = c.r / 255;
+        const g = c.g / 255;
+        const b = c.b / 255;
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        const d = max - min;
+        const s = max === 0 ? 0 : d / max;
+        let h = 0;
+        if (d > 1e-5) {
+          if (max === r) h = ((g - b) / d) % 6;
+          else if (max === g) h = (b - r) / d + 2;
+          else h = (r - g) / d + 4;
+          h *= 60;
+          if (h < 0) h += 360;
+        }
+        return { h, s, chroma: d * 255 };
+      };
+      const hsv2f = refinedRgba2f.map(rgbToHsvDeg);
+      const luma2f = refinedRgba2f.map((c) => 0.299 * c.r + 0.587 * c.g + 0.114 * c.b);
+
+      const contacts2f = new Map<number, Map<number, number>>();
+      const addContact2f = (a: number, b: number) => {
+        if (a === b || a < 0 || b < 0) return;
+        let mA = contacts2f.get(a);
+        if (!mA) {
+          mA = new Map<number, number>();
+          contacts2f.set(a, mA);
+        }
+        mA.set(b, (mA.get(b) || 0) + 1);
+        let mB = contacts2f.get(b);
+        if (!mB) {
+          mB = new Map<number, number>();
+          contacts2f.set(b, mB);
+        }
+        mB.set(a, (mB.get(a) || 0) + 1);
+      };
+      for (let y = 0; y < height; y++) {
+        const row = y * width;
+        for (let x = 0; x < width; x++) {
+          const i = row + x;
+          const l = labelMap[i];
+          if (l < 0) continue;
+          if (x + 1 < width) {
+            const lr = labelMap[i + 1];
+            if (lr >= 0 && lr !== l) addContact2f(l, lr);
+          }
+          if (y + 1 < height) {
+            const ld = labelMap[i + width];
+            if (ld >= 0 && ld !== l) addContact2f(l, ld);
+          }
+        }
+      }
+
+      const mergeRoot2f = new Int32Array(numLabels2f);
+      for (let i = 0; i < numLabels2f; i++) mergeRoot2f[i] = i;
+      const resolve2f = (id: number): number => {
+        let cur = id;
+        while (mergeRoot2f[cur] !== cur) cur = mergeRoot2f[cur];
+        return cur;
+      };
+      const counts2f = new Int32Array(counts);
+
+      const maxIters = simplifyGradients ? 8 : 5;
+      for (let iter = 0; iter < maxIters; iter++) {
+        let merged = false;
+        const order: number[] = [];
+        for (let lid = 0; lid < numLabels2f; lid++) {
+          if (mergeRoot2f[lid] === lid && counts2f[lid] > 0) order.push(lid);
+        }
+        order.sort((a, b) => counts2f[a] - counts2f[b]);
+
+        for (const lid of order) {
+          if (mergeRoot2f[lid] !== lid || locked2f[lid]) continue;
+          const cCount = counts2f[lid];
+          const ca = refinedRgba2f[lid];
+          if (cCount <= 0 || ca.a < 200) continue;
+
+          const nbMap = contacts2f.get(lid);
+          if (!nbMap || nbMap.size === 0) continue;
+          let totalBorder = 0;
+          const rootContacts = new Map<number, number>();
+          for (const [nbId, cnt] of nbMap.entries()) {
+            const rn = resolve2f(nbId);
+            if (rn === lid || counts2f[rn] <= 0) continue;
+            totalBorder += cnt;
+            rootContacts.set(rn, (rootContacts.get(rn) || 0) + cnt);
+          }
+          if (totalBorder === 0) continue;
+
+          const isMicroIsland = microIslandMax > 0 && cCount <= microIslandMax;
+          let bestNb = -1;
+          let bestScore = Infinity;
+          for (const [rn, cnt] of rootContacts.entries()) {
+            if (counts2f[rn] <= cCount) continue;
+            if (!isMicroIsland && cnt / totalBorder < gradContactMin) continue;
+            const cb = refinedRgba2f[rn];
+            if (cb.a < 200) continue;
+            const dRgb = Math.hypot(ca.r - cb.r, ca.g - cb.g, ca.b - cb.b);
+            if (isMicroIsland && dRgb <= 48) {
+              if (dRgb < bestScore) {
+                bestScore = dRgb;
+                bestNb = rn;
+              }
+              continue;
+            }
+            if (dRgb > gradRgbLimit) continue;
+            if (Math.abs(luma2f[lid] - luma2f[rn]) > gradLumaLimit) continue;
+            const ha = hsv2f[lid];
+            const hb = hsv2f[rn];
+            if (ha.chroma > 28 && hb.chroma > 28) {
+              let dHue = Math.abs(ha.h - hb.h);
+              if (dHue > 180) dHue = 360 - dHue;
+              if (dHue > gradHueLimitDeg) continue;
+              if (Math.abs(ha.s - hb.s) > (simplifyGradients ? 0.48 : 0.35)) continue;
+            }
+            if (dRgb < bestScore) {
+              bestScore = dRgb;
+              bestNb = rn;
+            }
+          }
+          if (bestNb >= 0) {
+            mergeRoot2f[lid] = bestNb;
+            counts2f[bestNb] += cCount;
+            counts2f[lid] = 0;
+            merged = true;
+          }
+        }
+        if (!merged) break;
+      }
+
+      let anyMerged2f = false;
+      const finalMap2f = new Int32Array(numLabels2f);
+      for (let i = 0; i < numLabels2f; i++) {
+        const r = resolve2f(i);
+        finalMap2f[i] = r;
+        if (r !== i) anyMerged2f = true;
+      }
+      if (anyMerged2f) {
+        counts.fill(0);
+        for (let i = 0; i < totalPixels; i++) {
+          const lid = labelMap[i];
+          if (lid >= 0) {
+            const nextL = finalMap2f[lid];
+            labelMap[i] = nextL;
+            counts[nextL]++;
+          }
+        }
       }
     }
   }

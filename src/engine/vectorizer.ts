@@ -139,7 +139,8 @@ export function vectorizeWithPipeline(
   const rulesSig = JSON.stringify(
     config.processing.palette.map((r) => [r.sourceHex, r.targetHex, r.locked, r.action])
   );
-  const s2Key = `${s1Key}|cs:${colorSpace}|mc:${effectiveMaxColors}|pt:${config.processing.palette_tolerance}|bg:${autoRemoveBg}|rules:${rulesSig}`;
+  const simplifyGradients = Boolean(config.processing.simplify_gradients);
+  const s2Key = `${s1Key}|cs:${colorSpace}|mc:${effectiveMaxColors}|pt:${config.processing.palette_tolerance}|bg:${autoRemoveBg}|sg:${simplifyGradients}|rules:${rulesSig}`;
 
   let s2 = cache.stage2?.key === s2Key ? cache.stage2 : null;
   if (s2) {
@@ -183,7 +184,8 @@ export function vectorizeWithPipeline(
       effectiveRules,
       config.processing.palette_tolerance,
       prep.scale,
-      colorSpace
+      colorSpace,
+      simplifyGradients
     );
 
     s2 = {

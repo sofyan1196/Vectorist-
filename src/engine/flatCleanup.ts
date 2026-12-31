@@ -36,7 +36,7 @@ function flatPalette(d: Uint8ClampedArray, w: number, h: number): RGB[] | null {
   const clusters: { c: RGB; n: number }[] = [];
   for (const b of [...bins.values()].sort((p, q) => q[0] - p[0])) {
     const c: RGB = [b[1] / b[0], b[2] / b[0], b[3] / b[0]];
-    const near = clusters.find((k) => dist2(k.c, c) < 32 * 32);
+    const near = clusters.find((k) => dist2(k.c, c) < 38 * 38);
     if (near) near.n += b[0];
     else clusters.push({ c, n: b[0] });
   }
@@ -82,16 +82,61 @@ function cubic(p0: number, p1: number, p2: number, p3: number, t: number) {
   return p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
 }
 
+function despeckleFlatInput(src: Uint8ClampedArray, w: number, h: number): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(src);
+  if (w < 3 || h < 3) return out;
+  const rs = new Uint8Array(9);
+  const gs = new Uint8Array(9);
+  const bs = new Uint8Array(9);
+  const sort9 = (arr: Uint8Array) => {
+    for (let i = 1; i < 9; i++) {
+      const v = arr[i];
+      let j = i - 1;
+      while (j >= 0 && arr[j] > v) {
+        arr[j + 1] = arr[j];
+        j--;
+      }
+      arr[j + 1] = v;
+    }
+  };
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const ci = (y * w + x) * 4;
+      const cr = src[ci], cg = src[ci + 1], cb = src[ci + 2];
+      let similar = 0;
+      let k = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const ni = ((y + dy) * w + (x + dx)) * 4;
+          const nr = src[ni], ng = src[ni + 1], nb = src[ni + 2];
+          rs[k] = nr; gs[k] = ng; bs[k] = nb; k++;
+          if (dx !== 0 || dy !== 0) {
+            const d2 = (nr - cr) ** 2 + (ng - cg) ** 2 + (nb - cb) ** 2;
+            if (d2 <= 1024) similar++;
+          }
+        }
+      }
+      // Replace isolated JPEG ringing/mosquito specks (<= 2 matching neighbors) with 3x3 median
+      if (similar <= 2) {
+        sort9(rs); sort9(gs); sort9(bs);
+        out[ci] = rs[4]; out[ci + 1] = gs[4]; out[ci + 2] = bs[4];
+      }
+    }
+  }
+  return out;
+}
+
 export function cleanFlatRaster(
-  d: Uint8ClampedArray,
+  dRaw: Uint8ClampedArray,
   w: number,
   h: number,
   maxSide = 2400,
-  gain = 1.6
+  gain = 1.15
 ): CleanRaster | null {
-  for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return null;
+  for (let i = 3; i < dRaw.length; i += 4) if (dRaw[i] < 250) return null;
   const scale = Math.min(4, Math.floor(maxSide / Math.max(w, h)));
   if (scale < 2) return null;
+  const d = despeckleFlatInput(dRaw, w, h);
   const pal = flatPalette(d, w, h);
   if (!pal) return null;
 
@@ -136,10 +181,17 @@ export function cleanFlatRaster(
         continue;
       }
       for (let c = 0; c < 3; c++) {
+        const s00 = at(x0, y0, c);
+        const s10 = at(x0 + 1, y0, c);
+        const s01 = at(x0, y0 + 1, c);
+        const s11 = at(x0 + 1, y0 + 1, c);
+        const lo = Math.min(s00, s10, s01, s11);
+        const hi = Math.max(s00, s10, s01, s11);
         const r = [-1, 0, 1, 2].map((j) =>
           cubic(at(x0 - 1, y0 + j, c), at(x0, y0 + j, c), at(x0 + 1, y0 + j, c), at(x0 + 2, y0 + j, c), sx - x0)
         );
-        v[c] = cubic(r[0], r[1], r[2], r[3], sy - y0);
+        // Clamp Catmull-Rom to local 2x2 neighborhood to eliminate ringing overshoot shards
+        v[c] = Math.min(hi, Math.max(lo, cubic(r[0], r[1], r[2], r[3], sy - y0)));
       }
       // Cari pasangan warna yang paling menjelaskan piksel campuran ini.
       let bestErr = Infinity;

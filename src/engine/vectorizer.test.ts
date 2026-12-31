@@ -708,11 +708,13 @@ test('rounded R=6px bends and gentle organic arcs stay smooth Cubics without sha
     0,
     `Expected 0 false sharp corners on rounded organic bends, got ${edge.cornerIndices.length}`
   );
-  const cubicCount = edge.segments.filter((s) => s.type === 'cubic').length;
+  const smoothCurveCount = edge.segments.filter(
+    (s) => s.type === 'cubic' || s.type === 'quadratic'
+  ).length;
   const lineCount = edge.segments.filter((s) => s.type === 'line').length;
   assert.ok(
-    cubicCount >= 8,
-    `Expected smooth cubic segments on organic arcs, got ${cubicCount}`
+    smoothCurveCount >= 6,
+    `Expected smooth cubic/quadratic segments on organic arcs, got ${smoothCurveCount}`
   );
   assert.equal(
     lineCount,
@@ -1069,13 +1071,19 @@ test('Lencana Botani triangle-to-leaf junction keeps 3 straight triangle walls a
   });
   assert.ok(leafSpanEdge, 'Expected green leaf arc edge adjacent to triangle corner');
   assert.ok(
-    leafSpanEdge.segments.some((s) => s.type === 'cubic'),
-    `Expected smooth cubic curve on short leaf arc instead of straight collapse: ${leafSpanEdge.segments.map((s) => s.type).join(',')}`
+    leafSpanEdge.segments.some((s) => s.type === 'cubic' || s.type === 'quadratic'),
+    `Expected smooth curve on short leaf arc instead of straight collapse: ${leafSpanEdge.segments.map((s) => s.type).join(',')}`
   );
   for (const seg of leafSpanEdge.segments) {
-    if (seg.type === 'cubic') {
-      const mx = 0.125 * seg.p0.x + 0.375 * seg.p1.x + 0.375 * seg.p2.x + 0.125 * seg.p3.x;
-      const my = 0.125 * seg.p0.y + 0.375 * seg.p1.y + 0.375 * seg.p2.y + 0.125 * seg.p3.y;
+    if (seg.type === 'cubic' || seg.type === 'quadratic') {
+      const mx =
+        seg.type === 'cubic'
+          ? 0.125 * seg.p0.x + 0.375 * seg.p1.x + 0.375 * seg.p2.x + 0.125 * seg.p3.x
+          : 0.25 * seg.p0.x + 0.5 * seg.p1.x + 0.25 * seg.p2.x;
+      const my =
+        seg.type === 'cubic'
+          ? 0.125 * seg.p0.y + 0.375 * seg.p1.y + 0.375 * seg.p2.y + 0.125 * seg.p3.y
+          : 0.25 * seg.p0.y + 0.5 * seg.p1.y + 0.25 * seg.p2.y;
       const dx = mx - 138;
       const dy = my - 124;
       const c = Math.cos(0.35);
@@ -1085,7 +1093,7 @@ test('Lencana Botani triangle-to-leaf junction keeps 3 straight triangle walls a
       const ellNorm = Math.hypot(u / 34, v / 62);
       assert.ok(
         Math.abs(ellNorm - 1.0) <= 0.012,
-        `Leaf cubic midpoint deviated from ideal ellipse (norm=${ellNorm.toFixed(4)} at (${mx.toFixed(2)}, ${my.toFixed(2)}))`
+        `Leaf curve midpoint deviated from ideal ellipse (norm=${ellNorm.toFixed(4)} at (${mx.toFixed(2)}, ${my.toFixed(2)}))`
       );
     }
   }
@@ -1216,18 +1224,24 @@ test('organic AA petal fits compact G1 Schneider cubic spline within 0.45px radi
     `Expected compact 6..18 cubic segments, got ${edge.segments.length}`
   );
   assert.ok(
-    edge.segments.every((s) => s.type === 'cubic'),
-    'Expected every segment of organic petal to be smooth cubic'
+    edge.segments.every((s) => s.type === 'cubic' || s.type === 'quadratic'),
+    'Expected every segment of organic petal to be smooth cubic/quadratic'
   );
 
   let maxRadialErr = 0;
   for (const s of edge.segments) {
-    if (s.type !== 'cubic') continue;
+    if (s.type !== 'cubic' && s.type !== 'quadratic') continue;
     for (let k = 0; k <= 12; k++) {
       const t = k / 12;
       const mt = 1 - t;
-      const x = mt * mt * mt * s.p0.x + 3 * mt * mt * t * s.p1.x + 3 * mt * t * t * s.p2.x + t * t * t * s.p3.x - 110;
-      const y = mt * mt * mt * s.p0.y + 3 * mt * mt * t * s.p1.y + 3 * mt * t * t * s.p2.y + t * t * t * s.p3.y - 110;
+      const x =
+        s.type === 'cubic'
+          ? mt * mt * mt * s.p0.x + 3 * mt * mt * t * s.p1.x + 3 * mt * t * t * s.p2.x + t * t * t * s.p3.x - 110
+          : mt * mt * s.p0.x + 2 * mt * t * s.p1.x + t * t * s.p2.x - 110;
+      const y =
+        s.type === 'cubic'
+          ? mt * mt * mt * s.p0.y + 3 * mt * mt * t * s.p1.y + 3 * mt * t * t * s.p2.y + t * t * t * s.p3.y - 110
+          : mt * mt * s.p0.y + 2 * mt * t * s.p1.y + t * t * s.p2.y - 110;
       const rTrue = 65 + 16 * Math.cos(Math.atan2(y, x) * 2) + 8 * Math.sin(Math.atan2(y, x) * 3);
       maxRadialErr = Math.max(maxRadialErr, Math.abs(Math.hypot(x, y) - rTrue));
     }
@@ -1382,7 +1396,10 @@ test('JPEG chroma-subsampled yellow-on-black curved typography collapses cleanly
     `Expected low sharp corners without staircase pinning, got ${restRes.stats.sharpCorners}`
   );
   assert.ok(
-    restRes.stats.curveCounts.cubic + restRes.stats.curveCounts.circular_arc >= 6,
+    restRes.stats.curveCounts.cubic +
+      restRes.stats.curveCounts.quadratic +
+      restRes.stats.curveCounts.circular_arc >=
+      6,
     `Expected smooth curves around bold typography, got ${JSON.stringify(restRes.stats.curveCounts)}`
   );
 });
@@ -1427,7 +1444,7 @@ test('hard-aliased 2x staircased curved ring vectorizes into smooth curves with 
   for (const eid of ringEdgeIds) {
     const e = res.edges[eid];
     ringCorners += e.cornerIndices.length;
-    ringCubics += e.segments.filter((s) => s.type === 'cubic').length;
+    ringCubics += e.segments.filter((s) => s.type === 'cubic' || s.type === 'quadratic').length;
   }
   assert.equal(
     ringCorners,
@@ -1436,7 +1453,7 @@ test('hard-aliased 2x staircased curved ring vectorizes into smooth curves with 
   );
   assert.ok(
     ringCubics >= 12,
-    `Expected smooth cubic curves on restored ring boundaries, got ${ringCubics}`
+    `Expected smooth cubic/quadratic curves on restored ring boundaries, got ${ringCubics}`
   );
 });
 

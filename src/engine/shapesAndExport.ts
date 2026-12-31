@@ -812,6 +812,14 @@ export function assembleShapesAndExport(
       ) {
         const rgba = hexToRgba(edge.avgGapColorHex);
         if (rgba.a === 0) continue;
+        // Skip microscopic seam stubs (< 3.5px) already sealed by neighboring fills & round caps
+        const pts = edge.simplifiedPoints;
+        let edgeLen = 0;
+        for (let k = 1; k < pts.length; k++) {
+          edgeLen += Math.hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+          if (edgeLen >= 3.5) break;
+        }
+        if (edgeLen < 3.5) continue;
         const d = edgeToSvgPathD(edge, gapFillerDecimals);
         if (!d) continue;
         const fillHex = edge.avgGapColorHex.slice(0, 7);

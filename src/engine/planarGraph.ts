@@ -366,6 +366,144 @@ export function extractPlanarTopology(
     }
   }
 
+  // 2b. Absorb razor-thin 1px anti-aliasing bridge slivers (e.g. orange/gold 1x10..21px ribbons
+  // trapped along curved purple <-> yellow letter borders in "THE ROASTERY" logo, or 1px gray
+  // JPEG collars around flat artwork) while strictly preserving genuine isolated 1px strokes
+  // and 2px dark outlines.
+  if (options.minAreaPx > 0) {
+    const sc = Math.max(1, options.sampleScale ?? 1);
+    const maxSliverPx = Math.round(70 * sc * sc);
+    const minSliverPx = 2;
+    const sliverCandidates = Array.from(regions.values())
+      .filter((r) => r.pixelCount >= minSliverPx && r.pixelCount <= maxSliverPx)
+      .sort((a, b) => a.pixelCount - b.pixelCount);
+
+    if (sliverCandidates.length > 0) {
+      const candSet = new Set(sliverCandidates.map((r) => r.regionId));
+      const candPixels = new Map<number, number[]>();
+      for (const r of sliverCandidates) candPixels.set(r.regionId, []);
+      for (let i = 0; i < total; i++) {
+        const rid = regionMap[i];
+        if (rid >= 0 && candSet.has(rid)) candPixels.get(rid)!.push(i);
+      }
+
+      const regionRgba2b = new Map<number, RgbaColor>();
+      for (const [rId, info] of regions.entries()) {
+        regionRgba2b.set(rId, hexToRgba(info.colorHex));
+      }
+
+      for (const sr of sliverCandidates) {
+        const curInfo = regions.get(sr.regionId);
+        if (!curInfo) continue;
+        const pixels = candPixels.get(sr.regionId);
+        if (!pixels || pixels.length === 0) continue;
+
+        let interiorPx = 0;
+        let borderEdges = 0;
+        const nbCounts = new Map<number, number>();
+        for (const p of pixels) {
+          const x = p % width;
+          const y = (p - x) / width;
+          const rN = x + 1 < width ? regionMap[p + 1] : -1;
+          const lN = x - 1 >= 0 ? regionMap[p - 1] : -1;
+          const dN = y + 1 < height ? regionMap[p + width] : -1;
+          const uN = y - 1 >= 0 ? regionMap[p - width] : -1;
+          const sameR = rN === sr.regionId;
+          const sameL = lN === sr.regionId;
+          const sameD = dN === sr.regionId;
+          const sameU = uN === sr.regionId;
+          if (sameR && sameL && sameD && sameU) {
+            interiorPx++;
+          } else {
+            if (!sameR) { borderEdges++; if (rN >= 0) nbCounts.set(rN, (nbCounts.get(rN) || 0) + 1); }
+            if (!sameL) { borderEdges++; if (lN >= 0) nbCounts.set(lN, (nbCounts.get(lN) || 0) + 1); }
+            if (!sameD) { borderEdges++; if (dN >= 0) nbCounts.set(dN, (nbCounts.get(dN) || 0) + 1); }
+            if (!sameU) { borderEdges++; if (uN >= 0) nbCounts.set(uN, (nbCounts.get(uN) || 0) + 1); }
+          }
+        }
+
+        if (borderEdges === 0 || nbCounts.size === 0) continue;
+        // Must be genuinely razor-thin (1px ribbon): almost zero interior & low area/perimeter ratio
+        const interiorRatio = interiorPx / pixels.length;
+        const thickness = (pixels.length / (sc * sc)) / (borderEdges / sc);
+        if (interiorRatio > 0.12 || thickness > 0.56) continue;
+
+        const srCol = regionRgba2b.get(sr.regionId);
+        if (!srCol) continue;
+
+        let maxNeighborPx = 0;
+        let closeNeighborId = -1;
+        let closeNeighborDist = Infinity;
+        let dominantNeighborId = -1;
+        let dominantNeighborEdge = -1;
+        const distinctBigColorHexes = new Set<string>();
+        const touchingLargeIds: number[] = [];
+
+        for (const [nr, eCnt] of nbCounts.entries()) {
+          const nInfo = regions.get(nr);
+          if (!nInfo) continue;
+          if (nInfo.pixelCount > maxNeighborPx) maxNeighborPx = nInfo.pixelCount;
+          if (eCnt > dominantNeighborEdge) {
+            dominantNeighborEdge = eCnt;
+            dominantNeighborId = nr;
+          }
+          if (nInfo.pixelCount >= pixels.length * 2.5) {
+            distinctBigColorHexes.add(nInfo.colorHex);
+            touchingLargeIds.push(nr);
+          }
+          const nCol = regionRgba2b.get(nr);
+          if (nCol) {
+            const d = Math.hypot(srCol.r - nCol.r, srCol.g - nCol.g, srCol.b - nCol.b);
+            if (d < closeNeighborDist) {
+              closeNeighborDist = d;
+              closeNeighborId = nr;
+            }
+          }
+        }
+
+        // Only merge if trapped beside a much larger region AND either:
+        // (a) bridges >= 2 distinct neighboring colors (classic AA seam ribbon), OR
+        // (b) is nearly identical in color to an adjacent region (dRGB <= 32).
+        // Isolated 1px dark strokes on a single contrasting background stay 100% intact.
+        if (maxNeighborPx < pixels.length * 3) continue;
+        const isBridgeSliver = distinctBigColorHexes.size >= 2;
+        const isNearColorSliver = closeNeighborDist <= 32 && closeNeighborId >= 0;
+        if (!isBridgeSliver && !isNearColorSliver) continue;
+
+        // Assign each sliver pixel to its closest touching non-sliver neighbor color so edges
+        // stay centered along the true subpixel boundary rather than pulling one side across.
+        for (const p of pixels) {
+          let target = isNearColorSliver ? closeNeighborId : dominantNeighborId;
+          if (isBridgeSliver && touchingLargeIds.length >= 2) {
+            const pi = p * 4;
+            const pr = data[pi], pg = data[pi + 1], pb = data[pi + 2];
+            let bestD = Infinity;
+            for (const candNb of touchingLargeIds) {
+              const nc = regionRgba2b.get(candNb);
+              if (!nc) continue;
+              const d = Math.hypot(pr - nc.r, pg - nc.g, pb - nc.b);
+              if (d < bestD) {
+                bestD = d;
+                target = candNb;
+              }
+            }
+          }
+          if (target < 0 || !regions.has(target)) target = dominantNeighborId;
+          regionMap[p] = target;
+          const tInfo = regions.get(target);
+          if (tInfo) {
+            tInfo.pixelCount++;
+            tInfo.alphaAreaPx += 1;
+            const tList = candPixels.get(target);
+            if (tList) tList.push(p);
+          }
+        }
+        regions.delete(sr.regionId);
+        removedNoiseShapes++;
+      }
+    }
+  }
+
   // Re-validate saddle flags after noise merging so bevel steps stay 100% consistent
   for (let vy = 1; vy < height; vy++) {
     for (let vx = 1; vx < width; vx++) {
@@ -2375,7 +2513,265 @@ function fitCurvesToChain(
     }
   }
 
+  const finalSegments = allowed.quadratic
+    ? simplifySegmentsToQuadratic(segments, errorTol, isClosed)
+    : segments;
+
+  if (finalSegments !== segments && finalSegments.length > 0) {
+    const cornerPts: Point2D[] = updatedCorners
+      .filter((ci) => ci >= 0 && ci < updatedSimp.length)
+      .map((ci) => updatedSimp[ci]);
+    const qPts: Point2D[] = [];
+    const qCorners: number[] = [];
+    for (let k = 0; k < finalSegments.length; k++) {
+      const p = finalSegments[k].p0;
+      const isCorner = cornerPts.some(
+        (cp) => Math.hypot(cp.x - p.x, cp.y - p.y) < 1e-3
+      );
+      if (isCorner) qCorners.push(k);
+      qPts.push({ ...p, isCorner });
+    }
+    if (isClosed) {
+      qPts.push({ ...qPts[0], isCorner: qPts[0].isCorner });
+    } else {
+      const last = finalSegments[finalSegments.length - 1];
+      const endPt =
+        last.type === 'line'
+          ? last.p1
+          : last.type === 'quadratic'
+            ? last.p2
+            : last.type === 'cubic'
+              ? last.p3
+              : last.p1;
+      const isEndCorner = cornerPts.some(
+        (cp) => Math.hypot(cp.x - endPt.x, cp.y - endPt.y) < 1e-3
+      );
+      if (isEndCorner) qCorners.push(qPts.length);
+      qPts.push({ ...endPt, isCorner: isEndCorner });
+    }
+    return {
+      segments: finalSegments,
+      simplifiedPoints: qPts,
+      cornerIndices: qCorners,
+    };
+  }
+
   return { segments, simplifiedPoints: updatedSimp, cornerIndices: updatedCorners };
+}
+
+function evalCubicPt(s: Extract<CurveSegment, { type: 'cubic' }>, t: number): Point2D {
+  const mt = 1 - t;
+  const mt2 = mt * mt;
+  const t2 = t * t;
+  return {
+    x: mt2 * mt * s.p0.x + 3 * mt2 * t * s.p1.x + 3 * mt * t2 * s.p2.x + t2 * t * s.p3.x,
+    y: mt2 * mt * s.p0.y + 3 * mt2 * t * s.p1.y + 3 * mt * t2 * s.p2.y + t2 * t * s.p3.y,
+  };
+}
+
+function evalQuadPt(s: Extract<CurveSegment, { type: 'quadratic' }>, t: number): Point2D {
+  const mt = 1 - t;
+  return {
+    x: mt * mt * s.p0.x + 2 * mt * t * s.p1.x + t * t * s.p2.x,
+    y: mt * mt * s.p0.y + 2 * mt * t * s.p1.y + t * t * s.p2.y,
+  };
+}
+
+function segEndPt(s: CurveSegment): Point2D {
+  return s.type === 'line'
+    ? s.p1
+    : s.type === 'quadratic'
+      ? s.p2
+      : s.type === 'cubic'
+        ? s.p3
+        : s.p1;
+}
+
+function segStartTangent(s: CurveSegment): Point2D | null {
+  let dx = 0;
+  let dy = 0;
+  if (s.type === 'cubic') {
+    dx = s.p1.x - s.p0.x;
+    dy = s.p1.y - s.p0.y;
+    if (Math.hypot(dx, dy) < 1e-4) {
+      dx = s.p2.x - s.p0.x;
+      dy = s.p2.y - s.p0.y;
+    }
+  } else if (s.type === 'quadratic') {
+    dx = s.p1.x - s.p0.x;
+    dy = s.p1.y - s.p0.y;
+    if (Math.hypot(dx, dy) < 1e-4) {
+      dx = s.p2.x - s.p0.x;
+      dy = s.p2.y - s.p0.y;
+    }
+  } else {
+    return null;
+  }
+  const len = Math.hypot(dx, dy);
+  return len > 1e-4 ? { x: dx / len, y: dy / len } : null;
+}
+
+function segEndTangent(s: CurveSegment): Point2D | null {
+  let dx = 0;
+  let dy = 0;
+  if (s.type === 'cubic') {
+    dx = s.p3.x - s.p2.x;
+    dy = s.p3.y - s.p2.y;
+    if (Math.hypot(dx, dy) < 1e-4) {
+      dx = s.p3.x - s.p1.x;
+      dy = s.p3.y - s.p1.y;
+    }
+  } else if (s.type === 'quadratic') {
+    dx = s.p2.x - s.p1.x;
+    dy = s.p2.y - s.p1.y;
+    if (Math.hypot(dx, dy) < 1e-4) {
+      dx = s.p2.x - s.p0.x;
+      dy = s.p2.y - s.p0.y;
+    }
+  } else {
+    return null;
+  }
+  const len = Math.hypot(dx, dy);
+  return len > 1e-4 ? { x: dx / len, y: dy / len } : null;
+}
+
+/**
+ * Exact Chebyshev degree reduction of a cubic Bézier to a quadratic Bézier,
+ * followed by single-pass G1-bounded adjacent pair merging into single Q segments.
+ * Preserves endpoints exactly and stays strictly within sub-pixel error tolerance.
+ */
+function simplifySegmentsToQuadratic(
+  segments: CurveSegment[],
+  errorTol: number,
+  isClosed: boolean
+): CurveSegment[] {
+  if (segments.length === 0) return segments;
+  const qSingleTol = Math.max(0.10, errorTol * 0.35);
+  const qPairTol = Math.max(0.10, errorTol * 0.30);
+  const cosJoinLimit = Math.cos((28 * Math.PI) / 180);
+  const cosEndTanLimit = Math.cos((24 * Math.PI) / 180);
+
+  let changed = false;
+  // Pass 1: degree-reduce individual cubic segments where exact max error sqrt(3)/72 * ||C3|| <= qSingleTol
+  const step1: CurveSegment[] = new Array(segments.length);
+  for (let i = 0; i < segments.length; i++) {
+    const s = segments[i];
+    if (s.type === 'cubic') {
+      const c3x = s.p3.x - 3 * s.p2.x + 3 * s.p1.x - s.p0.x;
+      const c3y = s.p3.y - 3 * s.p2.y + 3 * s.p1.y - s.p0.y;
+      const maxErr = 0.0240562612 * Math.hypot(c3x, c3y);
+      if (maxErr <= qSingleTol) {
+        const qx = (3 * s.p1.x - s.p0.x + 3 * s.p2.x - s.p3.x) * 0.25;
+        const qy = (3 * s.p1.y - s.p0.y + 3 * s.p2.y - s.p3.y) * 0.25;
+        const chord = Math.hypot(s.p3.x - s.p0.x, s.p3.y - s.p0.y);
+        const mx = (s.p0.x + s.p3.x) * 0.5;
+        const my = (s.p0.y + s.p3.y) * 0.5;
+        if (Math.hypot(qx - mx, qy - my) <= Math.max(chord * 0.9, 6)) {
+          step1[i] = { type: 'quadratic', p0: s.p0, p1: { x: qx, y: qy }, p2: s.p3 };
+          changed = true;
+          continue;
+        }
+      }
+    }
+    step1[i] = s;
+  }
+
+  // Pass 2: merge consecutive smooth (C/Q, C/Q) pairs into one least-squares Q when within qPairTol
+  const step2: CurveSegment[] = [];
+  let i = 0;
+  while (i < step1.length) {
+    const a = step1[i];
+    const b = i + 1 < step1.length ? step1[i + 1] : null;
+    if (
+      b &&
+      (a.type === 'quadratic' || a.type === 'cubic') &&
+      (b.type === 'quadratic' || b.type === 'cubic')
+    ) {
+      const taEnd = segEndTangent(a);
+      const tbStart = segStartTangent(b);
+      if (taEnd && tbStart && taEnd.x * tbStart.x + taEnd.y * tbStart.y >= cosJoinLimit) {
+        const p0 = a.p0;
+        const p2 = segEndPt(b);
+        const samples: Point2D[] = [];
+        for (let k = 1; k <= 4; k++) {
+          const t = k / 4;
+          samples.push(a.type === 'cubic' ? evalCubicPt(a, t) : evalQuadPt(a, t));
+        }
+        for (let k = 1; k <= 3; k++) {
+          const t = k / 4;
+          samples.push(b.type === 'cubic' ? evalCubicPt(b, t) : evalQuadPt(b, t));
+        }
+        // Chord-length parameterization along [p0, samples..., p2]
+        const allPts = [p0, ...samples, p2];
+        const cumLen = new Float64Array(allPts.length);
+        for (let k = 1; k < allPts.length; k++) {
+          cumLen[k] = cumLen[k - 1] + Math.hypot(allPts[k].x - allPts[k - 1].x, allPts[k].y - allPts[k - 1].y);
+        }
+        const totalLen = cumLen[allPts.length - 1];
+        if (totalLen > 1.5) {
+          let numX = 0;
+          let numY = 0;
+          let denom = 0;
+          for (let k = 1; k < allPts.length - 1; k++) {
+            const t = cumLen[k] / totalLen;
+            const mt = 1 - t;
+            const b0 = mt * mt;
+            const b1 = 2 * mt * t;
+            const b2 = t * t;
+            const rx = allPts[k].x - b0 * p0.x - b2 * p2.x;
+            const ry = allPts[k].y - b0 * p0.y - b2 * p2.y;
+            numX += b1 * rx;
+            numY += b1 * ry;
+            denom += b1 * b1;
+          }
+          if (denom > 1e-6) {
+            const q1: Point2D = { x: numX / denom, y: numY / denom };
+            const chord = Math.hypot(p2.x - p0.x, p2.y - p0.y);
+            const mx = (p0.x + p2.x) * 0.5;
+            const my = (p0.y + p2.y) * 0.5;
+            if (Math.hypot(q1.x - mx, q1.y - my) <= Math.max(chord * 0.9, 6)) {
+              const cand: Extract<CurveSegment, { type: 'quadratic' }> = {
+                type: 'quadratic',
+                p0,
+                p1: q1,
+                p2,
+              };
+              let maxErr = 0;
+              for (let k = 1; k < allPts.length - 1; k++) {
+                const t = cumLen[k] / totalLen;
+                const qp = evalQuadPt(cand, t);
+                const err = Math.hypot(qp.x - allPts[k].x, qp.y - allPts[k].y);
+                if (err > maxErr) maxErr = err;
+                if (maxErr > qPairTol) break;
+              }
+              if (maxErr <= qPairTol) {
+                const taStart = segStartTangent(a);
+                const tbEnd = segEndTangent(b);
+                const qcStart = segStartTangent(cand);
+                const qcEnd = segEndTangent(cand);
+                const startOk =
+                  !taStart || !qcStart || taStart.x * qcStart.x + taStart.y * qcStart.y >= cosEndTanLimit;
+                const endOk =
+                  !tbEnd || !qcEnd || tbEnd.x * qcEnd.x + tbEnd.y * qcEnd.y >= cosEndTanLimit;
+                // Avoid collapsing an entire closed loop to fewer than 2 curves
+                const minKeep = isClosed && step2.length === 0 && step1.length === 2 ? false : true;
+                if (startOk && endOk && minKeep) {
+                  step2.push(cand);
+                  changed = true;
+                  i += 2;
+                  continue;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    step2.push(a);
+    i++;
+  }
+
+  return changed ? step2 : segments;
 }
 
 interface LineResidualStats {
@@ -3230,8 +3626,8 @@ function fitSmoothSpan(
     if (ellFit) return { segments: [ellFit] };
   }
 
-  // Try fitting Quadratic Bézier only when Cubic is disabled
-  if (!isSpanClosed && !allowed.cubic && allowed.quadratic && span.length >= 4 && span.length <= 10 && chordLen > 2) {
+  // Try fitting compact Quadratic Bézier whenever quadratic curves are allowed
+  if (!isSpanClosed && allowed.quadratic && span.length >= 4 && span.length <= 12 && chordLen > 2) {
     const mid = span[Math.floor(span.length / 2)];
     const ctrl = {
       x: 2 * mid.x - 0.5 * (p0.x + pLast.x),
@@ -3242,7 +3638,8 @@ function fitSmoothSpan(
       ctrl.y - (p0.y + pLast.y) * 0.5
     );
     const err = measureQuadraticError(span, p0, ctrl, pLast);
-    if (err <= errorTol * 1.15 && ctrlOffset <= chordLen * 0.65) {
+    const qLimit = allowed.cubic ? errorTol * 0.9 : errorTol * 1.15;
+    if (err <= qLimit && ctrlOffset <= chordLen * 0.65) {
       return { segments: [{ type: 'quadratic', p0, p1: ctrl, p2: pLast }] };
     }
   }

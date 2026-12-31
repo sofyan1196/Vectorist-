@@ -394,7 +394,138 @@ function extractSkeletonChains(
     }
   }
 
-  return strokes;
+  return mergeCollinearChains(strokes);
+}
+
+function chainLength(pts: Point2D[]): number {
+  let len = 0;
+  for (let i = 1; i < pts.length; i++) {
+    len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  }
+  return len;
+}
+
+function endpointDir(pts: Point2D[], atEnd: boolean): Point2D {
+  const n = pts.length;
+  if (n < 2) return { x: 1, y: 0 };
+  const origin = atEnd ? pts[n - 1] : pts[0];
+  let ref = atEnd ? pts[n - 2] : pts[1];
+  // Walk back/forward up to ~10px so tangent ignores local 1px skeleton wobble
+  let acc = Math.hypot(ref.x - origin.x, ref.y - origin.y);
+  if (atEnd) {
+    for (let i = n - 3; i >= 0 && acc < 10; i--) {
+      ref = pts[i];
+      acc = Math.hypot(ref.x - origin.x, ref.y - origin.y);
+    }
+  } else {
+    for (let i = 2; i < n && acc < 10; i++) {
+      ref = pts[i];
+      acc = Math.hypot(ref.x - origin.x, ref.y - origin.y);
+    }
+  }
+  const dx = origin.x - ref.x;
+  const dy = origin.y - ref.y;
+  const m = Math.hypot(dx, dy);
+  return m > 1e-6 ? { x: dx / m, y: dy / m } : { x: 1, y: 0 };
+}
+
+/**
+ * Reconnects open skeleton chains meeting at junctions (or <= 2.8px apart) when their
+ * directions continue smoothly (dot >= 0.72), preventing concentric rings and stems
+ * from shattering into hundreds of short dashed fragments.
+ */
+function mergeCollinearChains(input: CenterlineStroke[]): CenterlineStroke[] {
+  const chains: CenterlineStroke[] = input.map((s) => ({
+    ...s,
+    points: s.points.map((p) => ({ ...p })),
+  }));
+  const maxJoinDist = 2.8;
+  const minContinueDot = 0.72; // <= ~44 deg turn
+
+  let merged = true;
+  let guard = 0;
+  while (merged && guard < chains.length * 2) {
+    merged = false;
+    guard++;
+    let bestI = -1;
+    let bestJ = -1;
+    let bestEndI = true;
+    let bestEndJ = false;
+    let bestScore = -Infinity;
+
+    for (let i = 0; i < chains.length; i++) {
+      const a = chains[i];
+      if (a.isClosed || a.points.length < 2) continue;
+      for (let j = i + 1; j < chains.length; j++) {
+        const b = chains[j];
+        if (b.isClosed || b.points.length < 2) continue;
+        const combos: Array<[boolean, boolean]> = [
+          [true, false],
+          [true, true],
+          [false, false],
+          [false, true],
+        ];
+        for (const [endA, endB] of combos) {
+          const pA = endA ? a.points[a.points.length - 1] : a.points[0];
+          const pB = endB ? b.points[b.points.length - 1] : b.points[0];
+          const d = Math.hypot(pA.x - pB.x, pA.y - pB.y);
+          if (d > maxJoinDist) continue;
+          // Direction arriving into junction from A should align with direction leaving junction along B
+          const dirA = endpointDir(a.points, endA);
+          const dirBOut = endpointDir(b.points, endB);
+          const align = -(dirA.x * dirBOut.x + dirA.y * dirBOut.y);
+          if (align < minContinueDot) continue;
+          const score = align - d * 0.08;
+          if (score > bestScore) {
+            bestScore = score;
+            bestI = i;
+            bestJ = j;
+            bestEndI = endA;
+            bestEndJ = endB;
+          }
+        }
+      }
+    }
+
+    if (bestI >= 0 && bestJ >= 0) {
+      const a = chains[bestI];
+      const b = chains[bestJ];
+      const ptsA = bestEndI ? a.points : [...a.points].reverse();
+      const ptsB = bestEndJ ? [...b.points].reverse() : b.points;
+      const tailA = ptsA[ptsA.length - 1];
+      const headB = ptsB[0];
+      const joinPts =
+        Math.hypot(tailA.x - headB.x, tailA.y - headB.y) <= 0.75
+          ? [...ptsA, ...ptsB.slice(1)]
+          : [...ptsA, ...ptsB];
+      const lenA = chainLength(ptsA);
+      const lenB = chainLength(ptsB);
+      const wAvg = (a.strokeWidth * lenA + b.strokeWidth * lenB) / Math.max(1, lenA + lenB);
+      const first = joinPts[0];
+      const last = joinPts[joinPts.length - 1];
+      const isClosed =
+        joinPts.length >= 6 && Math.hypot(first.x - last.x, first.y - last.y) <= maxJoinDist;
+      chains[bestI] = {
+        id: a.id,
+        points: isClosed ? [...joinPts, { ...first }] : joinPts,
+        isClosed,
+        strokeWidth: Number(wAvg.toFixed(2)),
+        colorHex: a.colorHex,
+      };
+      chains.splice(bestJ, 1);
+      merged = true;
+    }
+  }
+
+  // Drop tiny disconnected orphan stubs that are shorter than ~1x their own thickness
+  const filtered = chains.filter((s) => {
+    if (s.isClosed) return true;
+    const len = chainLength(s.points);
+    return len >= Math.max(6, Math.min(14, s.strokeWidth * 0.9));
+  });
+
+  const out = filtered.length > 0 ? filtered : chains;
+  return out.map((s, idx) => ({ ...s, id: idx + 1 }));
 }
 
 /**
