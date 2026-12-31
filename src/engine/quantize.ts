@@ -1,4 +1,9 @@
-import { colorDistance, rgbaToOklab } from './colorSpace';
+import {
+  colorDistance,
+  OKLAB_LEGACY_DISTANCE_SCALE,
+  oklabDeltaE,
+  rgbaToOklab,
+} from './colorSpace';
 import { ColorSpaceMetric, PaletteEntry, PaletteRule } from './types';
 
 export interface RgbaColor {
@@ -204,6 +209,8 @@ export function segmentImageColors(
   alphaMap: Float32Array;
 } {
   const metric = (a: RgbaColor, b: RgbaColor) => colorDistance(a, b, colorSpace);
+  const ruleDist = (a: RgbaColor, b: RgbaColor) =>
+    colorSpace === 'oklab' ? metric(a, b) : argbDistance(a, b);
   const totalPixels = width * height;
   const alphaMap = new Float32Array(totalPixels);
   const scaleStep = Math.max(1, Math.round(sampleScale));
@@ -523,7 +530,13 @@ export function segmentImageColors(
 
       // Suppress flat edge-halo buckets that lack deep 5x5 core support AND sit monotonically between existing centroids
       if (hasAnyDeepCore && bucket.deepCoreCount < 4 && centroids.length >= 2) {
-        const isMonotonicHalo = isBlendBetweenCentroids(candidate, centroids, 56, true);
+        const isMonotonicHalo = isBlendBetweenCentroids(
+          candidate,
+          centroids,
+          56,
+          true,
+          colorSpace
+        );
         if (isMonotonicHalo) continue;
       }
 
@@ -555,7 +568,9 @@ export function segmentImageColors(
         centroids.some(
           (c) =>
             c.a >= 235 &&
-            Math.hypot(c.r - candidate.r, c.g - candidate.g, c.b - candidate.b) <
+            (colorSpace === 'oklab'
+              ? oklabDeltaE(c, candidate, false) * OKLAB_LEGACY_DISTANCE_SCALE
+              : Math.hypot(c.r - candidate.r, c.g - candidate.g, c.b - candidate.b)) <
               Math.max(16, autoDistThreshold)
         )
       ) {
@@ -571,7 +586,7 @@ export function segmentImageColors(
             hasAnyDeepCore &&
             bucket.deepCoreCount < 4 &&
             centroids.length >= 2 &&
-            isBlendBetweenCentroids(candidate, centroids, 56, true)
+            isBlendBetweenCentroids(candidate, centroids, 56, true, colorSpace)
           ) {
             continue;
           }
@@ -582,7 +597,10 @@ export function segmentImageColors(
         const farFromAll = centroids.every(
           (c) => metric(c, candidate) >= aaHaloThreshold
         );
-        if (farFromAll && !isBlendBetweenCentroids(candidate, centroids, 54, true)) {
+        if (
+          farFromAll &&
+          !isBlendBetweenCentroids(candidate, centroids, 54, true, colorSpace)
+        ) {
           centroids.push(candidate);
           if (centroids.length >= 32) break;
         }
@@ -621,7 +639,11 @@ export function segmentImageColors(
     }
 
     const targetK = Math.max(1, Math.min(256, Math.round(maxColors)));
-    centroids = medianCut(quantBuckets, Math.max(1, targetK - lockedColors.length));
+    centroids = medianCut(
+      quantBuckets,
+      Math.max(1, targetK - lockedColors.length),
+      colorSpace
+    );
     centroids = [...lockedColors, ...centroids].slice(0, targetK);
 
     // 2 rounds of weighted k-means refinement for crisp centroid placement
@@ -690,7 +712,7 @@ export function segmentImageColors(
     const hex = rgbaToHex(c.r, c.g, c.b, c.a);
     for (const rule of paletteRules) {
       const src = hexToRgba(rule.sourceHex);
-      if (argbDistance(c, src) <= Math.max(8, tolerance)) {
+      if (ruleDist(c, src) <= Math.max(8, tolerance)) {
         if (rule.action === 'transparent') return '#00000000';
         if (rule.action === 'remap' || rule.action === 'merge') return rule.targetHex;
       }
@@ -1115,7 +1137,7 @@ export function segmentImageColors(
           (r) =>
             (r.locked || r.action === 'remap' || r.action === 'merge') &&
             (r.targetHex === finalHexes[lid] ||
-              argbDistance(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance))
+              ruleDist(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance))
         )
       ) {
         lockedLabelSet.add(lid);
@@ -1280,7 +1302,7 @@ export function segmentImageColors(
           (r) =>
             (r.locked || r.action === 'remap' || r.action === 'merge') &&
             (r.targetHex === finalHexes[lid] ||
-              argbDistance(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance))
+              ruleDist(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance))
         )
       ) {
         lockedLabelSet2d.add(lid);
@@ -1534,7 +1556,7 @@ export function segmentImageColors(
       return paletteRules.some(
         (r) =>
           (r.locked || r.action === 'remap' || r.action === 'merge') &&
-          (r.targetHex === hex || argbDistance(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance))
+          (r.targetHex === hex || ruleDist(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance))
       );
     });
     const sumR = new Float64Array(finalHexes.length);
@@ -1594,7 +1616,7 @@ export function segmentImageColors(
           (r) =>
             (r.locked || r.action === 'remap' || r.action === 'merge') &&
             (r.targetHex === finalHexes[lid] ||
-              argbDistance(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance))
+              ruleDist(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance))
         )
       ) {
         locked2e[lid] = 1;
@@ -1733,7 +1755,7 @@ export function segmentImageColors(
           (r) =>
             (r.locked || r.action === 'remap' || r.action === 'merge') &&
             (r.targetHex === finalHexes[lid] ||
-              argbDistance(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance))
+              ruleDist(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance))
         )
       ) {
         locked2f[lid] = 1;
@@ -1910,7 +1932,7 @@ export function segmentImageColors(
       const isLocked = paletteRules.some(
         (r) =>
           r.locked &&
-          argbDistance(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance)
+          ruleDist(hexToRgba(r.sourceHex), rgba) <= Math.max(8, tolerance)
       );
       return {
         oldId,
@@ -1944,21 +1966,34 @@ export function segmentImageColors(
   return { labelMap, palette, alphaMap };
 }
 
-function medianCut(buckets: ColorBucketEntry[], targetCount: number): RgbaColor[] {
+export function medianCut(
+  buckets: ColorBucketEntry[],
+  targetCount: number,
+  colorSpace: ColorSpaceMetric = 'redmean'
+): RgbaColor[] {
   if (targetCount <= 1 || buckets.length <= 1) {
     return [averageBucket(buckets)];
   }
 
-  const computeBestSplitForBox = (box: ColorBucketEntry[]) => {
+  type SplitItem = ColorBucketEntry & { okL: number; okA: number; okB: number; okAlpha: number };
+  const useOklab = colorSpace === 'oklab';
+  const items: SplitItem[] = useOklab
+    ? buckets.map((b) => {
+        const ok = rgbaToOklab(b);
+        return { ...b, okL: ok.L, okA: ok.a, okB: ok.b, okAlpha: b.a / 255 };
+      })
+    : (buckets as SplitItem[]);
+
+  const computeBestSplitForBox = (box: SplitItem[]) => {
     if (box.length < 2) return null;
-    const channels: Array<'r' | 'g' | 'b' | 'a'> = ['r', 'g', 'b', 'a'];
-    let bestChannel: 'r' | 'g' | 'b' | 'a' = 'r';
+    const channels: ReadonlyArray<'r' | 'g' | 'b' | 'a' | 'okL' | 'okA' | 'okB' | 'okAlpha'> =
+      useOklab ? ['okL', 'okA', 'okB', 'okAlpha'] : ['r', 'g', 'b', 'a'];
     let bestGain = -1;
-    let bestSorted: ColorBucketEntry[] = box;
+    let bestSorted: SplitItem[] = box;
     let bestMid = 1;
 
     for (const ch of channels) {
-      const chScale = ch === 'a' ? 0.5 : 1;
+      const chScale = ch === 'a' || ch === 'okAlpha' ? 0.5 : 1;
       const sorted = [...box].sort((a, b) => a[ch] - b[ch]);
       let totalW = 0;
       let totalSum = 0;
@@ -1986,7 +2021,6 @@ function medianCut(buckets: ColorBucketEntry[], targetCount: number): RgbaColor[
         const gain = ((leftW * rightW) / totalW) * diff * diff;
         if (gain > bestGain) {
           bestGain = gain;
-          bestChannel = ch;
           bestSorted = sorted;
           bestMid = k + 1;
         }
@@ -1994,14 +2028,13 @@ function medianCut(buckets: ColorBucketEntry[], targetCount: number): RgbaColor[
     }
 
     if (bestGain <= 0) return null;
-    void bestChannel;
     return { gain: bestGain, sorted: bestSorted, mid: bestMid };
   };
 
-  let boxes: ColorBucketEntry[][] = [buckets];
+  let boxes: SplitItem[][] = [items];
   while (boxes.length < targetCount) {
     let splitIdx = -1;
-    let bestPlan: { gain: number; sorted: ColorBucketEntry[]; mid: number } | null =
+    let bestPlan: { gain: number; sorted: SplitItem[]; mid: number } | null =
       null;
 
     for (let i = 0; i < boxes.length; i++) {
@@ -2023,30 +2056,71 @@ function medianCut(buckets: ColorBucketEntry[], targetCount: number): RgbaColor[
 }
 
 function averageBucket(box: ColorBucketEntry[]): RgbaColor {
-  let r = 0, g = 0, b = 0, a = 0, w = 0;
+  let r = 0, g = 0, b = 0, a = 0, wColor = 0, wAlpha = 0;
   for (const item of box) {
-    r += item.r * item.count;
-    g += item.g * item.count;
-    b += item.b * item.count;
+    const alphaWeight = Math.max(1 / 255, item.a / 255);
+    const wc = item.count * alphaWeight;
+    r += item.r * wc;
+    g += item.g * wc;
+    b += item.b * wc;
+    wColor += wc;
     a += item.a * item.count;
-    w += item.count;
+    wAlpha += item.count;
   }
-  if (w === 0) return { r: 0, g: 0, b: 0, a: 255 };
-  const avgA = Math.round(a / w);
+  if (wAlpha === 0) return { r: 0, g: 0, b: 0, a: 255 };
+  const avgA = Math.round(a / wAlpha);
   return {
-    r: Math.round(r / w),
-    g: Math.round(g / w),
-    b: Math.round(b / w),
+    r: wColor > 0 ? Math.round(r / wColor) : 0,
+    g: wColor > 0 ? Math.round(g / wColor) : 0,
+    b: wColor > 0 ? Math.round(b / wColor) : 0,
     a: avgA >= 235 ? 255 : avgA,
   };
 }
 
-function isBlendBetweenCentroids(
+export function isBlendBetweenCentroids(
   p: RgbaColor,
   centroids: RgbaColor[],
   maxPerpDist: number,
-  requireMonotonicLuma = false
+  requireMonotonicLuma = false,
+  colorSpace: ColorSpaceMetric = 'redmean'
 ): boolean {
+  if (colorSpace === 'oklab') {
+    const op = rgbaToOklab(p);
+    const maxPerpOk = maxPerpDist / OKLAB_LEGACY_DISTANCE_SCALE;
+    const floorPerpOk = 24 / OKLAB_LEGACY_DISTANCE_SCALE;
+    const lTol = 10 / 255;
+    const okCentroids = centroids.map((c) => rgbaToOklab(c));
+
+    for (let i = 0; i < okCentroids.length; i++) {
+      const a = okCentroids[i];
+      for (let j = i + 1; j < okCentroids.length; j++) {
+        const b = okCentroids[j];
+        const dL = b.L - a.L;
+        const dA = b.a - a.a;
+        const dB = b.b - a.b;
+        const lenSq = dL * dL + dA * dA + dB * dB;
+        if (lenSq < 1e-6) continue;
+        const tRaw = ((op.L - a.L) * dL + (op.a - a.a) * dA + (op.b - a.b) * dB) / lenSq;
+        if (requireMonotonicLuma) {
+          if (tRaw < 0.03 || tRaw > 0.97) continue;
+          if (op.L < Math.min(a.L, b.L) - lTol || op.L > Math.max(a.L, b.L) + lTol) {
+            continue;
+          }
+        }
+        const t = Math.max(0, Math.min(1, tRaw));
+        const pL = a.L + t * dL;
+        const pA = a.a + t * dA;
+        const pB = a.b + t * dB;
+        const dist = Math.hypot(op.L - pL, op.a - pA, op.b - pB);
+        const effMaxPerp = requireMonotonicLuma
+          ? Math.min(maxPerpOk, Math.max(floorPerpOk, Math.sqrt(lenSq) * 0.17))
+          : maxPerpOk;
+        if (dist <= effMaxPerp) return true;
+      }
+    }
+    return false;
+  }
+
   const lumaP = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
   for (let i = 0; i < centroids.length; i++) {
     const a = centroids[i];

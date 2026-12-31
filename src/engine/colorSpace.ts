@@ -36,10 +36,40 @@ export function rgbaToOklab(c: Pick<RgbaColor, 'r' | 'g' | 'b'>): OklabColor {
   };
 }
 
+/** Legacy scale factor mapping perceptual Oklab distance onto 0..255 tolerance space. */
+export const OKLAB_LEGACY_DISTANCE_SCALE = 265;
+
+/**
+ * Standard unscaled Björn Ottosson Euclidean Oklab distance (`ΔE_OK`, roughly `0..~1`
+ * across sRGB black-to-white). Optional `includeAlpha` folds normalized alpha diff.
+ */
+export function oklabDeltaE(
+  c1: RgbaColor,
+  c2: RgbaColor,
+  includeAlpha = false
+): number {
+  const o1 = rgbaToOklab(c1);
+  const o2 = rgbaToOklab(c2);
+
+  const dL = o1.L - o2.L;
+  const dA = o1.a - o2.a;
+  const dB = o1.b - o2.b;
+  if (!includeAlpha) {
+    return Math.sqrt(dL * dL + dA * dA + dB * dB);
+  }
+  const dAlpha = (c1.a - c2.a) / 255;
+  return Math.sqrt(dL * dL + dA * dA + dB * dB + dAlpha * dAlpha);
+}
+
+/** Converts UI/config `palette_tolerance` (0..120) onto standard unscaled Oklab distance. */
+export function toleranceToOklabDeltaE(tolerance: number): number {
+  return Math.max(0, tolerance) / OKLAB_LEGACY_DISTANCE_SCALE;
+}
+
 /**
  * Computes perceptual Oklab distance scaled onto the same numeric range as
- * redmean RGB tolerance (roughly 0..260), with stronger sensitivity to chroma
- * shifts & JPEG bleed and proper dark-tone separation.
+ * redmean RGB tolerance (roughly 0..260), with chroma weight 1.35× and scale 265×.
+ * Kept for backward compatibility; use `oklabDeltaE` for standard unscaled Oklab ΔE.
  */
 export function oklabColorDistance(c1: RgbaColor, c2: RgbaColor): number {
   const o1 = rgbaToOklab(c1);
@@ -55,7 +85,7 @@ export function oklabColorDistance(c1: RgbaColor, c2: RgbaColor): number {
   const okDist = Math.sqrt(dL * dL + 1.35 * dA * dA + 1.35 * dB * dB + alphaDiff * alphaDiff);
 
   // Scale Oklab distance (~0.10 JND-region, ~1.0 black-white) onto 0..255 tolerance space.
-  return okDist * 265;
+  return okDist * OKLAB_LEGACY_DISTANCE_SCALE;
 }
 
 export function redmeanColorDistance(c1: RgbaColor, c2: RgbaColor): number {
