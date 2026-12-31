@@ -23,6 +23,7 @@ import {
 } from './imageAnalysis';
 import { JobCancelledError } from './stageCache';
 import {
+  AdaptivePreprocessMode,
   AdaptivePreprocessOptions,
   AdaptivePreprocessSummary,
 } from './types';
@@ -87,11 +88,11 @@ function clampRange(value: number | undefined, min: number, max: number, fallbac
 }
 
 export function resolveAdaptiveConfig(
-  enabled: boolean | undefined,
+  enabled: AdaptivePreprocessMode | undefined,
   opts?: AdaptivePreprocessOptions
 ): AdaptivePreprocessConfig {
   return {
-    enabled: Boolean(enabled),
+    enabled: enabled === true || enabled === 'auto',
     jpeg_cleanup: opts?.jpeg_cleanup ?? true,
     alpha_safe_filter: opts?.alpha_safe_filter ?? true,
     adaptive_denoise: opts?.adaptive_denoise ?? true,
@@ -127,18 +128,68 @@ export function resolveAdaptiveConfig(
   };
 }
 
+export interface AutoGateDecision {
+  enable: boolean;
+  reason: string;
+}
+
+/**
+ * Deterministic Stage 2C auto-gating decision using Stage 2A `ImageAnalysisResult`.
+ * Activates adaptive preprocessing only for verified JPEG/degraded artwork while
+ * keeping clean logos, thin line art, transparent artwork, sharp text, and
+ * detailed illustrations on the exact LEGACY path (0 drift).
+ */
+export function shouldAutoEnableAdaptivePreprocess(
+  analysis: ImageAnalysisResult,
+  minConfidence = DEFAULT_ADAPTIVE_CONFIG.minConfidence
+): AutoGateDecision {
+  if (!analysis.isValid) {
+    return { enable: false, reason: 'invalid_analysis' };
+  }
+  if (analysis.confidence < minConfidence) {
+    return { enable: false, reason: 'low_confidence' };
+  }
+
+  const profile = analysis.classification;
+  if (
+    profile === 'CLEAN_LOGO' ||
+    profile === 'THIN_LINE_ART' ||
+    profile === 'TRANSPARENT_ARTWORK' ||
+    profile === 'DETAILED_ILLUSTRATION' ||
+    profile === 'UNKNOWN'
+  ) {
+    return { enable: false, reason: `legacy_profile_${profile.toLowerCase()}` };
+  }
+
+  if (profile === 'JPEG_LOGO') {
+    return { enable: true, reason: 'jpeg_logo' };
+  }
+
+  // SMALL_TEXT, LARGE_TYPOGRAPHY, SOLID_ILLUSTRATION: enable only with strong verified JPEG degradation.
+  const comp = analysis.compressionStatistics;
+  const hasStrongJpeg =
+    comp.jpegArtifactLikelihood >= 0.24 ||
+    (comp.edgeRingingRatio >= 0.14 && comp.chromaRingingRatio >= 0.08);
+  if (hasStrongJpeg) {
+    return { enable: true, reason: `jpeg_degraded_${profile.toLowerCase()}` };
+  }
+
+  return { enable: false, reason: `clean_${profile.toLowerCase()}` };
+}
+
 function fmtNum(v: number): string {
   return Number(v.toFixed(3)).toString();
 }
 
-/** Deterministic cache-key segment covering every Stage 2B & 2C toggle and parameter. */
+/** Deterministic cache-key segment isolating legacy ('ap:0'), auto ('ap:auto|...'), and forced on ('ap:1|...'). */
 export function buildAdaptiveCacheKeySegment(
-  enabled: boolean | undefined,
+  enabled: AdaptivePreprocessMode | undefined,
   opts?: AdaptivePreprocessOptions
 ): string {
+  if (!enabled) return 'ap:0';
   const cfg = resolveAdaptiveConfig(enabled, opts);
-  if (!cfg.enabled) return 'ap:0';
-  return `ap:1|v:${ADAPTIVE_PREPROCESS_VERSION}|jc:${cfg.jpeg_cleanup ? 1 : 0}|as:${
+  const modeTag = enabled === 'auto' ? 'ap:auto' : 'ap:1';
+  return `${modeTag}|v:${ADAPTIVE_PREPROCESS_VERSION}|jc:${cfg.jpeg_cleanup ? 1 : 0}|as:${
     cfg.alpha_safe_filter ? 1 : 0
   }|ad:${cfg.adaptive_denoise ? 1 : 0}|aa:${cfg.aa_reconstruct ? 1 : 0}|es:${
     cfg.edge_sharpen ? 1 : 0

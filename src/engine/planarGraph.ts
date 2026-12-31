@@ -1,3 +1,7 @@
+import {
+  DEFAULT_CURVE_SAMPLE_DEVIATION_PX,
+  sampleEllipticalArc,
+} from './curveSampling';
 import { averageHexColors, hexToRgba, RgbaColor } from './quantize';
 import {
   CurvePrimitiveType,
@@ -3613,16 +3617,16 @@ function fitSmoothSpan(
     return { segments: [{ type: 'line', p0, p1: pLast }] };
   }
 
-  // Try fitting Elliptical Arc only when cubic is disabled or fit is tight
+  // Try fitting Elliptical Arc only when cubic is disabled or fit is tight (against dense sub-pixel contour)
   if (
     !isSpanClosed &&
     allowed.elliptical_arc &&
-    span.length >= 5 &&
+    errCheckPts.length >= 6 &&
     chordLen > 6 &&
     maxLineErr >= 2.0
   ) {
     const ellTol = allowed.cubic ? Math.min(0.28, errorTol * 0.65) : errorTol * 0.9;
-    const ellFit = tryFitEllipticalArc(span, ellTol);
+    const ellFit = tryFitEllipticalArc(errCheckPts, ellTol);
     if (ellFit) return { segments: [ellFit] };
   }
 
@@ -4190,56 +4194,429 @@ function tryFitCircularArc(
   };
 }
 
-function tryFitEllipticalArc(
+function solveRealCubicRoots(c2: number, c1: number, c0: number): number[] {
+  const shift = c2 / 3;
+  const p = c1 - c2 * shift;
+  const q = (2 * shift * shift - c1) * shift + c0;
+  const disc = (q * q) / 4 + (p * p * p) / 27;
+
+  if (disc < 0) {
+    const m = 2 * Math.sqrt(-p / 3);
+    if (!Number.isFinite(m) || m < 1e-15) return [-shift];
+    const arg = Math.max(-1, Math.min(1, (3 * q) / (p * m)));
+    const theta = Math.acos(arg) / 3;
+    return [
+      m * Math.cos(theta) - shift,
+      m * Math.cos(theta - (2 * Math.PI) / 3) - shift,
+      m * Math.cos(theta - (4 * Math.PI) / 3) - shift,
+    ];
+  }
+
+  const sqrtD = Math.sqrt(Math.max(0, disc));
+  const u = Math.cbrt(-q / 2 + sqrtD);
+  const v = Math.cbrt(-q / 2 - sqrtD);
+  const r0 = u + v - shift;
+  if (Math.abs(disc) < 1e-12) {
+    return [r0, -0.5 * (u + v) - shift];
+  }
+  return [r0];
+}
+
+function nullVec3x3(m: number[][]): [number, number, number] | null {
+  const r0 = m[0];
+  const r1 = m[1];
+  const r2 = m[2];
+  const cross = (u: number[], v: number[]): [number, number, number] => [
+    u[1] * v[2] - u[2] * v[1],
+    u[2] * v[0] - u[0] * v[2],
+    u[0] * v[1] - u[1] * v[0],
+  ];
+  const candidates = [cross(r0, r1), cross(r0, r2), cross(r1, r2)];
+  let best: [number, number, number] | null = null;
+  let bestNorm = 0;
+  for (const c of candidates) {
+    const n = Math.hypot(c[0], c[1], c[2]);
+    if (Number.isFinite(n) && n > bestNorm) {
+      bestNorm = n;
+      best = c;
+    }
+  }
+  if (!best || bestNorm < 1e-15) return null;
+  return [best[0] / bestNorm, best[1] / bestNorm, best[2] / bestNorm];
+}
+
+function invert3x3(m: number[][]): number[][] | null {
+  const a00 = m[0][0], a01 = m[0][1], a02 = m[0][2];
+  const a10 = m[1][0], a11 = m[1][1], a12 = m[1][2];
+  const a20 = m[2][0], a21 = m[2][1], a22 = m[2][2];
+
+  const c00 = a11 * a22 - a12 * a21;
+  const c01 = -(a10 * a22 - a12 * a20);
+  const c02 = a10 * a21 - a11 * a20;
+  const det = a00 * c00 + a01 * c01 + a02 * c02;
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return null;
+  const inv = 1 / det;
+
+  return [
+    [
+      c00 * inv,
+      -(a01 * a22 - a02 * a21) * inv,
+      (a01 * a12 - a02 * a11) * inv,
+    ],
+    [
+      c01 * inv,
+      (a00 * a22 - a02 * a20) * inv,
+      -(a00 * a12 - a02 * a10) * inv,
+    ],
+    [
+      c02 * inv,
+      -(a00 * a21 - a01 * a20) * inv,
+      (a00 * a11 - a01 * a10) * inv,
+    ],
+  ];
+}
+
+function pointToSegmentDistSq(p: Point2D, a: Point2D, b: Point2D): number {
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const lenSq = abx * abx + aby * aby;
+  if (lenSq < 1e-12) {
+    const dx = p.x - a.x;
+    const dy = p.y - a.y;
+    return dx * dx + dy * dy;
+  }
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * abx + (p.y - a.y) * aby) / lenSq));
+  const dx = p.x - (a.x + t * abx);
+  const dy = p.y - (a.y + t * aby);
+  return dx * dx + dy * dy;
+}
+
+/**
+ * Fits a general rotated SVG elliptical arc using Halíř–Flusser (1998) numerically
+ * stable direct least-squares ellipse fitting with centering + RMS scaling.
+ * Computes exact SVG `largeArc` and `sweep` from unwrapped parametric angles and
+ * validates geometric deviation directly against W3C-compliant `sampleEllipticalArc`.
+ */
+export function tryFitEllipticalArc(
   span: Point2D[],
   tol: number
 ): CurveSegment | null {
+  const n = span.length;
+  if (n < 6 || !Number.isFinite(tol) || tol <= 0) return null;
+
+  let sumX = 0;
+  let sumY = 0;
+  for (let i = 0; i < n; i++) {
+    const p = span[i];
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
+    sumX += p.x;
+    sumY += p.y;
+  }
+  const mx = sumX / n;
+  const my = sumY / n;
+
+  let sumR2 = 0;
+  let covXX = 0;
+  let covXY = 0;
+  let covYY = 0;
+  let maxDist = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = span[i].x - mx;
+    const dy = span[i].y - my;
+    const r2 = dx * dx + dy * dy;
+    sumR2 += r2;
+    covXX += dx * dx;
+    covXY += dx * dy;
+    covYY += dy * dy;
+    const d = Math.sqrt(r2);
+    if (d > maxDist) maxDist = d;
+  }
+  const scale = Math.sqrt(sumR2 / n);
+  if (!Number.isFinite(scale) || scale < 1e-4 || maxDist < 3) return null;
+
+  // Reject collinear / flat degenerate point sets via minor covariance eigenvalue
+  covXX /= n;
+  covXY /= n;
+  covYY /= n;
+  const covTrace = covXX + covYY;
+  const covDiff = Math.hypot(covXX - covYY, 2 * covXY);
+  const minorStd = Math.sqrt(Math.max(0, 0.5 * (covTrace - covDiff)));
+  if (minorStd / scale < 1e-2) return null;
+
+  // Build normalized Halíř–Flusser scatter matrices S1 (3x3), S2 (3x3), S3 (3x3)
+  const S1 = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  const S2 = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  const S3 = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  const invScale = 1 / scale;
+  for (let i = 0; i < n; i++) {
+    const u = (span[i].x - mx) * invScale;
+    const v = (span[i].y - my) * invScale;
+    const d1 = [u * u, u * v, v * v];
+    const d2 = [u, v, 1];
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        S1[r][c] += d1[r] * d1[c];
+        S2[r][c] += d1[r] * d2[c];
+        S3[r][c] += d2[r] * d2[c];
+      }
+    }
+  }
+
+  const S3Inv = invert3x3(S3);
+  if (!S3Inv) return null;
+
+  // T = -S3^-1 * S2^T
+  const T = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      T[r][c] = -(
+        S3Inv[r][0] * S2[c][0] +
+        S3Inv[r][1] * S2[c][1] +
+        S3Inv[r][2] * S2[c][2]
+      );
+    }
+  }
+
+  // M = S1 + S2 * T
+  const M = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      M[r][c] =
+        S1[r][c] +
+        S2[r][0] * T[0][c] +
+        S2[r][1] * T[1][c] +
+        S2[r][2] * T[2][c];
+    }
+  }
+
+  // N = C1^-1 * M where C1^-1 = [[0, 0, 0.5], [0, -1, 0], [0.5, 0, 0]]
+  const N = [
+    [0.5 * M[2][0], 0.5 * M[2][1], 0.5 * M[2][2]],
+    [-M[1][0], -M[1][1], -M[1][2]],
+    [0.5 * M[0][0], 0.5 * M[0][1], 0.5 * M[0][2]],
+  ];
+
+  // Solve characteristic polynomial λ^3 + c2 λ^2 + c1 λ + c0 = 0
+  const c2 = -(N[0][0] + N[1][1] + N[2][2]);
+  const c1 =
+    N[0][0] * N[1][1] -
+    N[0][1] * N[1][0] +
+    (N[0][0] * N[2][2] - N[0][2] * N[2][0]) +
+    (N[1][1] * N[2][2] - N[1][2] * N[2][1]);
+  const detN =
+    N[0][0] * (N[1][1] * N[2][2] - N[1][2] * N[2][1]) -
+    N[0][1] * (N[1][0] * N[2][2] - N[1][2] * N[2][0]) +
+    N[0][2] * (N[1][0] * N[2][1] - N[1][1] * N[2][0]);
+  const roots = solveRealCubicRoots(c2, c1, -detN);
+
+  // Pick eigenvector satisfying strict ellipse constraint 4ac - b^2 > 0 with smallest residual
+  let bestA1: [number, number, number] | null = null;
+  let bestScore = Infinity;
+  for (const lam of roots) {
+    if (!Number.isFinite(lam)) continue;
+    const shifted = [
+      [N[0][0] - lam, N[0][1], N[0][2]],
+      [N[1][0], N[1][1] - lam, N[1][2]],
+      [N[2][0], N[2][1], N[2][2] - lam],
+    ];
+    const vec = nullVec3x3(shifted);
+    if (!vec) continue;
+    const cond = 4 * vec[0] * vec[2] - vec[1] * vec[1];
+    if (!Number.isFinite(cond) || cond <= 1e-12) continue;
+    // Algebraic residual normalized by ellipse constraint: (a1^T M a1) / (4ac - b^2)
+    let mQuad = 0;
+    for (let r = 0; r < 3; r++) {
+      mQuad += vec[r] * (M[r][0] * vec[0] + M[r][1] * vec[1] + M[r][2] * vec[2]);
+    }
+    const score = mQuad / cond;
+    if (Number.isFinite(score) && score < bestScore) {
+      bestScore = score;
+      bestA1 = vec;
+    }
+  }
+  if (!bestA1) return null;
+
+  let [a, b, c] = bestA1;
+  let d = T[0][0] * a + T[0][1] * b + T[0][2] * c;
+  let e = T[1][0] * a + T[1][1] * b + T[1][2] * c;
+  let f = T[2][0] * a + T[2][1] * b + T[2][2] * c;
+
+  // Enforce positive definite quadratic part (a + c > 0)
+  if (a + c < 0) {
+    a = -a;
+    b = -b;
+    c = -c;
+    d = -d;
+    e = -e;
+    f = -f;
+  }
+
+  const denom = b * b - 4 * a * c;
+  if (!Number.isFinite(denom) || denom >= -1e-12) return null;
+
+  const u0 = (2 * c * d - b * e) / denom;
+  const v0 = (2 * a * e - b * d) / denom;
+  const f0 = f + 0.5 * (d * u0 + e * v0);
+  const scaleRHS = -f0;
+  if (!Number.isFinite(u0) || !Number.isFinite(v0) || !Number.isFinite(scaleRHS) || scaleRHS <= 1e-12) {
+    return null;
+  }
+
+  const qTrace = a + c;
+  const qDiff = Math.hypot(a - c, b);
+  const lamMajor = 0.5 * (qTrace - qDiff); // smaller eigenvalue => major axis rx
+  const lamMinor = 0.5 * (qTrace + qDiff); // larger eigenvalue => minor axis ry
+  if (!Number.isFinite(lamMajor) || !Number.isFinite(lamMinor) || lamMajor <= 1e-12 || lamMinor <= 1e-12) {
+    return null;
+  }
+
+  let rx = scale * Math.sqrt(scaleRHS / lamMajor);
+  let ry = scale * Math.sqrt(scaleRHS / lamMinor);
+  let phi = 0.5 * Math.atan2(-b, c - a);
+  if (rx < ry) {
+    const tmp = rx;
+    rx = ry;
+    ry = tmp;
+    phi += Math.PI * 0.5;
+  }
+
+  let xAxisRotation = (phi * 180) / Math.PI;
+  while (xAxisRotation >= 90) xAxisRotation -= 180;
+  while (xAxisRotation < -90) xAxisRotation += 180;
+  if (Object.is(xAxisRotation, -0)) xAxisRotation = 0;
+
+  const cx = mx + scale * u0;
+  const cy = my + scale * v0;
+  if (
+    !Number.isFinite(cx) ||
+    !Number.isFinite(cy) ||
+    !Number.isFinite(rx) ||
+    !Number.isFinite(ry) ||
+    !Number.isFinite(xAxisRotation)
+  ) {
+    return null;
+  }
+
+  // Reject tiny, nearly circular, extreme aspect-ratio, or wildly oversized ellipses
+  const spanExtent = Math.max(1, maxDist * 2);
+  if (rx < 3 || ry < 2) return null;
+  const aspect = rx / ry;
+  if (aspect < 1.12 || aspect > 20) return null;
+  if (rx > spanExtent * 10 || Math.hypot(cx - mx, cy - my) > spanExtent * 10) {
+    return null;
+  }
+
+  // Compute exact unwrapped parametric angles along span in canonical rotated ellipse frame
+  const phiRad = (xAxisRotation * Math.PI) / 180;
+  const cosPhi = Math.cos(phiRad);
+  const sinPhi = Math.sin(phiRad);
+  const angleOf = (p: Point2D): number => {
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    const ex = (cosPhi * dx + sinPhi * dy) / rx;
+    const ey = (-sinPhi * dx + cosPhi * dy) / ry;
+    return Math.atan2(ey, ex);
+  };
+
+  let totalDelta = 0;
+  let posSum = 0;
+  let negSum = 0;
+  let maxPosStep = 0;
+  let maxNegStep = 0;
+  let prevTheta = angleOf(span[0]);
+  for (let i = 1; i < n; i++) {
+    const th = angleOf(span[i]);
+    let step = th - prevTheta;
+    while (step > Math.PI) step -= 2 * Math.PI;
+    while (step <= -Math.PI) step += 2 * Math.PI;
+    if (!Number.isFinite(step) || Math.abs(step) > Math.PI * 0.75) {
+      return null;
+    }
+    totalDelta += step;
+    if (step > 0) {
+      posSum += step;
+      if (step > maxPosStep) maxPosStep = step;
+    } else if (step < 0) {
+      negSum -= step;
+      if (-step > maxNegStep) maxNegStep = -step;
+    }
+    prevTheta = th;
+  }
+
+  // Reject tiny arcs, full/wrapping loops, or non-monotonic angular ordering (S-curves/jumps)
+  const absDelta = Math.abs(totalDelta);
+  if (absDelta < 0.05 || absDelta >= 2 * Math.PI - 1e-3) return null;
+  if (totalDelta > 0) {
+    if (maxNegStep > 0.02 || negSum > 0.04) return null;
+  } else {
+    if (maxPosStep > 0.02 || posSum > 0.04) return null;
+  }
+
+  const sweep: 0 | 1 = totalDelta > 0 ? 1 : 0;
+  const largeArc: 0 | 1 = absDelta > Math.PI ? 1 : 0;
   const p0 = span[0];
-  const pm = span[Math.floor(span.length / 2)];
-  const p1 = span[span.length - 1];
-
-  let minX = Infinity,
-    maxX = -Infinity,
-    minY = Infinity,
-    maxY = -Infinity;
-  for (const p of span) {
-    if (p.x < minX) minX = p.x;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.y > maxY) maxY = p.y;
-  }
-  const w = maxX - minX;
-  const h = maxY - minY;
-  if (w < 6 || h < 6) return null;
-  const ratio = w / h;
-  if (ratio > 0.85 && ratio < 1.15) return null; // nearly circular
-
-  const rx = w * 0.55;
-  const ry = h * 0.55;
-  const cx = (p0.x + p1.x) * 0.5;
-  const cy = (p0.y + p1.y) * 0.5;
-  let maxErr = 0;
-  for (const p of span) {
-    const nx = (p.x - cx) / rx;
-    const ny = (p.y - cy) / ry;
-    const dist = Math.abs(Math.hypot(nx, ny) - 1) * Math.min(rx, ry);
-    if (dist > maxErr) maxErr = dist;
-  }
-  if (maxErr > tol) return null;
-
-  const cross = (pm.x - p0.x) * (p1.y - p0.y) - (pm.y - p0.y) * (p1.x - p0.x);
-  const sweep: 0 | 1 = cross >= 0 ? 1 : 0;
-
-  return {
+  const p1 = span[n - 1];
+  const candidate: Extract<CurveSegment, { type: 'elliptical_arc' }> = {
     type: 'elliptical_arc',
     p0,
     p1,
     rx,
     ry,
-    xAxisRotation: 0,
-    largeArc: 0,
+    xAxisRotation,
+    largeArc,
     sweep,
   };
+
+  // Evaluate exact geometric error against W3C-compliant sampleEllipticalArc polyline
+  const sampleDev = Math.min(DEFAULT_CURVE_SAMPLE_DEVIATION_PX, Math.max(0.05, tol * 0.25));
+  const sampled = sampleEllipticalArc(candidate, sampleDev);
+  if (!sampled.valid || sampled.degenerateLine || sampled.points.length === 0) {
+    return null;
+  }
+  if (!Number.isFinite(sampled.dTheta) || Math.abs(sampled.dTheta) < 0.04) {
+    return null;
+  }
+  const sampledSweep: 0 | 1 = sampled.dTheta > 0 ? 1 : 0;
+  const sampledLargeArc: 0 | 1 = Math.abs(sampled.dTheta) > Math.PI ? 1 : 0;
+  if (sampledSweep !== sweep || sampledLargeArc !== largeArc) {
+    return null;
+  }
+
+  const arcPoly: Point2D[] = [p0, ...sampled.points];
+  const tolSq = tol * tol;
+  for (let i = 0; i < n; i++) {
+    const pt = span[i];
+    let minDistSq = Infinity;
+    for (let j = 0; j < arcPoly.length - 1; j++) {
+      const d2 = pointToSegmentDistSq(pt, arcPoly[j], arcPoly[j + 1]);
+      if (d2 < minDistSq) minDistSq = d2;
+    }
+    if (!Number.isFinite(minDistSq) || minDistSq > tolSq) {
+      return null;
+    }
+  }
+
+  return candidate;
 }
 
 function tryFitSingleG1Cubic(

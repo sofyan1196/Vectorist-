@@ -1,7 +1,12 @@
-import { adaptivePreprocessRaster } from './adaptivePreprocess';
+import {
+  adaptivePreprocessRaster,
+  shouldAutoEnableAdaptivePreprocess,
+} from './adaptivePreprocess';
 import { cleanFlatRaster } from './flatCleanup';
+import { analyzeImage } from './imageAnalysis';
 import { PlanarGraphData } from './planarGraph';
 import {
+  AdaptivePreprocessMode,
   AdaptivePreprocessOptions,
   AdaptivePreprocessSummary,
   ColorMode,
@@ -19,7 +24,7 @@ export interface PreprocessResult {
 }
 
 export interface PreprocessAdaptiveParams {
-  enabled?: boolean;
+  enabled?: AdaptivePreprocessMode;
   options?: AdaptivePreprocessOptions;
   shouldCancel?: () => boolean;
 }
@@ -279,9 +284,33 @@ export function preprocessRaster(
   monochromeThreshold = -1,
   adaptive?: PreprocessAdaptiveParams
 ): PreprocessResult {
-  if (adaptive?.enabled) {
+  if (adaptive?.enabled === true || adaptive?.enabled === 'auto') {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let precomputedAnalysis;
+    if (adaptive.enabled === 'auto') {
+      precomputedAnalysis = analyzeImage(src, width, height, { channels: 4 });
+      const gate = shouldAutoEnableAdaptivePreprocess(precomputedAnalysis);
+      if (!gate.enable) {
+        const legacy = preprocessRaster(src, width, height, mode, colorMode, monochromeThreshold);
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        return {
+          ...legacy,
+          adaptiveReport: {
+            profile: precomputedAnalysis.classification,
+            secondaryProfile: null,
+            confidence: precomputedAnalysis.confidence,
+            usedLegacyFallback: true,
+            appliedSteps: [`auto_gate_legacy:${gate.reason}`],
+            modifiedPixelCount: 0,
+            durationMs: Math.max(0, Math.round(now - t0)),
+          },
+        };
+      }
+    }
+
     const res = adaptivePreprocessRaster(src, width, height, {
       options: adaptive.options,
+      analysis: precomputedAnalysis,
       shouldCancel: adaptive.shouldCancel,
     });
     if (res.summary.usedLegacyFallback) {

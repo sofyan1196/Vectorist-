@@ -200,6 +200,17 @@ export interface AdaptivePreprocessOptions {
   max_deviation?: number;
 }
 
+export type AdaptivePreprocessMode = boolean | 'auto';
+
+export interface CompactExportOptions {
+  /** Omit the <g id="gap-filler"> anti-seam stroke layer for smaller web export. */
+  omitGapFiller?: boolean;
+  /** Merge disjoint same-color cutout <path> elements into compound paths using fill-rule="evenodd". */
+  mergeSameColorPaths?: boolean;
+  /** Strip editor metadata attributes (id, data-stacking, data-color-mode, data-shape) and minify whitespace. */
+  stripMetadata?: boolean;
+}
+
 export interface AdaptivePreprocessSummary {
   profile:
     | 'CLEAN_LOGO'
@@ -234,9 +245,9 @@ export interface VectorizerConfig {
     max_colors: number; // 0 = auto, 2..256
     palette_tolerance: number; // ARGB Euclidean distance tolerance (0..120)
     restoration_mode: RasterRestorationMode;
-    /** Opt-in Stage 2B adaptive preprocessing. Defaults to false (legacy-safe). */
-    adaptive_preprocess?: boolean;
-    /** Optional granular feature toggles when adaptive_preprocess is true. */
+    /** Opt-in Stage 2B/2C adaptive preprocessing. `false`/undefined = legacy, `true` = force on, `'auto'` = JPEG/degradation gated. */
+    adaptive_preprocess?: AdaptivePreprocessMode;
+    /** Optional granular feature toggles when adaptive_preprocess is true or 'auto'. */
     adaptive_options?: AdaptivePreprocessOptions;
     /** Values before/after the strong preset, so turning it off restores them. */
     restoration_backup?: {
@@ -273,6 +284,8 @@ export interface VectorizerConfig {
     dxf: {
       compatibility_level: DxfCompatibilityLevel;
     };
+    /** Optional compact SVG export mode for web delivery. Undefined/false preserves standard editor-compatible SVG. */
+    compact_export?: boolean | CompactExportOptions;
   };
   subpixel_precision: boolean;
   corner_threshold_deg: number; // e.g. 42 deg

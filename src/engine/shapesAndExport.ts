@@ -8,6 +8,7 @@ import {
   applyGeometryOverrides,
   buildGeometryReport,
 } from './geometryModel';
+import { compactPathD } from './exporters/svgOptimizer';
 import { validateAndAnalyzeVectorGraph } from './graphTopology';
 import { PlanarGraphData } from './planarGraph';
 import { hexToRgba } from './quantize';
@@ -792,6 +793,14 @@ export function assembleShapesAndExport(
   const isPureOutline = config.processing.color_mode === 'pure_outline';
   const outlineStrokeWidth = Math.max(0.5, config.output.outline_stroke_width ?? 1.5);
 
+  const compactCfg = config.output.compact_export;
+  const compactOmitGapFiller =
+    compactCfg === true ? true : Boolean(compactCfg && compactCfg.omitGapFiller);
+  const compactMergeSameColor =
+    compactCfg === true ? true : Boolean(compactCfg && compactCfg.mergeSameColorPaths);
+  const compactStripMetadata =
+    compactCfg === true ? true : Boolean(compactCfg && compactCfg.stripMetadata);
+
   // Collect gap filler edges & blended colors, grouped by (strokeHex, opacity)
   // to avoid repeating verbose stroke boilerplate on every shared seam edge.
   const gapFillerColorsSet = new Set<string>();
@@ -800,6 +809,7 @@ export function assembleShapesAndExport(
   const gapFillerDecimals = Math.min(decimals, 1);
 
   if (
+    !compactOmitGapFiller &&
     !isPureOutline &&
     config.output.draw_style === 'fill_shapes' &&
     config.output.gap_filler.enabled
@@ -867,9 +877,22 @@ export function assembleShapesAndExport(
       svgLines.push(`  </g>`);
     }
 
-    svgLines.push(
-      `  <g id="vector-shapes" data-stacking="${config.output.shape_stacking}"${isPureOutline ? ' data-color-mode="pure_outline"' : ''}>`
-    );
+    const vectorGroupAttrs = compactStripMetadata
+      ? ''
+      : ` id="vector-shapes" data-stacking="${config.output.shape_stacking}"${isPureOutline ? ' data-color-mode="pure_outline"' : ''}`;
+    svgLines.push(`  <g${vectorGroupAttrs}>`);
+
+    const canMergeCutoutPaths =
+      compactMergeSameColor &&
+      !isPureOutline &&
+      config.output.draw_style === 'fill_shapes' &&
+      config.output.shape_stacking === 'cutouts';
+    const mergedPathGroups = new Map<
+      string,
+      { colorBase: string; opacityAttr: string; subpaths: string[]; hadHoles: boolean }
+    >();
+    const shapeAttrSuffix = (kind: string) =>
+      compactStripMetadata ? '' : ` data-shape="${kind}"`;
 
     for (const sh of orderedShapes) {
       const rgba = hexToRgba(sh.colorHex);
@@ -892,7 +915,7 @@ export function assembleShapesAndExport(
         const p = sh.parameterized;
         if (p.kind === 'circle') {
           svgLines.push(
-            `    <circle cx="${fmt(p.cx, decimals)}" cy="${fmt(p.cy, decimals)}" r="${fmt(p.rx, decimals)}" ${paintAttr} data-shape="${p.kind}" />`
+            `    <circle cx="${fmt(p.cx, decimals)}" cy="${fmt(p.cy, decimals)}" r="${fmt(p.rx, decimals)}" ${paintAttr}${shapeAttrSuffix(p.kind)} />`
           );
           continue;
         }
@@ -902,7 +925,7 @@ export function assembleShapesAndExport(
               ? ` transform="rotate(${fmt(p.rotationDeg, 2)} ${fmt(p.cx, decimals)} ${fmt(p.cy, decimals)})"`
               : '';
           svgLines.push(
-            `    <ellipse cx="${fmt(p.cx, decimals)}" cy="${fmt(p.cy, decimals)}" rx="${fmt(p.rx, decimals)}" ry="${fmt(p.ry, decimals)}"${rotAttr} ${paintAttr} data-shape="${p.kind}" />`
+            `    <ellipse cx="${fmt(p.cx, decimals)}" cy="${fmt(p.cy, decimals)}" rx="${fmt(p.rx, decimals)}" ry="${fmt(p.ry, decimals)}"${rotAttr} ${paintAttr}${shapeAttrSuffix(p.kind)} />`
           );
           continue;
         }
@@ -918,7 +941,7 @@ export function assembleShapesAndExport(
               ? ` transform="rotate(${fmt(p.rotationDeg, 2)} ${fmt(p.cx, decimals)} ${fmt(p.cy, decimals)})"`
               : '';
           svgLines.push(
-            `    <rect x="${fmt(x, decimals)}" y="${fmt(y, decimals)}" width="${fmt(p.width, decimals)}" height="${fmt(p.height, decimals)}"${rAttr}${rotAttr} ${paintAttr} data-shape="${p.kind}" />`
+            `    <rect x="${fmt(x, decimals)}" y="${fmt(y, decimals)}" width="${fmt(p.width, decimals)}" height="${fmt(p.height, decimals)}"${rAttr}${rotAttr} ${paintAttr}${shapeAttrSuffix(p.kind)} />`
           );
           continue;
         }
@@ -927,28 +950,65 @@ export function assembleShapesAndExport(
       const outerD = loopToSvgPathD(sh.outerLoop, graph.edges, decimals);
       if (!outerD) continue;
 
-      if (
+      const hasCutoutHoles =
         (isPureOutline || config.output.shape_stacking === 'cutouts') &&
-        sh.holeLoops.length > 0
-      ) {
-        const holeDs = sh.holeLoops
-          .map((h) => loopToSvgPathD(h, graph.edges, decimals))
-          .filter(Boolean);
-        const combinedD = [outerD, ...holeDs].join(' ');
+        sh.holeLoops.length > 0;
+      const holeDs = hasCutoutHoles
+        ? sh.holeLoops
+            .map((h) => loopToSvgPathD(h, graph.edges, decimals))
+            .filter(Boolean)
+        : [];
+      const rawCombinedD =
+        holeDs.length > 0 ? [outerD, ...holeDs].join(' ') : outerD;
+
+      if (canMergeCutoutPaths) {
+        const mergeKey = `${colorBase}|${opacityAttr}`;
+        let group = mergedPathGroups.get(mergeKey);
+        if (!group) {
+          group = { colorBase, opacityAttr, subpaths: [], hadHoles: false };
+          mergedPathGroups.set(mergeKey, group);
+        }
+        group.subpaths.push(compactStripMetadata ? compactPathD(rawCombinedD) : rawCombinedD);
+        if (holeDs.length > 0) group.hadHoles = true;
+        continue;
+      }
+
+      const finalD = compactStripMetadata ? compactPathD(rawCombinedD) : rawCombinedD;
+      if (hasCutoutHoles && holeDs.length > 0) {
         svgLines.push(
-          `    <path d="${combinedD}" ${paintAttr}${isPureOutline ? '' : ' fill-rule="evenodd"'} />`
+          `    <path d="${finalD}" ${paintAttr}${isPureOutline ? '' : ' fill-rule="evenodd"'} />`
         );
       } else {
         svgLines.push(
-          `    <path d="${outerD}" ${paintAttr} />`
+          `    <path d="${finalD}" ${paintAttr} />`
         );
       }
     }
+
+    if (canMergeCutoutPaths && mergedPathGroups.size > 0) {
+      for (const group of mergedPathGroups.values()) {
+        const mergedD = compactStripMetadata
+          ? group.subpaths.join('')
+          : group.subpaths.join(' ');
+        const useEvenOdd = group.subpaths.length > 1 || group.hadHoles;
+        svgLines.push(
+          `    <path d="${mergedD}" fill="${group.colorBase}"${group.opacityAttr}${useEvenOdd ? ' fill-rule="evenodd"' : ''} />`
+        );
+      }
+    }
+
     svgLines.push(`  </g>`);
   }
 
   svgLines.push(`</svg>`);
-  const svg = svgLines.join('\n');
+  const svg = compactStripMetadata
+    ? svgLines
+        .join('\n')
+        .replace(/>\s+</g, '><')
+        .replace(/\s{2,}/g, ' ')
+        .replace(/\s+\/>/g, '/>')
+        .trim()
+    : svgLines.join('\n');
 
   // Generate DXF output with adaptive Bezier/arc sampling precision
   const dxf = generateDxf(

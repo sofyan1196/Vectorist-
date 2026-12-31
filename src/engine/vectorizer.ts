@@ -82,9 +82,10 @@ export function vectorizeWithPipeline(
   const colorMode = config.processing.color_mode ?? 'full_color';
   const monoThreshold = config.processing.monochrome_threshold ?? -1;
 
-  const adaptiveEnabled = Boolean(config.processing.adaptive_preprocess);
+  const adaptiveMode = config.processing.adaptive_preprocess;
+  const adaptiveActive = adaptiveMode === true || adaptiveMode === 'auto';
   const adaptiveOpts = config.processing.adaptive_options;
-  const adaptiveKeySeg = buildAdaptiveCacheKeySegment(adaptiveEnabled, adaptiveOpts);
+  const adaptiveKeySeg = buildAdaptiveCacheKeySegment(adaptiveMode, adaptiveOpts);
 
   // ---------------- STAGE 1: PREPROCESS ----------------
   checkCancel();
@@ -106,9 +107,9 @@ export function vectorizeWithPipeline(
       restorationMode,
       colorMode,
       monoThreshold,
-      adaptiveEnabled
+      adaptiveActive
         ? {
-            enabled: true,
+            enabled: adaptiveMode,
             options: adaptiveOpts,
             shouldCancel: options.shouldCancel,
           }
