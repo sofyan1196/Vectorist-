@@ -956,12 +956,77 @@ export function segmentImageColors(
 
           if (
             bestSnapLabel !== currL &&
-            bestPairDist <= 24 &&
-            ((dSelf > 16 && bestPairDist + 12 < dSelf) ||
-              (!currHasCoreSupport && same4Count <= 1 && bestPairDist <= 18))
+            ((bestPairDist <= 24 &&
+              ((dSelf > 16 && bestPairDist + 12 < dSelf) ||
+                (!currHasCoreSupport && same4Count <= 1 && bestPairDist <= 18))) ||
+              (dSelf > 45 && bestPairDist <= 34 && bestPairDist * 2.2 < dSelf))
           ) {
             updatedLabels[i] = bestSnapLabel;
             continue;
+          }
+        }
+
+        // Wide/upscaled AA border fallback: when a strongly impure pixel (dSelf > 45) sits inside
+        // a 2-4px transition band where pure core anchors lie outside 5x5 (e.g. Purple<->Gold or
+        // Yellow<->Purple creating false Orange/Gold slivers), scan up to r=5 for core anchors and
+        // snap only if the pixel sits tightly on the local A<->B linear sRGB blend segment.
+        if (dSelf > 45 && !currHasCoreSupport && localCoreLabels.length < 2) {
+          const wideCoreLabels: number[] = [...localCoreLabels];
+          let wideCurrHasCore = false;
+          for (let dy = -5; dy <= 5; dy++) {
+            const ny = y + dy;
+            if (ny < 0 || ny >= height) continue;
+            for (let dx = -5; dx <= 5; dx++) {
+              if (Math.abs(dx) <= 2 && Math.abs(dy) <= 2) continue;
+              const nx = x + dx;
+              if (nx < 0 || nx >= width) continue;
+              const ni = ny * width + nx;
+              const nl = labelMap[ni];
+              if (nl >= 0 && isCorePixel[ni]) {
+                if (nl === currL) wideCurrHasCore = true;
+                if (!wideCoreLabels.includes(nl)) {
+                  wideCoreLabels.push(nl);
+                }
+              }
+            }
+          }
+          if (!wideCurrHasCore && wideCoreLabels.length >= 2) {
+            let bestPairDist = Infinity;
+            let bestSnapLabel = currL;
+            for (let aIdx = 0; aIdx < wideCoreLabels.length; aIdx++) {
+              const la = wideCoreLabels[aIdx];
+              const ca = finalCentroids[la];
+              for (let bIdx = aIdx + 1; bIdx < wideCoreLabels.length; bIdx++) {
+                const lb = wideCoreLabels[bIdx];
+                const cb = finalCentroids[lb];
+                const vx = cb.r - ca.r;
+                const vy = cb.g - ca.g;
+                const vz = cb.b - ca.b;
+                const lenSq = vx * vx + vy * vy + vz * vz;
+                if (lenSq < 32 * 32) continue;
+                const t = Math.max(
+                  0,
+                  Math.min(1, ((r - ca.r) * vx + (g - ca.g) * vy + (b - ca.b) * vz) / lenSq)
+                );
+                const segDist = Math.hypot(
+                  r - (ca.r + t * vx),
+                  g - (ca.g + t * vy),
+                  b - (ca.b + t * vz)
+                );
+                if (segDist < bestPairDist) {
+                  bestPairDist = segDist;
+                  bestSnapLabel = t <= 0.5 ? la : lb;
+                }
+              }
+            }
+            if (
+              bestSnapLabel !== currL &&
+              bestPairDist <= 34 &&
+              bestPairDist * 2.2 < dSelf
+            ) {
+              updatedLabels[i] = bestSnapLabel;
+              continue;
+            }
           }
         }
 

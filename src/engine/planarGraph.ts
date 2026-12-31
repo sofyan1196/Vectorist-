@@ -923,6 +923,10 @@ export function fitPlanarCurves(
       sampleScale
     );
 
+    if (edge.isClosedLoop && corners.length === 2) {
+      snapTwoCornerTipApexes(subpixelPts, corners);
+    }
+
     refineCornerIntersections(subpixelPts, corners, edge.isClosedLoop);
 
     const {
@@ -2189,6 +2193,67 @@ interface FittedArmLine {
   my: number;
   ux: number;
   uy: number;
+}
+
+/**
+ * On thin closed 2-tip shapes (crescents, lenses, leaves, needles) whose tip is
+ * only 1-2px wide, detectCorners can land 1-4 vertices off the true apex on a
+ * pixel corner box. Re-anchor each corner to the locally farthest extremal tip
+ * within +-5 steps so curves converge cleanly at the true point without wrapping
+ * micro-bevels around the end.
+ */
+function snapTwoCornerTipApexes(
+  pts: Point2D[],
+  cornerIndices: number[]
+): void {
+  if (cornerIndices.length !== 2) return;
+  const ringLen = pts.length - 1;
+  if (ringLen < 16) return;
+
+  let area2 = 0;
+  let per = 0;
+  for (let i = 0; i < ringLen; i++) {
+    const u = pts[i];
+    const v = pts[(i + 1) % ringLen];
+    area2 += u.x * v.y - v.x * u.y;
+    per += Math.hypot(v.x - u.x, v.y - u.y);
+  }
+  if (per <= 0 || Math.abs(area2) / per >= 2.5) return;
+
+  let [c0, c1] = cornerIndices;
+  c0 = ((c0 % ringLen) + ringLen) % ringLen;
+  c1 = ((c1 % ringLen) + ringLen) % ringLen;
+  const origDist = Math.hypot(pts[c1].x - pts[c0].x, pts[c1].y - pts[c0].y);
+  if (origDist < 8) return;
+
+  const snapOne = (idx: number, otherIdx: number): number => {
+    const other = pts[otherIdx];
+    let bestIdx = idx;
+    let bestD = Math.hypot(pts[idx].x - other.x, pts[idx].y - other.y);
+    const origD = bestD;
+    const maxStep = Math.min(5, Math.floor(ringLen * 0.12));
+    for (let d = -maxStep; d <= maxStep; d++) {
+      if (d === 0) continue;
+      const cand = (idx + d + ringLen) % ringLen;
+      const dist = Math.hypot(pts[cand].x - other.x, pts[cand].y - other.y);
+      if (dist > bestD + 0.05) {
+        bestD = dist;
+        bestIdx = cand;
+      }
+    }
+    return bestD - origD >= 0.5 ? bestIdx : idx;
+  };
+
+  // Two alternating sweeps stabilize both tips simultaneously
+  const s0 = snapOne(c0, c1);
+  const s1 = snapOne(c1, s0);
+  const f0 = snapOne(s0, s1);
+  const f1 = snapOne(s1, f0);
+  if (f0 !== f1 && (f0 !== c0 || f1 !== c1)) {
+    cornerIndices[0] = f0;
+    cornerIndices[1] = f1;
+    cornerIndices.sort((a, b) => a - b);
+  }
 }
 
 function refineCornerIntersections(
